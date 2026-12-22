@@ -903,7 +903,7 @@ namespace tau::renderer::frame
                                            {.format = ctx.surface_format.format,
                                             .width = out.extent.width,
                                             .height = out.extent.height,
-                                            .clear = OUTPUT_CLEAR,
+                                            .clear = out.canvas ? VkClearValue{} : OUTPUT_CLEAR,
                                             .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                                                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                                             .attach_alias = ctx.surface_gamma_format != VK_FORMAT_UNDEFINED},
@@ -1463,6 +1463,7 @@ namespace tau::renderer::frame
                                                  ? g_view_frames[shown - view_outputs.begin()].t.final_output
                                                  : declare_output(g, out, swapchain_image);
                 if (shown == view_outputs.end()) { clear_output(g, image); }
+                if (out.canvas) { ui_pass::build_canvas(g, out.target_hash, out.extent, image); }
                 g_output_images.push_back(image);
                 if (image == swapchain_image) { swapchain_drawn = true; }
                 else
@@ -1554,7 +1555,7 @@ namespace tau::renderer::frame
         // has is dropped
         void resolve_outputs()
         {
-            if (frame_outputs.empty())
+            if (std::ranges::all_of(frame_outputs, &output_target_t::canvas))
             {
                 frame_outputs.push_back(ctx.caps.headless ? output_target_t{"HeadlessOutput"_h, {1280, 720}, MAIN_VIEW}
                                                           : output_target_t{"Swapchain"_h, {}, MAIN_VIEW});
@@ -1950,6 +1951,12 @@ namespace tau::renderer::frame
 
     void submit_output_target(u32 target_hash, VkExtent2D extent, u32 view_hash)
     { submitted_outputs.push_back({target_hash, extent, view_hash}); }
+
+    void submit_canvas(u32 target_hash, VkExtent2D extent)
+    {
+        if (extent.width == 0 || extent.height == 0) { return; }
+        submitted_outputs.push_back({target_hash, extent, target_hash, true});
+    }
 
     u32 get_target_texture_id(u32 name_hash)
     {

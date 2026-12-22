@@ -16,6 +16,7 @@ namespace tau::gpu
 #define TAU_UI_KIND_SHIFT 28u
 #define TAU_UI_STATE_MASK 0x0FFFFFFFu
 #define TAU_UI_NO_TEXTURE 0xFFFFFFFFu
+// PushConstants.texture_id: the target's size, width | height << 16
 // PushConstants.custom_data: the target takes sRGB-encoded colours (its UNORM view)
 #define TAU_UI_GAMMA_TARGET 1u
 

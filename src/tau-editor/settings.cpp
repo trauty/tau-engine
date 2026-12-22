@@ -72,7 +72,7 @@ namespace tau::editor::settings
 
         constexpr size_t COMMAND_COUNT = static_cast<size_t>(command_e::COUNT);
 
-        constexpr const char* SCOPE_NAMES[] = {"Everywhere", "Scene view and Hierarchy", "Assets"};
+        constexpr const char* SCOPE_NAMES[] = {"Everywhere", "Scene view and Hierarchy", "Assets", "UI Document"};
 
         bool bindable(command_e command) { return commands::get(command).id[0] != '\0'; }
 

@@ -1,9 +1,12 @@
 #pragma once
 
+#include "tau/asset.h"
 #include "tau/defines.h"
+#include "tau/reflection.h"
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 namespace tau
 {
@@ -15,6 +18,23 @@ namespace tau
 namespace tau::editor::data_edit
 {
     void init(editor_context_t& ctx);
+
+    // a data type with an editor of its own
+    struct type_editor_t
+    {
+        u32 type_hash = 0;
+        // double click in the Assets panel
+        void (*open)(world_t& world, editor_context_t& ctx, const std::string& vfs) = nullptr;
+        // the inspector's body in place of the type's fields
+        void (*draw_inspector)(world_t& world, editor_context_t& ctx, asset_handle_t handle) = nullptr;
+    };
+    void add(const type_editor_t& editor);
+
+    // a loaded asset's value to edit in place, then store(); the same one until the asset changes elsewhere (undo, a
+    // reload), a frame that does not ask for it or its types go. Empty: not loaded, of no known type
+    reflection::ref_t value_of(asset_handle_t handle);
+    // the value into the asset; its undo step is the caller's (history::watch before and edited after, or begin / end)
+    void store(asset_handle_t handle);
 
     // a New > Data submenu, returns the picked data type's hash or 0
     u32 new_menu(bool enabled);

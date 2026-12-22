@@ -104,16 +104,6 @@ namespace tau::ui
         bool within(const rect_t& r, vec2 p)
         { return p.x >= r.min.x && p.y >= r.min.y && p.x < r.max.x && p.y < r.max.y; }
 
-        // the pointer in the pixels it was laid out in
-        bool back_through(const state_t& s, vec2 p, vec2& out)
-        {
-            const f32 det = s.axis_x.x * s.axis_y.y - s.axis_y.x * s.axis_x.y;
-            if (std::abs(det) < 1e-6f) { return false; }
-            const vec2 d = p - s.offset;
-            out = {(d.x * s.axis_y.y - d.y * s.axis_y.x) / det, (d.y * s.axis_x.x - d.x * s.axis_x.y) / det};
-            return true;
-        }
-
         control_t* own_control(shown_t& s, u32 node)
         {
             const u32 index = node != NONE ? s.nodes[node].control : NONE;
@@ -716,6 +706,7 @@ namespace tau::ui
                     if (s.focus_seen && s.focus == c.key) { states |= FOCUSED; }
                     if (s.pressed == c.key) { states |= PRESSED; }
                 }
+                if (s.forced == c.key) { states = s.forced_states; }
                 if (states == c.states) { continue; }
                 c.states = states;
                 for (u32 n = c.node; n < node.end; n++)

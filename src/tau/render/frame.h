@@ -164,6 +164,8 @@ namespace tau::renderer::frame
         u32 target_hash = 0;
         VkExtent2D extent{};
         u32 view_hash = MAIN_VIEW;
+        // submit_canvas's: no view, its view_hash is its own hash
+        bool canvas = false;
     };
 
     // after init_context
@@ -188,6 +190,9 @@ namespace tau::renderer::frame
     // outputs, submitted for the next render(): each shows one view at its extent ({0, 0}: the swapchain's); none
     // submitted: the swapchain (headless: 1280x720) shows the main view. A view no output shows is not rendered
     TAU_ENGINE_API void submit_output_target(u32 target_hash, VkExtent2D extent, u32 view_hash = MAIN_VIEW);
+    // an output without a view for the next render(): cleared to nothing, ui::draw goes over it by its hash; its
+    // colours are premultiplied
+    TAU_ENGINE_API void submit_canvas(u32 target_hash, VkExtent2D extent);
     // the output target's sampled id from the last frame
     TAU_ENGINE_API u32 get_target_texture_id(u32 name_hash);
 
@@ -509,7 +514,7 @@ namespace tau::renderer::frame
         graph::image_h swapchain;
         // a view's output is the swapchain (drawn already)
         bool swapchain_drawn = false;
-        // the output targets the views drew, sampled by the UI (get_target_texture_id)
+        // the output targets the views drew and the canvases, sampled by the UI (get_target_texture_id)
         std::span<const graph::image_h> outputs;
     };
 

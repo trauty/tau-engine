@@ -40,18 +40,32 @@ namespace tau::editor::data_edit
 
         std::unordered_map<asset_guid_t, held_t> g_held;
 
-        // the inspected asset's object, decoded again when the asset changes outside the panel; a game type's object
-        // goes before its types do (TYPES_UNLOADING)
+        // the shown assets' objects, decoded again when one changes outside its panel; a game type's object goes before
+        // its types do (TYPES_UNLOADING)
         struct shown_t
         {
-            asset_guid_t guid = 0;
             u32 version = 0;
+            i32 used = 0;
             reflection::value_t value;
         };
 
-        shown_t g_shown;
+        std::unordered_map<asset_guid_t, shown_t> g_shown;
 
-        void drop_shown() { g_shown = {}; }
+        void drop_shown() { g_shown.clear(); }
+
+        std::vector<type_editor_t> g_editors;
+
+        const type_editor_t* editor_of(u32 type_hash)
+        {
+            const auto it = std::ranges::find(g_editors, type_hash, &type_editor_t::type_hash);
+            return it != g_editors.end() ? &*it : nullptr;
+        }
+
+        void open_asset(world_t& world, editor_context_t& ctx, const std::string& vfs)
+        {
+            const type_editor_t* editor = editor_of(data::peek_type(vfs));
+            if (editor && editor->open) { editor->open(world, ctx, vfs); }
+        }
 
         data_asset_t* asset_of(asset_handle_t handle) { return assets::get(asset_t<data_asset_t>{handle}); }
 
@@ -167,7 +181,7 @@ namespace tau::editor::data_edit
             return out;
         }
 
-        void draw_inspector(world_t& world, editor_context_t&, const std::string& vfs, asset_handle_t handle)
+        void draw_inspector(world_t& world, editor_context_t& ctx, const std::string&, asset_handle_t handle)
         {
             const data_asset_t* asset = asset_of(handle);
             if (asset == nullptr)
@@ -182,6 +196,11 @@ namespace tau::editor::data_edit
                 ImGui::TextDisabled("'%s' is no registered data type", asset->type_name.c_str());
                 return;
             }
+            if (const type_editor_t* editor = editor_of(asset->type_hash); editor && editor->draw_inspector)
+            {
+                editor->draw_inspector(world, ctx, handle);
+                return;
+            }
             const bool partial = reflection::attr<reflection::partial_t>(*type) != nullptr;
 
             ImGui::TextDisabled("%s%s", type->label, partial ? ", partial: edited fields are set" : "");
@@ -190,14 +209,7 @@ namespace tau::editor::data_edit
             held_t* held = held_of(handle);
             if (held == nullptr) { return; }
 
-            if (g_shown.guid != handle.guid || g_shown.version != asset->version || !g_shown.value)
-            {
-                drop_shown();
-                reflection::value_t value(type);
-                data::decode(asset->type_hash, value.data(), asset->fields, vfs);
-                g_shown = {handle.guid, asset->version, std::move(value)};
-            }
-            const reflection::ref_t object = g_shown.value.ref();
+            const reflection::ref_t object = value_of(handle);
 
             const history::target_t target = history::asset_target(get_type_id<data_asset_t>(), handle);
             history::watch(world, target);
@@ -221,7 +233,7 @@ namespace tau::editor::data_edit
                          merge(data::encode(asset->type_hash, object.data), held->fields, *type, 0,
                                partial ? &set : nullptr));
                 // the panel's own edit: its object is what the new fields decode to; a reset decodes again
-                if (!reset) { g_shown.version = asset->version; }
+                if (!reset) { g_shown[handle.guid].version = asset->version; }
                 history::edited(world, target, "Edit Data");
             }
         }
@@ -232,6 +244,7 @@ namespace tau::editor::data_edit
         history::reg_editable(get_type_id<data_asset_t>(), &capture, &apply, &write);
         asset_editors::add({
             .type_id = get_type_id<data_asset_t>(),
+            .open = &open_asset,
             .load_when_inspected = true,
             .draw_inspector = &draw_inspector,
         });
@@ -242,6 +255,39 @@ namespace tau::editor::data_edit
                        drop_shown();
                    });
         events::on(events::event_e::TYPES_UNLOADING, [](world_t&, editor_context_t&) { drop_shown(); });
+    }
+
+    void add(const type_editor_t& editor) { g_editors.push_back(editor); }
+
+    reflection::ref_t value_of(asset_handle_t handle)
+    {
+        const data_asset_t* asset = asset_of(handle);
+        const reflection::type_t* type = asset ? data::type_by_hash(asset->type_hash) : nullptr;
+        if (!type) { return {}; }
+
+        const i32 frame = ImGui::GetFrameCount();
+        std::erase_if(g_shown, [frame](const auto& s) { return s.second.used + 1 < frame; });
+        shown_t& shown = g_shown[handle.guid];
+        shown.used = frame;
+        if (shown.version != asset->version || !shown.value)
+        {
+            shown.value = reflection::value_t(type);
+            data::decode(asset->type_hash, shown.value.data(), asset->fields, assets::path_of(handle));
+            shown.version = asset->version;
+        }
+        return shown.value.ref();
+    }
+
+    void store(asset_handle_t handle)
+    {
+        const data_asset_t* asset = asset_of(handle);
+        const auto shown = g_shown.find(handle.guid);
+        held_t* held = held_of(handle);
+        if (!asset || !held || shown == g_shown.end()) { return; }
+        const reflection::ref_t object = shown->second.value.ref();
+        set_held(handle, *held,
+                 merge(data::encode(asset->type_hash, object.data), held->fields, *object.type, 0, nullptr));
+        shown->second.version = asset->version;
     }
 
     u32 new_menu(bool enabled)

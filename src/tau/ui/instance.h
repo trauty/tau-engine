@@ -12,7 +12,7 @@
 #include <vector>
 
 // a document on the screen: instance.cpp makes it from its assets, lays it out and draws it, controls.cpp is what the
-// player does with it
+// player does with it. The editor's document view keeps one of its own
 namespace tau::ui::detail
 {
     constexpr u32 NONE = UINT32_MAX;
@@ -45,10 +45,18 @@ namespace tau::ui::detail
         u8 states = 0;
     };
 
+    // the way from an element to one in it: the place among its own children, or among those of a document it is
+    // replaced by (level 1), that one's root by (2) ...
+    constexpr u32 child_step(u32 level, u32 place) { return level << 24 | place; }
+    constexpr u32 step_level(u32 step) { return step >> 24; }
+    constexpr u32 step_place(u32 step) { return step & 0xFFFFFFu; }
+
     struct node_t
     {
         u32 parent = NONE;
         u32 end = 0;
+        // where it is written: child_step in its parent
+        u32 step = 0;
         // its name's, 0: none
         u32 path = 0;
         // its place in its parent's items
@@ -194,6 +202,10 @@ namespace tau::ui::detail
         std::vector<own_state_t> states;
         std::vector<solid_t> solids;
         draw_list_t list;
+        // around the whole document, on it all other states build: the editor's zoom; set_view changes it
+        state_t view;
+        // made from its assets this often
+        u32 builds = 0;
         vec2 extent;
         vec2 reference = {1.0f, 1.0f};
         f32 scale = 1.0f;
@@ -205,6 +217,9 @@ namespace tau::ui::detail
         u32 pressed = 0;
         // the CHOICE whose list is open
         u32 open = 0;
+        // the editor's: this control is in these states, whatever it is
+        u32 forced = 0;
+        u8 forced_states = 0;
         // some control's states may differ from what is drawn
         bool recheck = true;
         // scrolled to once laid out, at once or on the way
@@ -227,6 +242,9 @@ namespace tau::ui::detail
     node_t* node_of(shown_t& s, const name_t& name);
     change_t& change_of(shown_t& s, u32 path);
     u32 value_field();
+    // made, laid out and its quads drawn, as far as something changed; ready once all it needs has loaded
+    TAU_ENGINE_API void refresh(shown_t& s, vec2 extent, f32 scale);
+    TAU_ENGINE_API void set_view(shown_t& s, const state_t& view);
     // its styles' values again, by the states its control is in
     void restyle(shown_t& s, u32 index);
     // it was moved: only its state, unless that shows children without quads
@@ -236,9 +254,11 @@ namespace tau::ui::detail
     // 0 .. 1 of its range
     f32 part_of(const content_t& content);
     // where it lies, without its state
-    rect_t whole_pixels(const layout_item_t& item);
-    rect_t inside_of(const layout_item_t& item);
-    vec2 through(const state_t& state, vec2 p);
+    TAU_ENGINE_API rect_t whole_pixels(const layout_item_t& item);
+    TAU_ENGINE_API rect_t inside_of(const layout_item_t& item);
+    TAU_ENGINE_API vec2 through(const state_t& state, vec2 p);
+    // the way back; false: the state is flat
+    TAU_ENGINE_API bool back_through(const state_t& state, vec2 p, vec2& out);
 
     // --- controls.cpp
 

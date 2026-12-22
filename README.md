@@ -530,6 +530,24 @@ ui::reset(hud, "timer");                                             // the docu
   or a size lays the document out again, about 10 us for 100 elements.
 * `ui::rect_of(hud, "timer")` is where it was last drawn, in the output's pixels.
 
+#### The UI Document window
+
+A double click on a document (or **Open Document** in the Inspector) opens it: its elements
+as a tree, and the document as the engine draws it, for the output size picked in the bar.
+
+* **In the picture**: click to select, drag to move an element in an `OVERLAY` (it snaps to
+  its anchor, the yellow ring; Ctrl: no snapping, Shift: along one axis) or to reorder it in
+  a stack, drag the handles to resize. The wheel zooms, the middle or right button pans, F
+  shows the selected element.
+* **New elements**: the Add menu, or an asset dragged into the picture or onto a row of the
+  tree: a texture, another document, a style, a font. New ones go into the selected element.
+* **In the Inspector** a value that is not set shows what the element gets from below;
+  changing it sets it.
+* **A document inside** shows its elements in blue: what is changed on them is an override,
+  for that place only.
+* **Controls** are shown On, Focused, Pressed or Disabled with the buttons in the bar, a
+  choice also with its list open. That is not saved.
+
 #### Menus
 
 An element's **Control** says what the player can do with it, by mouse, keyboard and pad:

@@ -53,11 +53,18 @@ struct FragmentOut
 [Raster("vs_imgui", "TransparentAlpha", 0, 0, "None")]
 FragmentOut fs_imgui(ImGuiVertexOut input)
 {
-    uint texture_id = pc.texture_id;
+    // the highest bit: its colours are premultiplied (imgui::premultiplied)
+    uint texture_id = pc.texture_id & 0x7fffffffu;
     uint sampler_id = 0;
 
     FragmentOut out;
     float4 tex_color = getTexture(texture_id).Sample(getSampler(sampler_id), input.uv);
+    if (pc.texture_id != texture_id)
+    {
+        // as they were blended: encoded
+        const float3 straight = linear_to_srgb(tex_color.rgb) / max(tex_color.a, 1e-4f);
+        tex_color.rgb = srgb_to_linear(min(straight, 1.0f));
+    }
     // ImGui's colours are sRGB and blend as such on the UNORM view: textures (sampled linear) are encoded; on the
     // sRGB view (no UNORM one) the colours are decoded and blend in linear space instead
     if (getMaterial<ImGuiShader>(pc.custom_data).gamma_target != 0)

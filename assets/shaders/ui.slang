@@ -62,7 +62,9 @@ UiVertexOut vs_ui(uint vertex_id: SV_VertexID)
 
     const float2 p = q.rect.xy + at;
     const float2 pixel = s.axis_x * p.x + s.axis_y * p.y + s.offset;
-    out.position = float4(pixel / globals.render_size * 2.0f - 1.0f, 0.0f, 1.0f);
+    // the target's size
+    const float2 size_of_target = float2(pc.texture_id & 0xffffu, pc.texture_id >> 16);
+    out.position = float4(pixel / size_of_target * 2.0f - 1.0f, 0.0f, 1.0f);
     return out;
 }
 

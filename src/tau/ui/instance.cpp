@@ -171,6 +171,13 @@ namespace tau::ui
             }
         }
 
+        // the engine's, for texts without one
+        void need_font()
+        {
+            if (g_default_font) { return; }
+            g_default_font = assets::load_async<font_t>(DEFAULT_FONT_PATH);
+            assets::add_roots(&asset_roots);
+        }
     } // namespace
 
     namespace detail
@@ -320,14 +327,14 @@ namespace tau::ui
                 }
             }
 
-            void add_item(const element_t& element, u32 list, u32 scope, u32 depth, u32 item)
+            void add_item(const element_t& element, u32 list, u32 scope, u32 depth, u32 step, u32 item)
             {
                 const u32 list_path = s.nodes[list].path != 0 ? s.nodes[list].path : scope;
                 item_path = ui::item(name_t{{}, list_path}, item).hash;
-                add(element, list, scope, depth, item);
+                add(element, list, scope, depth, step, item);
             }
 
-            void add(const element_t& element, u32 parent, u32 scope, u32 depth, u32 item = NONE)
+            void add(const element_t& element, u32 parent, u32 scope, u32 depth, u32 step, u32 item = NONE)
             {
                 // the element, the root it is replaced by, that one's ...
                 const element_t* chain[MAX_NESTED];
@@ -350,6 +357,7 @@ namespace tau::ui
                 {
                     node_t& node = s.nodes.emplace_back();
                     node.parent = parent;
+                    node.step = step;
                     node.path = path;
                     node.item = item;
                     node.first_source = static_cast<u32>(s.sources.size());
@@ -415,17 +423,19 @@ namespace tau::ui
                 }
                 for (u32 i = count; i-- > 0;)
                 {
-                    for (const element_t& child : chain[i]->children)
+                    for (u32 place = 0; place < chain[i]->children.size(); place++)
                     {
+                        const element_t& child = chain[i]->children[place];
+                        const u32 at = child_step(i, place);
                         const u32 names = i > 0 || item != NONE ? inner_scope : scope;
                         if (repeats && first)
                         {
                             const u32 times = static_cast<u32>(s.nodes[index].content.items.size());
-                            for (u32 k = 0; k < times; k++) { add_item(child, index, names, depth + count, k); }
+                            for (u32 k = 0; k < times; k++) { add_item(child, index, names, depth + count, at, k); }
                         }
                         else
                         {
-                            add(child, index, names, depth + count);
+                            add(child, index, names, depth + count, at);
                         }
                         first = false;
                     }
@@ -445,13 +455,14 @@ namespace tau::ui
             const std::vector<scroll_t> scrolled = std::move(s.scrolls);
             s.scrolls.clear();
             s.recheck = true;
+            s.builds++;
             builder_t b{.s = s};
             const ui_document_t* document = b.read(s.document);
             if (!document) { return; }
 
             s.modal = document->modal;
             s.reference = {std::max(document->reference.x, 1.0f), std::max(document->reference.y, 1.0f)};
-            b.add(document->root, NONE, 0, 0);
+            b.add(document->root, NONE, 0, 0, 0);
             // the first of a name in document order stays the first
             std::ranges::stable_sort(s.names, {}, &named_t::path);
             for (scroll_t& scroll : s.scrolls)
@@ -850,7 +861,7 @@ namespace tau::ui
             case state_kind_e::OPEN: break;
             }
             state_t out = parent;
-            out.clip = state_t{}.clip;
+            out.clip = s.view.clip;
             return out;
         }
 
@@ -989,6 +1000,7 @@ namespace tau::ui
         {
             ZoneScopedN("UI quads");
             s.list.clear();
+            s.list.states[0] = s.view;
             s.states.clear();
             s.solids.clear();
             drawer_t d{.s = s};
@@ -1004,6 +1016,7 @@ namespace tau::ui
 
         void make_states(shown_t& s)
         {
+            s.list.states[0] = s.view;
             for (size_t i = 0; i < s.states.size(); i++) { s.list.states[i + 1] = state_of(s, s.states[i]); }
         }
 
@@ -1047,54 +1060,6 @@ namespace tau::ui
         {
             for (node_t& node : s.nodes) { node.text_changed = true; }
             s.dirty |= LAYOUT;
-        }
-
-        void refresh(shown_t& s, vec2 extent)
-        {
-            if ((s.dirty & BUILD) != 0 || data_changed(s))
-            {
-                ZoneScopedN("UI build");
-                build(s);
-                s.assets.clear();
-                s.waiting = false;
-                s.dirty = LAYOUT | INHERIT;
-                s.inherit_first = 0;
-                s.inherit_end = static_cast<u32>(s.nodes.size());
-            }
-            if (s.recheck) { check_controls(s); }
-            if ((s.dirty & INHERIT) != 0)
-            {
-                inherit(s);
-                gather_assets(s);
-                s.inherit_first = NONE;
-                s.inherit_end = 0;
-            }
-
-            if (s.waiting)
-            {
-                s.waiting = std::ranges::any_of(s.assets, &pending);
-                if (!s.waiting) { texts_changed(s); }
-            }
-            const std::span<const asset_handle_t> reloaded = assets::reloaded_this_frame();
-            if (!reloaded.empty() && std::ranges::find_first_of(s.assets, reloaded) != s.assets.end())
-            {
-                texts_changed(s);
-            }
-            const f32 scale = std::min(extent.x / s.reference.x, extent.y / s.reference.y) * g_scale;
-            if (extent.x != s.extent.x || extent.y != s.extent.y || scale != s.scale)
-            {
-                s.extent = extent;
-                s.scale = scale;
-                texts_changed(s);
-            }
-            s.ready = s.ready || (!s.waiting && !s.nodes.empty());
-            if (!s.ready) { return; }
-
-            if ((s.dirty & LAYOUT) != 0) { lay_out(s); }
-            if (s.reveal != 0) { reveal(s); }
-            if ((s.dirty & (LAYOUT | QUADS)) != 0) { make_quads(s); }
-            else if ((s.dirty & STATES) != 0) { make_states(s); }
-            s.dirty = CLEAN;
         }
 
         // --- the world's screens
@@ -1152,11 +1117,7 @@ namespace tau::ui
 
     instance_t open(data_ref_t<ui_document_t> document, i32 layer)
     {
-        if (!g_default_font)
-        {
-            g_default_font = assets::load_async<font_t>(DEFAULT_FONT_PATH);
-            assets::add_roots(&asset_roots);
-        }
+        need_font();
         auto s = std::make_unique<shown_t>();
         s->id = g_next_id++;
         s->document = document;
@@ -1208,6 +1169,71 @@ namespace tau::ui
 
         vec2 through(const state_t& s, vec2 p)
         { return {s.axis_x.x * p.x + s.axis_y.x * p.y + s.offset.x, s.axis_x.y * p.x + s.axis_y.y * p.y + s.offset.y}; }
+
+        bool back_through(const state_t& s, vec2 p, vec2& out)
+        {
+            const f32 det = s.axis_x.x * s.axis_y.y - s.axis_y.x * s.axis_x.y;
+            if (std::abs(det) < 1e-6f) { return false; }
+            const vec2 d = p - s.offset;
+            out = {(d.x * s.axis_y.y - d.y * s.axis_y.x) / det, (d.y * s.axis_x.x - d.x * s.axis_x.y) / det};
+            return true;
+        }
+
+        void refresh(shown_t& s, vec2 extent, f32 scale)
+        {
+            need_font();
+            if ((s.dirty & BUILD) != 0 || data_changed(s))
+            {
+                ZoneScopedN("UI build");
+                build(s);
+                s.assets.clear();
+                s.waiting = false;
+                s.dirty = LAYOUT | INHERIT;
+                s.inherit_first = 0;
+                s.inherit_end = static_cast<u32>(s.nodes.size());
+            }
+            if (s.recheck) { check_controls(s); }
+            if ((s.dirty & INHERIT) != 0)
+            {
+                inherit(s);
+                gather_assets(s);
+                s.inherit_first = NONE;
+                s.inherit_end = 0;
+            }
+
+            if (s.waiting)
+            {
+                s.waiting = std::ranges::any_of(s.assets, &pending);
+                if (!s.waiting) { texts_changed(s); }
+            }
+            const std::span<const asset_handle_t> reloaded = assets::reloaded_this_frame();
+            if (!reloaded.empty() && std::ranges::find_first_of(s.assets, reloaded) != s.assets.end())
+            {
+                texts_changed(s);
+            }
+            const f32 whole = std::min(extent.x / s.reference.x, extent.y / s.reference.y) * scale;
+            if (extent.x != s.extent.x || extent.y != s.extent.y || whole != s.scale)
+            {
+                s.extent = extent;
+                s.scale = whole;
+                texts_changed(s);
+            }
+            s.ready = s.ready || (!s.waiting && !s.nodes.empty());
+            if (!s.ready) { return; }
+
+            if ((s.dirty & LAYOUT) != 0) { lay_out(s); }
+            if (s.reveal != 0) { reveal(s); }
+            if ((s.dirty & (LAYOUT | QUADS)) != 0) { make_quads(s); }
+            else if ((s.dirty & STATES) != 0) { make_states(s); }
+            s.dirty = CLEAN;
+        }
+
+        void set_view(shown_t& s, const state_t& view)
+        {
+            if (std::memcmp(&s.view, &view, sizeof(state_t)) == 0) { return; }
+            s.view = view;
+            s.dirty |= STATES;
+        }
 
         void scrolled(shown_t& s, const scroll_t& scroll)
         {
@@ -1453,7 +1479,7 @@ namespace tau::ui
                     let_go(*s);
                     continue;
                 }
-                refresh(*s, extent);
+                refresh(*s, extent, g_scale);
                 if (s->ready) { draw(s->list, s->layer); }
             }
         }

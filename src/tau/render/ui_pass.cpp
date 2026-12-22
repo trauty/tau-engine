@@ -47,30 +47,30 @@ namespace tau::renderer::ui_pass
         pipelines::pipeline_h g_pipeline;
 
         struct pass_t
-        { u32 view_hash; };
+        {
+            u32 view_hash;
+            // the target's, width | height << 16
+            u32 size;
+        };
 
         void record(const graph::record_ctx_t& rc, const void* data)
         {
-            const u32 view_hash = static_cast<const pass_t*>(data)->view_hash;
-            u32 offset = 0;
-            if (!frame::find_overlay_globals_offset(view_hash, offset) || !pipelines::bind(rc, g_pipeline, offset))
-            {
-                return;
-            }
+            const pass_t& pass = *static_cast<const pass_t*>(data);
+            if (!pipelines::bind(rc, g_pipeline, frame::view_globals_offset(0))) { return; }
             const u32 flags = ctx.surface_gamma_format != VK_FORMAT_UNDEFINED ? TAU_UI_GAMMA_TARGET : 0u;
             for (const draw_t& d : g_frame.draws)
             {
-                if (d.view_hash != view_hash) { continue; }
+                if (d.view_hash != pass.view_hash) { continue; }
                 pipelines::push(rc.cmd, {g_quads + u64(d.first_quad) * sizeof(gpu::UiQuad),
-                                         g_states + u64(d.first_state) * sizeof(gpu::UiState), flags, 0});
+                                         g_states + u64(d.first_state) * sizeof(gpu::UiState), flags, pass.size});
                 vkCmdDraw(rc.cmd, d.quad_count * 6, 1, 0, 0);
             }
         }
 
-        void build(graph::graph_t& g, const frame::world_targets_t&, const frame::view_targets_t& t, ecs::registry_t&)
+        void add(graph::graph_t& g, u32 view_hash, VkExtent2D extent, graph::image_h target)
         {
-            if (!t.final_output.valid() ||
-                std::ranges::find(g_frame.draws, t.view.name_hash, &draw_t::view_hash) == g_frame.draws.end())
+            if (!target.valid() ||
+                std::ranges::find(g_frame.draws, view_hash, &draw_t::view_hash) == g_frame.draws.end())
             {
                 return;
             }
@@ -79,10 +79,13 @@ namespace tau::renderer::ui_pass
                 g_quads = upload_frame_data(g_frame.quads.data(), g_frame.quads.size() * sizeof(gpu::UiQuad));
                 g_states = upload_frame_data(g_frame.states.data(), g_frame.states.size() * sizeof(gpu::UiState));
             }
-            const graph::pass_h pass =
-                graph::add_pass(g, "UI", &record, pass_t{t.view.name_hash}, graph::PASS_ALIAS_VIEWS);
-            graph::use(g, pass, t.final_output, graph::access_e::COLOR_READ_WRITE);
+            const graph::pass_h pass = graph::add_pass(
+                g, "UI", &record, pass_t{view_hash, extent.width | extent.height << 16}, graph::PASS_ALIAS_VIEWS);
+            graph::use(g, pass, target, graph::access_e::COLOR_READ_WRITE);
         }
+
+        void build(graph::graph_t& g, const frame::world_targets_t&, const frame::view_targets_t& t, ecs::registry_t&)
+        { add(g, t.view.name_hash, t.view.output_extent, t.final_output); }
     } // namespace
 
     void init()
@@ -103,6 +106,12 @@ namespace tau::renderer::ui_pass
         std::swap(g_submitted, g_frame);
         g_submitted.clear();
         g_quads = g_states = 0;
+    }
+
+    void build_canvas(graph::graph_t& g, u32 target_hash, VkExtent2D extent, graph::image_h image)
+    {
+        const graph::scope_t scope(g, "UI");
+        add(g, target_hash, extent, image);
     }
 } // namespace tau::renderer::ui_pass
 

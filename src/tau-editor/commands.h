@@ -74,6 +74,17 @@ namespace tau::editor::commands
         OPEN_ASSET,
         PARENT_FOLDER,
 
+        // the UI document's selected element
+        DUPLICATE_ELEMENT,
+        DELETE_ELEMENT,
+        RENAME_ELEMENT,
+        CUT_ELEMENT,
+        COPY_ELEMENT,
+        PASTE_ELEMENT,
+        SELECT_PARENT_ELEMENT,
+        // the whole document while none is selected
+        FRAME_ELEMENT,
+
         // value: the debug view
         DEBUG_VIEW,
         // value: scene_view::gizmo_e
@@ -100,6 +111,7 @@ namespace tau::editor::commands
         ANY,
         SCENE,
         ASSETS,
+        UI_DOCUMENT,
         COUNT,
     };
 
