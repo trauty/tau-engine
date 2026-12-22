@@ -58,6 +58,7 @@ namespace tau::reflection
             tooltip("The entity's mesh shows the world as seen from the exit: what lies beyond its front (+Z, the mesh "
                     "in its z = 0 plane) continues out of the exit's front. Off, the mesh shows its own material"))
             .field<&view_link_t::exit>(tooltip("The frame the view continues from (its +Z the far side's front)"))
-            .field<&view_link_t::enabled>();
+            .field<&view_link_t::enabled>()
+            .field<&view_link_t::sounds>(tooltip("Sounds from the far side are heard through it"));
     }
 } // namespace tau::reflection

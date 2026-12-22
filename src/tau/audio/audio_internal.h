@@ -1,9 +1,12 @@
 #pragma once
 
 #include "tau/audio/audio.h"
+#include "tau/audio/links.h"
 #include "tau/defines.h"
 #include "tau/ecs_fwd.h"
 #include "tau/math.h"
+
+#include <span>
 
 namespace tau
 {
@@ -37,10 +40,12 @@ namespace tau::audio::detail
     // the desc of a playing voice as it is now, but fade_in and start
     void change(voice_t voice, const play_desc_t& desc);
 
-    // sources.cpp: the world's audio_source_t, and where it is heard from
+    // sources.cpp: the world's audio_source_t, where it is heard from and through what
     void update_sources(world_t& world);
     play_desc_t source_desc(const audio_source_t& source, entity_ref_t entity);
     listener_t find_listener(world_t& world);
+    // the view links sounds pass, until the next call
+    std::span<const opening_t> find_openings(world_t& world);
 
     // false: it rests, out of range or too quiet to be mixed
     TAU_ENGINE_API bool is_mixed(voice_t voice);

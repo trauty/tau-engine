@@ -2,6 +2,7 @@
 
 #include "tau/assets/sound.h"
 #include "tau/audio/audio_internal.h"
+#include "tau/audio/links.h"
 #include "tau/audio/mixer.h"
 #include "tau/components/audio.h"
 #include "tau/components/transform.h"
@@ -55,6 +56,8 @@ namespace tau::audio
         // a voice being mixed stays a little past its range, and ahead of others a little louder
         constexpr f32 STAY_RANGE = 1.1f;
         constexpr f32 STAY_LOUDER = 1.25f;
+        // less of a sound ends without a fade
+        constexpr f32 HEARD = 1e-3f;
 
         enum class state_e : u8
         {
@@ -185,6 +188,8 @@ namespace tau::audio
             bool wanted = false;
         };
         audition_t g_audition;
+
+        ways_t g_ways;
 
         SDL_AudioStream* g_stream = nullptr;
         // sound owed to the frame clock
@@ -361,14 +366,14 @@ namespace tau::audio
             return static_cast<f64>(played > v.frames ? played % v.frames : played);
         }
 
-        // out of the mixer, its clock goes on
-        void rest(playing_t& v)
+        // out of the mixer, its clock goes on; reach: how much of it was heard
+        void rest(playing_t& v, f32 reach)
         {
             v.frame = frame_of(v);
             v.clock = g_mixer.blocks();
             slot_t& slot = g_slots[v.slot];
             voice_state_t& to = g_wish.voices[v.slot];
-            to.fade = ramp(level(v.fade.at(v.clock), 0.0f, v.reach > 0.0f ? QUICK_FADE : 0.0f));
+            to.fade = ramp(level(v.fade.at(v.clock), 0.0f, reach > HEARD ? QUICK_FADE : 0.0f));
             to.stop = true;
             if (v.compressed()) { v.lent = v.slot; }
             else
@@ -437,41 +442,58 @@ namespace tau::audio
             }
         }
 
+        // to the left ear from the sound's left and right, to the right ear, and how much arrives
+        using heard_t = std::array<f32, 5>;
+
         // the same power from every direction; ahead each ear gets half of it
+        heard_t hear_one(const arrival_t& arrival, f32 radius, u32 channels, const vec3& to_right)
+        {
+            // 0 around the listener, 1 a point beside it
+            const f32 point = std::min(arrival.distance / radius, 1.0f);
+            const f32 to = length(arrival.towards);
+            const f32 across = to > 0.0f ? dot(arrival.towards, to_right) / to * point : 0.0f;
+            const f32 angle = (1.0f + SIDE * across) * QUARTER_PI;
+            const f32 left = std::cos(angle) * arrival.reach;
+            const f32 right = std::sin(angle) * arrival.reach;
+            if (channels == 1) { return {left, 0.0f, right, 0.0f, arrival.reach}; }
+            // a stereo sound opens up inside its radius
+            const f32 both = 0.5f * point;
+            const f32 own = (1.0f - point) * HALF_POWER * arrival.reach;
+            return {left * both + own, left * both, right * both, right * both + own, arrival.reach};
+        }
+
+        // over every way it takes to the listener, their powers together
         void hear_from(playing_t& v, const detail::listener_t& listener)
         {
-            const vec3 to = v.point - listener.position;
-            const f32 distance = length(to);
-            const f32 stay = v.slot != NONE ? STAY_RANGE : 1.0f;
-            // NaN: not heard
-            if (!listener.valid || !(distance < v.desc.range * stay))
+            arrival_t arrivals[ways_t::MAX_WAYS + 1];
+            const ways_t::source_t source = {
+                .point = v.point,
+                .radius = std::clamp(not_negative(v.desc.radius), MIN_RADIUS, MAX_RADIUS),
+                .range = v.desc.range,
+                .farthest = v.desc.range * (v.slot != NONE ? STAY_RANGE : 1.0f),
+            };
+            const u32 count = listener.valid ? g_ways.find(source, arrivals) : 0;
+            if (count == 0)
             {
                 v.reach = 0.0f;
                 set_gain(v, 0.0f, 0.0f, 0.0f, 0.0f);
                 return;
             }
-            const f32 radius = std::clamp(not_negative(v.desc.radius), MIN_RADIUS, MAX_RADIUS);
-            const f32 share = std::min(distance / v.desc.range, 1.0f);
-            const f32 window = 1.0f - share * share * share * share;
-            const f32 falloff = radius / std::max(distance, radius) * window * window;
 
-            // 0 around the listener, 1 a point beside it
-            const f32 point = std::min(distance / radius, 1.0f);
-            const f32 across = distance > 0.0f ? dot(to, listener.right) / distance * point : 0.0f;
-            const f32 angle = (1.0f + SIDE * across) * QUARTER_PI;
-            const f32 left = std::cos(angle) * falloff;
-            const f32 right = std::sin(angle) * falloff;
-            // past the range it still counts as heard, at 0: it stays
-            v.reach = std::max(falloff, 1e-6f);
-            if (v.channels == 1)
+            heard_t heard = hear_one(arrivals[0], source.radius, v.channels, listener.right);
+            if (count > 1)
             {
-                set_gain(v, left, 0.0f, right, 0.0f);
-                return;
+                for (f32& x : heard) { x *= x; }
+                for (u32 i = 1; i < count; i++)
+                {
+                    const heard_t more = hear_one(arrivals[i], source.radius, v.channels, listener.right);
+                    for (u32 k = 0; k < heard.size(); k++) { heard[k] += more[k] * more[k]; }
+                }
+                for (f32& x : heard) { x = std::sqrt(x); }
             }
-            // a stereo sound opens up inside its radius
-            const f32 both = 0.5f * point;
-            const f32 own = (1.0f - point) * HALF_POWER * falloff;
-            set_gain(v, left * both + own, left * both, right * both, right * both + own);
+            // past the range it still counts as heard, at 0: it stays
+            v.reach = std::max(heard[4], 1e-6f);
+            set_gain(v, heard[0], heard[1], heard[2], heard[3]);
         }
 
         // false: its entity is gone
@@ -491,14 +513,33 @@ namespace tau::audio
             return true;
         }
 
+        // no sound with a place is heard from farther than this
+        f32 farthest()
+        {
+            f32 out = 0.0f;
+            for (u32 i = 0; i < g_playing.used; i++)
+            {
+                const playing_t& v = g_voices[g_playing.order[i]];
+                if (v.desc.at.set && v.desc.range > out) { out = v.desc.range; }
+            }
+            return out * STAY_RANGE;
+        }
+
         // every voice's place, time and gain; the loudest get the mixer's slots
         void hear(world_t& world, const detail::listener_t& listener, bool held)
         {
+            const f32 range = farthest();
+            if (listener.valid && range > 0.0f)
+            {
+                g_ways.build(detail::find_openings(world), listener.position, range);
+            }
+
             u32 wanting = 0;
             for (u32 i = g_playing.used; i-- > 0;)
             {
                 playing_t& v = g_voices[g_playing.order[i]];
                 if (v.state == state_e::LOADING) { continue; }
+                const f32 before = v.reach;
                 if (!v.desc.at.set) { hear_everywhere(v); }
                 else
                 {
@@ -514,7 +555,7 @@ namespace tau::audio
 
                 if (v.reach == 0.0f && can_rest(v))
                 {
-                    if (v.slot != NONE) { rest(v); }
+                    if (v.slot != NONE) { rest(v, before); }
                     else
                     {
                         pass_time(v, held);
@@ -543,7 +584,7 @@ namespace tau::audio
                 playing_t& v = g_voices[g_wanting[i].second];
                 // none of those that never give way
                 if (!gives_way(v)) { continue; }
-                if (v.slot != NONE) { rest(v); }
+                if (v.slot != NONE) { rest(v, v.reach); }
                 else
                 {
                     pass_time(v, held);

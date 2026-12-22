@@ -77,7 +77,8 @@ namespace tau::audio
         // seconds into the sound; far into an mp3 costs milliseconds
         f32 start = 0.0f;
 
-        // none: the same wherever the listener is (the active camera, or an audio_listener_t); with one pan is unused
+        // none: the same wherever the listener is (the active camera, or an audio_listener_t); with one pan is unused.
+        // Also heard through view links, two in a row at most, as far away and from where it seems to be there
         place_t at;
         // metres: at full volume up to radius and all around the listener inside it, half as much (6 dB) at each
         // doubling from there, silent from range

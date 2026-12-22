@@ -408,6 +408,12 @@ co_await tau::co::until([&] { return !audio::is_playing(line); });  // a corouti
   moves between the ears without ever leaving one of them, and inside its radius it is
   all around. `audio_listener_t` on an entity hears from there instead (the player
   under a camera high above); left and right stay the camera's.
+* **View links**: a sound also reaches the listener through every `view_link_t`, up to
+  two in a row: from where it would be seen, as loud as that way is long. Beside the
+  opening it bends around the edge and gets quieter by the detour (6 dB for a metre).
+  Stepping through changes nothing: what came through the link is then heard directly.
+  What lies behind a link's surface is heard around it. Walls do not muffle anything yet.
+  `sounds` off makes a link a screen, only to be seen through.
 * **1024 sounds, 128 of them mixed**: one out of range costs next to nothing and is
   where it would have been when it comes back (a long mp3 or ogg loop where it was).
   Past 128 the quietest of `EFFECTS` and `AMBIENT` do the same. Too many loud ones

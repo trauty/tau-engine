@@ -4,6 +4,7 @@
 #include "tau/audio/audio_internal.h"
 #include "tau/components/audio.h"
 #include "tau/components/transform.h"
+#include "tau/components/view_link.h"
 #include "tau/profiling.h"
 #include "tau/systems/camera.h"
 #include "tau/systems/guid.h"
@@ -11,6 +12,8 @@
 #include "tau/world.h"
 
 #include <algorithm>
+#include <span>
+#include <vector>
 
 namespace tau::audio
 {
@@ -164,6 +167,33 @@ namespace tau::audio
             if (!out.valid) { out.right = normalize(frame[0].xyz()); }
             out.valid = true;
             return out;
+        }
+
+        std::span<const opening_t> find_openings(world_t& world)
+        {
+            static std::vector<opening_t> found;
+            found.clear();
+            ecs::registry_t& reg = world.registry;
+            for (auto [entity, link] : reg.view<view_link_t>().each())
+            {
+                if (!link.enabled || !link.sounds || !reg.valid(link.exit)) { continue; }
+                if (!reg.all_of<transform_t>(entity) || !reg.all_of<transform_t>(link.exit)) { continue; }
+                const mat4 surface = transform_system::shown_world_matrix(reg, entity);
+                const vec2 scale = {length(surface[0].xyz()), length(surface[1].xyz())};
+                plane_rect_t rect = plane_rect(reg, entity);
+                rect.lo = rect.lo * scale;
+                rect.hi = rect.hi * scale;
+                const mat4 frame = view_link_frame(surface);
+                found.push_back({
+                    .surface = entity,
+                    .exit = link.exit,
+                    .frame = frame,
+                    .to_frame = inverse(frame),
+                    .rect = rect,
+                    .through = view_link_through(surface, transform_system::shown_world_matrix(reg, link.exit)),
+                });
+            }
+            return found;
         }
     } // namespace detail
 } // namespace tau::audio
