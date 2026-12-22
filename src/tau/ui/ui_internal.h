@@ -12,6 +12,8 @@ namespace tau::ui::detail
     void take_input(world_t& world, f32 real_dt);
     // after the world's update: the world's screens and what code opened, laid out and drawn
     void update(world_t& world, f32 real_dt);
+    // one over the whole output was opened and is still loading: whether it is modal shows then
+    TAU_ENGINE_API bool opening();
     // before the assets go
     void shutdown();
 } // namespace tau::ui::detail

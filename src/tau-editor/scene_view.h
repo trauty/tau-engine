@@ -77,8 +77,9 @@ namespace tau::editor::scene_view
     vec2 mouse_pixel(const view_t& view);
     bool inside(const view_t& view, vec2 pixel);
 
-    // Play: the game has the input (input::has_focus). Play gives it; Escape (once the game has seen it), a click
-    // outside the view and the window's focus loss take it back; a click in the view gives it again
+    // Play: the game has the input (input::has_focus). Play gives it; Escape (once the game has seen it, and opened no
+    // menu by it), a click outside the view and the window's focus loss take it back; a click in the view gives it
+    // again
     bool game_focused();
     void set_game_focus(bool focused);
 

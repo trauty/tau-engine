@@ -521,24 +521,29 @@ namespace tau::ui
             }
         }
 
-        // the nearest that way, more across it counting double; none: the furthest the other way beside it
-        const control_t* next_control(shown_t& s, const control_t& from, const way_t& way)
+        struct next_t
+        {
+            const control_t* best = nullptr;
+            // the furthest the other way beside it
+            const control_t* around = nullptr;
+        };
+
+        // the nearest that way, more across it counting double. inside: only those in this scrolling element, seen or
+        // not; NONE: all that is seen
+        next_t next_in(shown_t& s, const control_t& from, const way_t& way, u32 inside)
         {
             const u32 a = way.axis;
             const u32 b = 1 - a;
             const rect_t r = drawn_rect(s, from);
-            const control_t* best = nullptr;
-            const control_t* around = nullptr;
+            next_t next;
             f32 least = 1e9f;
             f32 furthest = 0.0f;
             each_reachable(s,
                            [&](const control_t& c)
                            {
-                               if (c.key == from.key) { return; }
+                               if (c.key == from.key || (inside != NONE && !below(s, c.node, inside))) { return; }
                                rect_t o = drawn_rect(s, c);
-                               // from outside only what is seen of a scrolled one
-                               const u32 around_it = scroller_of(s, c.node);
-                               if (around_it != NONE && !below(s, from.node, around_it))
+                               if (const u32 list = scroller_of(s, c.node); list != NONE && list != inside)
                                {
                                    const rect_t& clip = s.list.states[c.state].clip;
                                    for (const u32 i : {0u, 1u})
@@ -560,16 +565,30 @@ namespace tau::ui
                                    if (far < least)
                                    {
                                        least = far;
-                                       best = &c;
+                                       next.best = &c;
                                    }
                                }
                                else if (centre < 0.0f && apart <= 0.0f && -centre > furthest)
                                {
                                    furthest = -centre;
-                                   around = &c;
+                                   next.around = &c;
                                }
                            });
-            return best ? best : around;
+            return next;
+        }
+
+        // a scrolling list goes on to its end before what is beside it; around: into one at its other end
+        const control_t* next_control(shown_t& s, const control_t& from, const way_t& way)
+        {
+            for (u32 list = scroller_of(s, from.node); list != NONE; list = scroller_of(s, list))
+            {
+                if (const control_t* c = next_in(s, from, way, list).best) { return c; }
+            }
+            const next_t next = next_in(s, from, way, NONE);
+            if (next.best || !next.around) { return next.best; }
+            const u32 list = scroller_of(s, next.around->node);
+            const control_t* end = list != NONE ? next_in(s, from, way, list).around : nullptr;
+            return end ? end : next.around;
         }
 
         const control_t* focused_control(shown_t& s)

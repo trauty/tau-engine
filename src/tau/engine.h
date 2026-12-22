@@ -13,6 +13,7 @@ namespace tau::engine
     using event_callback_t = std::function<bool(const SDL_Event&)>;
     using ui_callback_t = std::function<void()>;
     using post_render_callback_t = std::function<void()>;
+    using quit_callback_t = std::function<void()>;
 
 #ifdef NDEBUG
     inline constexpr bool DEBUG_BUILD = false;
@@ -85,4 +86,6 @@ namespace tau::engine
     TAU_ENGINE_API void set_event_callback(event_callback_t cb);
     TAU_ENGINE_API void set_ui_callback(ui_callback_t cb);
     TAU_ENGINE_API void set_post_render_callback(post_render_callback_t cb);
+    // what game::quit() does; none: exit()
+    TAU_ENGINE_API void set_quit_callback(quit_callback_t cb);
 } // namespace tau::engine

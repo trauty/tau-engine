@@ -247,7 +247,8 @@ Mouse look holds the pointer: `input::set_cursor(cursor_e::LOCKED)` (or
 the game has the input (`input::has_focus()`): in a build while its window is
 focused, in the editor while the Play view is. Play focuses the view; Escape
 (the game still sees it) or a click outside gives the input back to the editor,
-a click in the view takes it again. Every Play starts `NORMAL`.
+a click in the view takes it again. An Escape that opens a modal document, a pause
+menu, leaves the input with the game. Every Play starts `NORMAL`.
 
 ### Coroutines
 
@@ -626,13 +627,16 @@ changed |= ui::edit(menu, "quality", options.quality);                 // an enu
 ui::set_items(menu, "levels", names);                                  // the first child once for each
 for (u32 i = 0; i < names.size(); i++) { ui::set_text(menu, ui::item("levels", i, "time"), "{:.2f}", best[i]); }
 if (const auto level = ui::clicked_item(menu, "levels")) { load(*level); }
+
+if (ui::clicked(menu, "quit")) { tau::game::quit(); }                  // a build ends, the editor stops Play
 ```
 
 * **States**: a style has values for a control that is `on`, `focused`, `pressed` or
   `disabled`, over its others. Elements in a control take its states too: the mark in a
   toggle, the text of a button.
 * **One focus** for all devices: the control under the pointer, or the one the keys or the
-  pad are on. They go to the nearest one that way, and around at the end.
+  pad are on. They go to the nearest one that way, in a scrolling list to its end first,
+  and around at the end.
 * **Scrolling**: `layout.scroll` in a column or row, by the wheel, its bar (`bar_color`)
   and the focus. A list of 1000 rows costs what is seen of it.
 * **Its actions** are `ui_confirm`, `ui_back`, `ui_left`, `ui_right`, `ui_up` and `ui_down`

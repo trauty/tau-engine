@@ -90,6 +90,15 @@ namespace tau::game
 
     // a stage's systems in run order; valid until the next add / remove
     TAU_ENGINE_API std::span<const system_t> systems(stage_e stage);
+
+    // from a menu: after this frame's systems a build ends, the editor stops Play
+    TAU_ENGINE_API void quit();
+
+    namespace detail
+    {
+        // it was asked for since the last call
+        bool take_quit();
+    } // namespace detail
 } // namespace tau::game
 
 #define TAU_GAME_HOOK(when, id)                                                                                        \

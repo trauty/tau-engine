@@ -31,6 +31,8 @@
 #include "tau/rhi/shader_shared.h"
 #include "tau/systems/camera.h"
 #include "tau/systems/guid.h"
+#include "tau/time.h"
+#include "tau/ui/ui_internal.h"
 #include "tau/world.h"
 
 #include <algorithm>
@@ -449,6 +451,10 @@ namespace tau::editor::scene_view
             draw->AddText(pos, theme::color(theme::color_e::TEXT), text);
         }
         bool g_game_focus = false;
+        // seconds since an Escape the game has seen; below 0: none
+        f32 g_escape = -1.0f;
+        // for a menu it opened to load
+        constexpr f32 ESCAPE_WAIT = 0.5f;
         // ImGui's focus follows at the next update
         bool g_focus_view = false;
         // ImGui is kept off a held pointer
@@ -461,6 +467,7 @@ namespace tau::editor::scene_view
     {
         if (focused && !g_game_focus) { g_focus_view = true; }
         g_game_focus = focused;
+        g_escape = -1.0f;
         input::detail::set_view_focus(focused);
     }
 
@@ -642,11 +649,16 @@ namespace tau::editor::scene_view
 
     void update(const editor_context_t& ctx)
     {
-        // a menu's own back; the pointer is free then, a click outside takes the input
-        if (ctx.mode == editor_mode_e::PLAY && g_game_focus && input::key_pressed(input::key_e::ESCAPE) &&
-            !input::detail::ui_modal())
+        // a menu keeps the input, also one the game opens on this Escape: its pointer is free, a click outside takes it
+        if (input::detail::ui_modal()) { g_escape = -1.0f; }
+        else if (g_escape >= 0.0f)
         {
-            set_game_focus(false);
+            g_escape += static_cast<f32>(time::get_dt());
+            if (!ui::detail::opening() || g_escape > ESCAPE_WAIT) { set_game_focus(false); }
+        }
+        else if (ctx.mode == editor_mode_e::PLAY && g_game_focus && input::key_pressed(input::key_e::ESCAPE))
+        {
+            g_escape = 0.0f;
         }
         if (g_focus_view)
         {

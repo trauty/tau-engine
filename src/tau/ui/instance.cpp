@@ -2117,6 +2117,12 @@ namespace tau::ui
 
         void end_play() { g_shown.clear(); }
 
+        bool opening()
+        {
+            return std::ranges::any_of(g_shown, [](const auto& s)
+                                       { return s->visible && !s->closing && !s->ready && !s->placed; });
+        }
+
         void shutdown()
         {
             g_shown.clear();

@@ -251,7 +251,16 @@ namespace tau::game
             return removed;
         }
 
+        bool g_quit = false;
+
         const modules::unload_hook_registrar_t g_unload({"hook(s)", &remove_hooks_of});
         const modules::unload_hook_registrar_t g_unload_systems({"system(s)", &remove_systems_of});
     } // namespace
+
+    void quit() { g_quit = true; }
+
+    namespace detail
+    {
+        bool take_quit() { return std::exchange(g_quit, false); }
+    } // namespace detail
 } // namespace tau::game

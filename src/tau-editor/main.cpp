@@ -385,6 +385,8 @@ int main(int argc, char** argv)
 
     tau::engine::set_ui_callback([&]() { update_editor_ui(editor_ctx); });
 
+    tau::engine::set_quit_callback([] { tau::editor::commands::push(tau::editor::commands::command_e::STOP); });
+
     tau::engine::set_post_render_callback(
         []()
         {

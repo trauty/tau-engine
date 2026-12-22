@@ -5,6 +5,7 @@
 #include "tau/audio/audio_internal.h"
 #include "tau/cpu_timers.h"
 #include "tau/defines.h"
+#include "tau/game.h"
 #include "tau/input.h"
 #include "tau/jobs.h"
 #include "tau/log.h"
@@ -50,6 +51,7 @@ namespace tau::engine
         event_callback_t user_event_cb;
         ui_callback_t user_ui_cb;
         post_render_callback_t user_post_render_cb;
+        quit_callback_t user_quit_cb;
 
         // init's failure path once threads and SDL may run: the job threads must be joined
         bool init_failed(SDL_Window* window)
@@ -265,6 +267,14 @@ namespace tau::engine
                 tau::audio::detail::update(*active_world, tau::time::get_dt());
                 tau::ui::detail::update(*active_world, static_cast<f32>(tau::time::get_dt()));
             }
+            if (tau::game::detail::take_quit())
+            {
+                if (user_quit_cb) { user_quit_cb(); }
+                else
+                {
+                    exit();
+                }
+            }
 
             tau::renderer::frame::render(*active_world);
 
@@ -336,4 +346,5 @@ namespace tau::engine
     void set_event_callback(event_callback_t cb) { user_event_cb = cb; }
     void set_ui_callback(ui_callback_t cb) { user_ui_cb = cb; }
     void set_post_render_callback(post_render_callback_t cb) { user_post_render_cb = cb; }
+    void set_quit_callback(quit_callback_t cb) { user_quit_cb = cb; }
 } // namespace tau::engine
