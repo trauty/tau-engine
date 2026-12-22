@@ -30,10 +30,12 @@ namespace tau
         TRANSPARENT_ALPHA,
         TRANSPARENT_ADD,
         TRANSPARENT_MULT,
-        // dual source: dst = src0 + dst x src1 (premultiplied colour, per-channel transmittance), alpha kept
+        // dual source: dst = src0 + dst x src1 (premultiplied colour, per-channel transmittance), alpha: dst x src1
         TRANSPARENT_DUAL,
         // dst = src0 + dst x (1 - alpha)
         TRANSPARENT_PREMULTIPLIED,
+        // the same over the image: its alpha keeps the share of it still seen, dst x (1 - alpha)
+        TRANSPARENT_LAYER,
     };
 
     // DYNAMIC: set per draw (pipelines::set_raster)

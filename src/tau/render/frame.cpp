@@ -1201,11 +1201,6 @@ namespace tau::renderer::frame
                 const graph::scope_t scope(g, "Transparency");
                 transparency::build(g, w, v, scene::of(world), fogged);
             }
-            if (lit && !traced && (debug_view == debug_view_e::OFF || luminance_view))
-            {
-                const graph::scope_t scope(g, "Particles");
-                particles::draw(g, w, v, world, fogged);
-            }
             // where the producers (captures) see it, like the lit HDR
             {
                 const graph::scope_t scope(g, "Debug views");
@@ -1249,7 +1244,8 @@ namespace tau::renderer::frame
                                        .motion = v.gbuffer.motion,
                                        .depth = v.scene_depth,
                                        .prev_depth = v.prev.depth,
-                                       .opaque = v.opaque_color}
+                                       .opaque = v.opaque_color,
+                                       .coverage = v.covered ? v.scene_color : graph::image_h{}}
                 });
             }
             run_producers(g, w, v, reg, next, std::numeric_limits<i32>::max());

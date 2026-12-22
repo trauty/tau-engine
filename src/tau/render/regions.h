@@ -84,6 +84,9 @@ namespace tau::renderer::regions
     void add_depth(graph::graph_t& g, const frame::view_targets_t& t, u32 region, graph::image_h out);
     // the conditional rendering of a region's draws: its pixel count in t.regions.counts
     u32 predicate_offset(u32 region);
+    // a region's draws and dispatches between the two are skipped without pixels of its own; region 0: nothing is
+    void begin_if_seen(const graph::record_ctx_t& rc, graph::buffer_h counts, u32 region);
+    void end_if_seen(const graph::record_ctx_t& rc, u32 region);
     // a pass reading region pixels or last frame's (tau_regions.slang)
     void use(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& t);
     // the view's world passes take their region kernels (the REGIONS switch)

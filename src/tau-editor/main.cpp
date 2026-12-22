@@ -28,6 +28,7 @@
 #include "tau-editor/panels/inspector.h"
 #include "tau-editor/panels/title_bar.h"
 #include "tau-editor/panels/ui_document.h"
+#include "tau-editor/particle_edit.h"
 #include "tau-editor/picking.h"
 #include "tau-editor/play_mode.h"
 #include "tau-editor/prefab_edit.h"
@@ -244,6 +245,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     if (!tau::editor::project_open::busy()) { tau::editor::commands::draw_unsaved_prompt(ctx); }
 
     tau::editor::sound_edit::update(world, ctx);
+    tau::editor::particle_edit::update(world, ctx);
     tau::editor::handles::update(world, ctx);
     tau::editor::scene_view::update(ctx);
     tau::editor::history::update(world);
@@ -353,6 +355,7 @@ int main(int argc, char** argv)
     tau::editor::data_edit::init(editor_ctx);
     tau::editor::import_edit::init(editor_ctx);
     tau::editor::sound_edit::init(editor_ctx);
+    tau::editor::particle_edit::init(editor_ctx);
     tau::editor::mixer_edit::init(editor_ctx);
     tau::editor::ui_edit::init(editor_ctx);
     tau::editor::panels::init_ui_document();

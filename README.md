@@ -467,6 +467,10 @@ comes back (they hit nothing and raise no events). Three things make an effect:
   material, how many a second or at once, how long they live, when it starts and ends.
 * **A Particle Source** (`particle_source_t`) plays an effect from its entity in Play, +Y its up.
 
+In Edit the selected sources play, and those below a selected entity: whatever their `playing`,
+as their fields and the effect are edited, one that ends over and over. The Inspector has
+**Restart** and pause; nothing of it is saved.
+
 A source's fields may change while it plays: `playing` starts and stops it (what lives plays
 out), `amount` scales its rates and bursts. One that comes to its end sets `playing` to false.
 What only happens once needs no entity:
@@ -481,7 +485,12 @@ particles::burst(world, splinters, {.at = hit.point, .up = hit.normal}); // a da
   the GI, and fogged there. `Round` keeps the light's direction, so smoke is brighter towards it;
   `Flat` is for dust and splashes, `None` for what only glows. They cast no shadows.
 * **Colour and emission** are apart: opacity 0 with emission only adds light (sparks), opacity
-  with a colour covers (smoke). Everything is drawn far to near in one go.
+  with a colour covers (smoke). Everything is drawn far to near.
+* **Glass**: each particle is drawn before or after a pane as its centre lies behind or in front of
+  it. Past 31 pieces of glass in view the ones closest behind each other count as one.
+* **View links** show the particles at their far side; a particle itself does not go through one.
+* **Anti-aliasing**: where particles cover the image its history weighs less, so fast sparks stay
+  bright and smoke does not smear.
 * **Soft edges**: a sprite fades within `softness` metres of a surface.
 * **Local** emitters' particles move along with their source; the others stay in the world where
   they were born. After `entity::teleport` none are born along the jump.
@@ -520,8 +529,8 @@ public struct Embers : IParticleClass
 ```
 
 `tau_particle.slang` has the whole contract. A class that needs code for its pixels, not only a
-texture, is an `IParticlePixel` with a `pixel` function; it is compiled into the shader that draws
-every particle, so few should.
+texture, is an `IParticlePixel` with a `pixel` function; while one plays every particle is drawn
+by a heavier shader that has all of them, so few should.
 
 ### Text and 2D drawing
 

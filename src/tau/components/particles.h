@@ -6,8 +6,8 @@
 
 namespace tau
 {
-    // plays its effect in Play from its entity, +y its up. The fields may change while it plays; one for a moment (a
-    // hit, a splash) is particles::burst instead
+    // plays its effect in Play from its entity, +y its up (in Edit while it is selected, on repeat). The fields may
+    // change while it plays; one for a moment (a hit, a splash) is particles::burst instead
     struct TAU_ENGINE_API particle_source_t
     {
         data_ref_t<particle_effect_t> effect;

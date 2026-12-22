@@ -328,6 +328,7 @@ namespace tau::renderer::fsr3
         c.min_disocclusion_accumulation = -1.0f / 3.0f;
         c.reactive_threshold = REACTIVE_THRESHOLD;
         c.reactive_value = REACTIVE_VALUE;
+        c.covered = view.coverage.valid() ? 1u : 0u;
         // RCAS from the accumulation's colour into the output: FsrRcasCon's exp2(-stops) is the setting
         const f32 sharpness = std::clamp(view.sharpness, 0.0f, 1.0f);
         const bool sharpen = sharpness > 0.0f;

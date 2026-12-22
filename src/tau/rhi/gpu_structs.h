@@ -1016,7 +1016,8 @@ namespace tau::gpu
         uint motion;   // the G-buffer's uv offset to last frame
         uint prev;     // T2x: last frame's out; none: nothing to resolve with
         uint resolved; // T2x storage: RGB10A2, out resolved with prev
-        uint _pad[3];
+        uint coverage; // T2x: the HDR with the share particles left uncovered in a; none: none drew
+        uint _pad[2];
     };
 
     // taa.slang
@@ -1028,7 +1029,8 @@ namespace tau::gpu
         uint prev_depth; // sampled: last frame's depth
         uint history;    // sampled: last frame's out; none: nothing to reproject
         uint out;        // storage: RGBA16F the resolved HDR, the sample count in a (next frame's history)
-        uint _pad[2];
+        uint covered;    // 1: particles drew, color's a is the share they left uncovered
+        uint _pad;
     };
 
     // fsr3/*.slang (render/post/fsr3.h): FSR 3.1's constants (cbFSR3Upscaler's order), SPD's, then every resource of
@@ -1114,7 +1116,7 @@ namespace tau::gpu
         // cs_fsr3_rcas: this frame's upscaled colour | lock, FsrRcasCon's linear sharpness (exp2 of minus the stops)
         uint s_rcas_input;
         float rcas_sharpness;
-        uint _pad;
+        uint covered; // 1: particles drew, s_color's a is the share they left uncovered
     };
 
     // refl_probe.slang; storage ids unless noted
@@ -1468,21 +1470,36 @@ namespace tau::gpu
         uint64_t sprites;
         uint64_t keys;
         uint64_t counters; // ParticleCounters
-        float4 planes[6];  // the view's frustum, inside >= 0
+        uint64_t surfaces; // ParticleSurface, far to near
+        uint surface_count;
+        uint piece_bits;                    // of the sort key
+        float4 planes[TAU_PARTICLE_PLANES]; // inside >= 0
         float dt;
         float time; // seconds of the world's particles
-        uint _pad[2];
+        uint plane_count;
+        uint _pad;
     };
 
-    // the sprites seen, then what draws and lights them (indirect)
+    // a glass surface the particles are sorted against (transparency.cpp), several where there are too many
+    struct ParticleSurface
+    {
+        float3 center;  // its sphere, world
+        float radius;   // 0: sorted by the distance alone
+        float3 normal;  // a flat one's, else 0
+        float distance; // from the camera, as the glass is sorted
+    };
+
+    // the sprites seen, then what sorts, lights and draws them (indirect)
     struct ParticleCounters
     {
         uint visible;
         uint light_groups[3];
-        uint vertices;
-        uint instances;
-        uint first_vertex;
-        uint first_instance;
+        // the sort's passes after the first
+        uint sort_tiles[3];
+        uint sort_blocks[3];
+        uint pieces[TAU_PARTICLE_PIECES];
+        // per piece: vertices, instances, first vertex, first instance
+        uint draws[4u * TAU_PARTICLE_PIECES];
     };
 
     // a particle as a view draws it
@@ -1525,10 +1542,11 @@ namespace tau::gpu
         uint64_t dst;
         uint64_t counts; // digit major, a count per tile
         uint64_t sums;   // per TAU_SORT_SCAN counts
+        uint64_t live;   // uint: the elements there are, 0: count of them
         uint count;
         uint shift;
-        uint tiles;
-        uint blocks; // of TAU_SORT_SCAN counts
+        uint skip; // elements with this key are left out
+        uint _pad;
     };
 
     // particle_draw.slang's
@@ -1537,8 +1555,9 @@ namespace tau::gpu
         uint64_t sprites;
         uint64_t order;
         uint64_t emitters;
-        uint depth; // sampled id
-        uint _pad;
+        uint depth;  // sampled id
+        uint steady; // 1: without the jitter, as nothing takes it back out where they cover (SMAA T2X)
+        float4 clip; // world, kept where dot(xyz, p) + w >= 0: a view region's exit (the view's own: 0, 0, 0, 1)
     };
 
     // vis_view.slang's cs_gbuffer_view; storage ids
@@ -1807,12 +1826,13 @@ namespace tau::gpu
     X(ParticleEmitterData, 96)                                                                                         \
     X(ParticleSpawn, 96)                                                                                               \
     X(ParticleGroup, 16)                                                                                               \
-    X(ParticleParams, 160)                                                                                             \
-    X(ParticleCounters, 32)                                                                                            \
+    X(ParticleParams, 272)                                                                                             \
+    X(ParticleSurface, 32)                                                                                             \
+    X(ParticleCounters, 680)                                                                                           \
     X(ParticleSprite, 64)                                                                                              \
     X(ParticleLightParams, 96)                                                                                         \
-    X(SortParams, 48)                                                                                                  \
-    X(ParticleDrawParams, 32)
+    X(SortParams, 56)                                                                                                  \
+    X(ParticleDrawParams, 48)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

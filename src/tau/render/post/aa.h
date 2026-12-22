@@ -50,8 +50,15 @@ namespace tau::renderer::aa
         // the HDR before transparent surfaces drew over it (frame::view_targets_t::opaque_color), invalid where none
         // drew: their motion is not the G-buffer's (FSR3's reactive mask)
         graph::image_h opaque;
+        // the HDR where particles drew over it, its alpha the share they left uncovered; invalid where none drew. They
+        // move on their own: the history under them is another place's
+        graph::image_h coverage;
     };
 
     // the modes that read the HDR before transparent surfaces drew (aa::view_t::opaque): transparency keeps it then
     constexpr bool reads_opaque(aa_mode_e mode) { return mode == aa_mode_e::FSR3; }
+
+    // the modes with a history (aa::view_t::coverage)
+    constexpr bool reads_coverage(aa_mode_e mode)
+    { return mode == aa_mode_e::SMAA_T2X || mode == aa_mode_e::TAA || mode == aa_mode_e::FSR3; }
 } // namespace tau::renderer::aa

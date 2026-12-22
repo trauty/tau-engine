@@ -32,7 +32,9 @@ void cs_smaa_t2x(uint3 tid: SV_DispatchThreadID)
         const float2 velocity = -SMAA_DECODE_VELOCITY(SMAASamplePoint(p.motion, uv));
         const float4 previous = smaa_load_linear(p.prev, int2(floor((uv + velocity) * p.rt_metrics.zw)));
         const float delta = abs(a * a - previous.a * previous.a) / 5.0f;
-        const float weight = 0.5f * saturate(1.0f - sqrt(delta) * SMAA_REPROJECTION_WEIGHT_SCALE);
+        float weight = 0.5f * saturate(1.0f - sqrt(delta) * SMAA_REPROJECTION_WEIGHT_SCALE);
+        // particles move on their own: last frame's are elsewhere
+        if (p.coverage != TAU_BINDLESS_NONE) { weight *= saturate(getTexture(p.coverage).Load(int3(int2(tid.xy), 0)).a); }
         resolved = smaa_to_10_bit(linear_to_srgb(lerp(srgb_to_linear(current), previous.rgb, weight)));
     }
     getStorageImage(p.resolved)[tid.xy] = float4(resolved, 1.0f);

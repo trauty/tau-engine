@@ -138,18 +138,9 @@ namespace tau::renderer::regions
             const gpu::RegionParams params = resolved(*rc.graph, p);
             if (!pipelines::bind(rc, g_depth, frame::view_globals_offset(p.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
-            const bool region = p.params.first != 0;
-            if (region)
-            {
-                const VkConditionalRenderingBeginInfoEXT cond = {
-                    .sType = VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT,
-                    .buffer = graph::buffer(*rc.graph, p.counts),
-                    .offset = predicate_offset(p.params.first),
-                };
-                vkCmdBeginConditionalRenderingEXT(rc.cmd, &cond);
-            }
+            begin_if_seen(rc, p.counts, p.params.first);
             vkCmdDraw(rc.cmd, 6, 1, 0, 0);
-            if (region) { vkCmdEndConditionalRenderingEXT(rc.cmd); }
+            end_if_seen(rc, p.params.first);
         }
 
         void record_counts_clear(const graph::record_ctx_t& rc, const void* data)
@@ -619,6 +610,22 @@ namespace tau::renderer::regions
     }
 
     u32 predicate_offset(u32 region) { return (region - 1) * u32(sizeof(gpu::RegionCount)); }
+
+    void begin_if_seen(const graph::record_ctx_t& rc, graph::buffer_h counts, u32 region)
+    {
+        if (region == 0) { return; }
+        const VkConditionalRenderingBeginInfoEXT cond = {
+            .sType = VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT,
+            .buffer = graph::buffer(*rc.graph, counts),
+            .offset = predicate_offset(region),
+        };
+        vkCmdBeginConditionalRenderingEXT(rc.cmd, &cond);
+    }
+
+    void end_if_seen(const graph::record_ctx_t& rc, u32 region)
+    {
+        if (region != 0) { vkCmdEndConditionalRenderingEXT(rc.cmd); }
+    }
 
     bool active(const frame::view_targets_t& t) { return t.regions.ids.valid(); }
 

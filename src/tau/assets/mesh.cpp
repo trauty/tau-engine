@@ -376,7 +376,7 @@ namespace tau
         asset.morphs = asset.morph_targets > 0 ? base + morphs_at : 0;
         asset.buffer_size = total_size;
 
-        // level 0's meshlet spheres, kept on the CPU (the transparent pass sorts by them)
+        // level 0's meshlet spheres and cones, kept on the CPU (the transparent pass sorts by them)
         std::vector<vec4>& spheres = asset.meshlet_spheres;
         for (const mesh_part_t& part : asset.parts)
         {
@@ -388,6 +388,7 @@ namespace tau
                 std::memcpy(&meshlet, bytes.data() + runs[4].file + size_t(index) * sizeof(mesh_meshlet_t),
                             sizeof(meshlet));
                 spheres.push_back({meshlet.center.x, meshlet.center.y, meshlet.center.z, meshlet.radius});
+                asset.meshlet_cones.push_back(meshlet.cone);
             }
         }
         if (!renderer::ctx.caps.ray_query)
@@ -408,9 +409,10 @@ namespace tau
         {
             records[i] = part_record(mesh, mesh.parts[i], {mesh.positions, mesh.normals, mesh.tangents});
         }
-        mesh.first_part_slot =
-            renderer::geometry::add_parts({.parts = records, .spheres = mesh.meshlet_spheres, .bvhs = mesh.part_bvhs});
+        mesh.first_part_slot = renderer::geometry::add_parts(
+            {.parts = records, .spheres = mesh.meshlet_spheres, .cones = mesh.meshlet_cones, .bvhs = mesh.part_bvhs});
         mesh.meshlet_spheres = {};
+        mesh.meshlet_cones = {};
         mesh.part_bvhs = {};
     }
 

@@ -112,7 +112,9 @@ public struct DisplayEffectAttribute
 
 // a raster pipeline, on its fragment entry (or on a vertex entry: depth only)
 // vertex: the vertex entry's name, empty: the file's only vertex entry
-// blend: Opaque, TransparentAlpha, TransparentAdd, TransparentMult, TransparentDual
+// blend: Opaque, TransparentAlpha, TransparentAdd, TransparentMult, TransparentDual (the second target the
+// transmittance, its alpha scales the image's), TransparentPremultiplied, TransparentLayer (premultiplied, the image's
+// alpha keeps the share of it still seen)
 // cull: None, Back, Front, Dynamic (set per draw); front faces are counter-clockwise
 // without the attribute a fragment entry pairs with the file's only vertex entry: opaque, no depth, no culling
 [__AttributeUsage(_AttributeTargets.Function)]

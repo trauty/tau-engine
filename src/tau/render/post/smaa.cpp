@@ -33,7 +33,7 @@ namespace tau::renderer::smaa
             pipelines::pipeline_h pipeline;
             gpu::SmaaParams params;
             u32 view_hash;
-            graph::image_h color, edges, weights, out, motion, prev, resolved;
+            graph::image_h color, edges, weights, out, motion, prev, resolved, coverage;
         };
 
         void record(const graph::record_ctx_t& rc, const void* data)
@@ -50,6 +50,7 @@ namespace tau::renderer::smaa
             params.motion = graph::sampled_id(g, p.motion);
             params.prev = graph::sampled_id(g, p.prev);
             params.resolved = graph::storage_id(g, p.resolved);
+            params.coverage = graph::sampled_id(g, p.coverage);
             if (!pipelines::bind(rc, p.pipeline, frame::view_globals_offset(p.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, p.out);
@@ -164,6 +165,7 @@ namespace tau::renderer::smaa
         b.resolved = out;
         // last frame's pair holds last frame's blend: not after a cut, a resize or a frame without T2x
         if (frame.valid) { b.prev = frame.previous; }
+        b.coverage = view.coverage;
         pass = graph::add_pass(g, "SmaaT2x", &record, b);
         graph::use(g, pass, display, graph::access_e::SAMPLED);
         graph::use(g, pass, weights, graph::access_e::SAMPLED);
@@ -171,6 +173,7 @@ namespace tau::renderer::smaa
         graph::use(g, pass, frame.current, graph::access_e::STORAGE_WRITE);
         graph::use(g, pass, out, graph::access_e::STORAGE_WRITE);
         if (frame.valid) { graph::use(g, pass, frame.previous, graph::access_e::SAMPLED); }
+        if (view.coverage.valid()) { graph::use(g, pass, view.coverage, graph::access_e::SAMPLED); }
         return out;
     }
 } // namespace tau::renderer::smaa

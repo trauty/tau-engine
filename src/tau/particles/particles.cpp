@@ -336,48 +336,94 @@ namespace tau::particles
             for (play_t::emitter_t& e : play.emitters) { close(s, e.ring); }
         }
 
-        void update_sources(world_t& world, state_t& s, f64 dt)
+        // a source's play over the next dt; null: its effect is not there
+        play_t* play_source(world_t& world, state_t& s, ecs::entity_t entity, const particle_source_t& source, f64 dt,
+                            bool& more)
         {
             ecs::registry_t& reg = world.registry;
-            for (auto [entity, source] : reg.view<particle_source_t>().each())
+            const particle_effect_t* effect = data::get(source.effect);
+            if (!effect) { return nullptr; }
+            play_ref_t* ref = reg.try_get<play_ref_t>(entity);
+            if (ref && s.plays[ref->index].effect != source.effect.handle)
             {
-                play_ref_t* ref = reg.try_get<play_ref_t>(entity);
+                // the old one plays out
+                stop(s, s.plays[ref->index]);
+                s.plays[ref->index] = {.entity = entity, .effect = source.effect.handle};
+            }
+            if (!ref)
+            {
+                ref = &reg.emplace<play_ref_t>(entity, static_cast<u32>(s.plays.size()));
+                s.plays.push_back({.entity = entity, .effect = source.effect.handle});
+            }
+            play_t& play = s.plays[ref->index];
+            const mat4 now = transform_system::shown_world_matrix(reg, entity);
+            play.velocity = play.moved && dt > 0.0
+                                ? (translation_of(now) - translation_of(play.to_world)) * static_cast<f32>(1.0 / dt)
+                                : vec3{};
+            play.to_world = now;
+            const vec3 scale = scale_of(now);
+            play.scale = std::cbrt(scale.x * scale.y * scale.z);
+            play.moved = true;
+            play.amount = source.amount;
+            play.seen = true;
+            // its first frame bears what comes at once
+            const f64 step = play.started ? dt : 0.0;
+            play.started = true;
+            more = run(s, play, *effect, step);
+            for (const play_t::emitter_t& e : play.emitters)
+            {
+                if (e.ring != NONE && s.rings[e.ring].local) { s.rings[e.ring].to_world = now; }
+            }
+            return &play;
+        }
+
+        void update_sources(world_t& world, state_t& s, f64 dt)
+        {
+            for (auto [entity, source] : world.registry.view<particle_source_t>().each())
+            {
                 if (!source.playing) { continue; }
-                const particle_effect_t* effect = data::get(source.effect);
-                if (!effect) { continue; }
-                if (ref && s.plays[ref->index].effect != source.effect.handle)
-                {
-                    // the old one plays out
-                    stop(s, s.plays[ref->index]);
-                    s.plays[ref->index] = {.entity = entity, .effect = source.effect.handle};
-                }
-                if (!ref)
-                {
-                    ref = &reg.emplace<play_ref_t>(entity, static_cast<u32>(s.plays.size()));
-                    s.plays.push_back({.entity = entity, .effect = source.effect.handle});
-                }
-                play_t& play = s.plays[ref->index];
-                const mat4 now = transform_system::shown_world_matrix(reg, entity);
-                play.velocity = play.moved && dt > 0.0
-                                    ? (translation_of(now) - translation_of(play.to_world)) * static_cast<f32>(1.0 / dt)
-                                    : vec3{};
-                play.to_world = now;
-                const vec3 scale = scale_of(now);
-                play.scale = std::cbrt(scale.x * scale.y * scale.z);
-                play.moved = true;
-                play.amount = source.amount;
-                play.seen = true;
-                // its first frame bears what comes at once
-                const f64 step = play.started ? dt : 0.0;
-                play.started = true;
-                if (!run(s, play, *effect, step))
+                bool more = true;
+                play_t* play = play_source(world, s, entity, source, dt, more);
+                if (play && !more)
                 {
                     source.playing = false;
-                    play.seen = false;
+                    play->seen = false;
                 }
-                for (const play_t::emitter_t& e : play.emitters)
+            }
+        }
+
+        // the longest of the effect's particles
+        f64 longest_life(const particle_effect_t& effect)
+        {
+            f64 out = 0.0;
+            for (const particle_emitter_t& e : effect.emitters)
+            {
+                out = std::max(out, static_cast<f64>(std::max(e.lifetime, MIN_LIFETIME)));
+            }
+            return out;
+        }
+
+        void update_previewed(world_t& world, state_t& s, f64 dt)
+        {
+            constexpr f64 REST = 0.5;
+            const ecs::registry_t& reg = world.registry;
+            for (const ecs::entity_t entity : s.previewed)
+            {
+                const particle_source_t* source = reg.valid(entity) ? reg.try_get<particle_source_t>(entity) : nullptr;
+                if (!source) { continue; }
+                bool more = true;
+                play_t* play = play_source(world, s, entity, *source, dt, more);
+                if (!play || more) { continue; }
+                if (play->again_at == 0.0)
                 {
-                    if (e.ring != NONE && s.rings[e.ring].local) { s.rings[e.ring].to_world = now; }
+                    play->again_at = s.time + std::min(longest_life(*data::get(source->effect)), 60.0) + REST;
+                }
+                else if (s.time >= play->again_at)
+                {
+                    stop(s, *play);
+                    play->emitters.clear();
+                    play->started = false;
+                    play->again_at = 0.0;
                 }
             }
         }
@@ -518,7 +564,15 @@ namespace tau::particles
             state_t*& s = world_access_t::particles(world);
             if (!world.simulating())
             {
-                if (s) { clear(world); }
+                if (s && s->previewed.empty()) { clear(world); }
+                if (!s) { return; }
+                ZoneScopedN("Particles");
+                s->time += s->preview_dt;
+                s->owed_dt += s->preview_dt;
+                update_previewed(world, *s, s->preview_dt);
+                drop_plays(world, *s);
+                retire_dead(*s);
+                s->previewed.clear();
                 return;
             }
             if (!s)
@@ -535,6 +589,15 @@ namespace tau::particles
             update_sources(world, *s, dt);
             drop_plays(world, *s);
             retire_dead(*s);
+        }
+
+        void preview(world_t& world, std::span<const ecs::entity_t> sources, f64 dt)
+        {
+            if (world.simulating() || sources.empty()) { return; }
+            state_t*& s = world_access_t::particles(world);
+            if (!s) { s = new state_t; }
+            s->previewed.assign(sources.begin(), sources.end());
+            s->preview_dt = std::min(dt, static_cast<f64>(world_t::MAX_FRAME_DT));
         }
 
         void teleport(world_t& world, ecs::entity_t entity)

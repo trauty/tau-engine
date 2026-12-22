@@ -223,7 +223,8 @@ namespace tau::renderer::pipelines
             case blend_mode_e::TRANSPARENT_ALPHA: return alpha ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC_ALPHA;
             case blend_mode_e::TRANSPARENT_ADD: return VK_BLEND_FACTOR_ONE;
             case blend_mode_e::TRANSPARENT_MULT: return alpha ? VK_BLEND_FACTOR_DST_ALPHA : VK_BLEND_FACTOR_DST_COLOR;
-            case blend_mode_e::TRANSPARENT_DUAL: return alpha ? VK_BLEND_FACTOR_ZERO : VK_BLEND_FACTOR_ONE;
+            case blend_mode_e::TRANSPARENT_DUAL:
+            case blend_mode_e::TRANSPARENT_LAYER: return alpha ? VK_BLEND_FACTOR_ZERO : VK_BLEND_FACTOR_ONE;
             case blend_mode_e::TRANSPARENT_PREMULTIPLIED: return VK_BLEND_FACTOR_ONE;
             case blend_mode_e::SOLID: break;
             }
@@ -235,9 +236,10 @@ namespace tau::renderer::pipelines
             switch (blend)
             {
             case blend_mode_e::TRANSPARENT_ALPHA:
-            case blend_mode_e::TRANSPARENT_PREMULTIPLIED: return VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            case blend_mode_e::TRANSPARENT_PREMULTIPLIED:
+            case blend_mode_e::TRANSPARENT_LAYER: return VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             case blend_mode_e::TRANSPARENT_ADD: return VK_BLEND_FACTOR_ONE;
-            case blend_mode_e::TRANSPARENT_DUAL: return alpha ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC1_COLOR;
+            case blend_mode_e::TRANSPARENT_DUAL: return alpha ? VK_BLEND_FACTOR_SRC1_ALPHA : VK_BLEND_FACTOR_SRC1_COLOR;
             case blend_mode_e::TRANSPARENT_MULT:
             case blend_mode_e::SOLID: break;
             }

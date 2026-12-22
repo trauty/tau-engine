@@ -90,6 +90,8 @@ namespace tau::renderer::geometry
             table::table_t parts;
             // per slot: its level-0 meshlet spheres (the transparent pass's sort)
             std::vector<std::vector<vec4>> spheres;
+            // their normal cones beside them (the particles' order against them)
+            std::vector<std::vector<u32>> cones;
 
             // per part slot; ray-query devices only
             std::vector<blas_t> blas;
@@ -906,6 +908,7 @@ namespace tau::renderer::geometry
         for (u32 slot = 0; slot < g.blas.size(); slot++) { destroy_blas(g.blas[slot], slot); }
         g.blas.clear();
         g.spheres.clear();
+        g.cones.clear();
         g.queue.clear();
         for (frame_queries_t& q : g.queries)
         {
@@ -939,7 +942,11 @@ namespace tau::renderer::geometry
 
         std::scoped_lock lock(g.mutex);
         if (g.blas.size() < first + count) { g.blas.resize(first + count); }
-        if (g.spheres.size() < first + count) { g.spheres.resize(first + count); }
+        if (g.spheres.size() < first + count)
+        {
+            g.spheres.resize(first + count);
+            g.cones.resize(first + count);
+        }
         size_t sphere = 0;
         for (u32 i = 0; i < count; i++)
         {
@@ -947,6 +954,12 @@ namespace tau::renderer::geometry
             std::vector<vec4>& own = g.spheres[first + i];
             own.clear();
             if (sphere + n <= spheres.size()) { own.assign(spheres.begin() + sphere, spheres.begin() + sphere + n); }
+            std::vector<u32>& cones = g.cones[first + i];
+            cones.clear();
+            if (sphere + n <= desc.cones.size())
+            {
+                cones.assign(desc.cones.begin() + sphere, desc.cones.begin() + sphere + n);
+            }
             sphere += n;
 
             blas_t& b = g.blas[first + i];
@@ -979,7 +992,11 @@ namespace tau::renderer::geometry
             // queued builds and compactions for these slots are dropped from now on
             std::scoped_lock lock(g.mutex);
             for (u32 slot = first; slot < first + count && slot < g.blas.size(); slot++) { g.blas[slot].generation++; }
-            for (u32 slot = first; slot < first + count && slot < g.spheres.size(); slot++) { g.spheres[slot] = {}; }
+            for (u32 slot = first; slot < first + count && slot < g.spheres.size(); slot++)
+            {
+                g.spheres[slot] = {};
+                g.cones[slot] = {};
+            }
         }
         table::release(g.parts, first, count);
     }
@@ -1027,6 +1044,9 @@ namespace tau::renderer::geometry
 
     std::span<const vec4> parts_lock_t::spheres(u32 part_slot) const
     { return part_slot < g.spheres.size() ? std::span<const vec4>(g.spheres[part_slot]) : std::span<const vec4>(); }
+
+    std::span<const u32> parts_lock_t::cones(u32 part_slot) const
+    { return part_slot < g.cones.size() ? std::span<const u32>(g.cones[part_slot]) : std::span<const u32>(); }
 
     u64 trace_changed_since(u64 cursor, std::vector<u32>& out, bool& complete)
     {

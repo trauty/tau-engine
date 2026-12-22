@@ -382,8 +382,10 @@ namespace tau::renderer::frame
         // scene_color before transparent surfaces or particles drew over it, kept where the anti-aliasing reads it
         // (aa::reads_opaque) and they drew; else invalid
         graph::image_h opaque_color;
-        // scene_color is a copy made for them (transparency::own_target)
+        // scene_color is a copy made for them (transparency.cpp)
         bool composite = false;
+        // particles drew: scene_color's alpha is the share of it they left uncovered (1 everywhere else)
+        bool covered = false;
         // R32_UINT visible cluster << 7 | triangle, TAU_VIS_NONE where nothing was drawn
         graph::image_h vis;
         // uint2 per visible cluster: instance, meshlet | lod << 27 | phase << 30

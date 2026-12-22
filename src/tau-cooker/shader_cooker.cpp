@@ -163,6 +163,11 @@ namespace tau::cooker::shader
             out = blend_mode_e::TRANSPARENT_PREMULTIPLIED;
             return true;
         }
+        if (name == "TransparentLayer")
+        {
+            out = blend_mode_e::TRANSPARENT_LAYER;
+            return true;
+        }
         return false;
     }
 
@@ -906,7 +911,8 @@ namespace tau::cooker::shader
             {
                 TAU_LOG_ERROR("SHADER_COOKER",
                               "'{}' entry '{}': unknown blend '{}', expected Opaque, TransparentAlpha, "
-                              "TransparentAdd, TransparentMult, TransparentDual or TransparentPremultiplied",
+                              "TransparentAdd, TransparentMult, TransparentDual, TransparentPremultiplied or "
+                              "TransparentLayer",
                               file_path, e.name, blend);
                 return false;
             }

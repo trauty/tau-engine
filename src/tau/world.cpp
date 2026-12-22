@@ -98,6 +98,8 @@ namespace tau
         frames = 0;
         // game state: a Play starts at normal speed
         clock_scale = 1.0f;
+        // an editor's preview
+        particles::detail::clear(*this);
         input::detail::begin_play();
         audio::detail::begin_play();
         physics::detail::begin_play(*this);

@@ -14,7 +14,8 @@ namespace tau::renderer { struct render_scene_t; }
 // the opaque surfaces; nothing enters the depth, motion or the visibility buffer. With view regions (regions.h) each
 // region draws its own list (through its pyramid, with its camera, clipped at its exit) against a depth of its own
 // (its pixels', a deeper link's surface where the view goes on, the nearest elsewhere), the deepest level first, the
-// view's own list last against the links' surfaces on region pixels
+// view's own list last against the links' surfaces on region pixels. Each list draws the world's particles too
+// (particles.h), in pieces between its surfaces
 namespace tau::renderer::transparency
 {
     void init();
@@ -25,21 +26,17 @@ namespace tau::renderer::transparency
     void build(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& v, render_scene_t* scene,
                bool fogged);
 
-    // before the first pass that blends over the opaque image (this module, particles): v.scene_color becomes a target
-    // of its own, once a view: the lit image stays the reuse source, the fogged one stays where the anti-aliasing reads
-    // it; true: copied now
-    bool own_target(graph::graph_t& g, frame::view_targets_t& v, bool fogged);
-
     struct stats_t
     {
         // the scene's transparent instances, those drawn this frame (a meshlet inside the view; per list: the view's
         // and each view region's), their meshlets drawn, the draws (runs of one instance and pipeline in the sorted
-        // order), the view regions drawing some
+        // order), the view regions drawing some, the meshlets that share a surface with others in the particles' order
         u32 listed = 0;
         u32 drawn = 0;
         u32 meshlets = 0;
         u32 draws = 0;
         u32 regions = 0;
+        u32 merged = 0;
         // the image under them copied (no fog this frame, or the anti-aliasing reads it: aa::reads_opaque)
         bool copied = false;
     };

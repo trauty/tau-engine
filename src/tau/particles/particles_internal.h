@@ -8,6 +8,7 @@
 #include "tau/particles/particles.h"
 
 #include <array>
+#include <span>
 #include <vector>
 
 namespace tau
@@ -114,6 +115,8 @@ namespace tau::particles::detail
         bool moved = false;
         bool seen = false;
         bool started = false;
+        // a preview at its end: when it starts over
+        f64 again_at = 0.0;
         std::vector<emitter_t> emitters;
     };
 
@@ -144,12 +147,18 @@ namespace tau::particles::detail
         std::vector<burst_t> bursts;
         u32 next_seed = 0;
         bool full_reported = false;
+        // Edit: preview's, for the next update
+        std::vector<ecs::entity_t> previewed;
+        f64 preview_dt = 0.0;
     };
 
     // after the world's transforms: what this frame bears, what is dead
     void update(world_t& world);
+    // in Edit: the next update plays these sources, by this clock and whatever their `playing`; an effect that comes to
+    // an end starts over. The scene is not written to; without a call before an update everything goes
+    TAU_ENGINE_API void preview(world_t& world, std::span<const ecs::entity_t> sources, f64 dt);
     // entity::teleport: sources at it or below it jumped, nothing is born along the way
     void teleport(world_t& world, ecs::entity_t entity);
     // everything goes, the pages too
-    void clear(world_t& world);
+    TAU_ENGINE_API void clear(world_t& world);
 } // namespace tau::particles::detail

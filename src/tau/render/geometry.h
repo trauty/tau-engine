@@ -30,6 +30,8 @@ namespace tau::renderer::geometry
         // each part's level-0 meshlet bounding spheres (part space, w the radius) in part order, kept on the CPU
         // (parts_lock_t::spheres)
         std::span<const vec4> spheres;
+        // the same meshlets' normal cones (gpu::Meshlet::cone)
+        std::span<const u32> cones;
         // software rays, static parts: each part's BVH (none: rays miss it)
         std::span<const bvh::part_ref_t> bvhs;
         // software rays, dynamic parts: part i starts from slot source + i's BVH (a deformed copy's mesh)
@@ -87,6 +89,7 @@ namespace tau::renderer::geometry
         part_cull_t cull(u32 part_slot) const;
         // the level-0 meshlet spheres as add_parts got them (empty: none), valid while locked
         std::span<const vec4> spheres(u32 part_slot) const;
+        std::span<const u32> cones(u32 part_slot) const;
     };
     TAU_ENGINE_API parts_lock_t lock_parts();
 

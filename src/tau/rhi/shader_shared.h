@@ -764,9 +764,14 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_PARTICLE_BILLBOARD 0u
 #define TAU_PARTICLE_STRETCHED 1u
 #define TAU_PARTICLE_ORIENTED 2u
-// a sprite's sort key: far to near, the culled and the dead last
+// a sprite's sort key: its piece in the top bits (as many as the pieces need), then far to near; NONE: the
+// culled and the dead
 #define TAU_PARTICLE_KEY_BITS 18u
 #define TAU_PARTICLE_KEY_NONE 0x3FFFFu
+// drawn in pieces between the glass surfaces (transparency.h): piece k before surface k, the last one after them all
+#define TAU_PARTICLE_PIECES 32u
+// a view region's: the frustum's and its pyramid's
+#define TAU_PARTICLE_PLANES 12u
 TAU_SHARED_CHECK(TAU_PARTICLE_KEY_NONE == (1u << TAU_PARTICLE_KEY_BITS) - 1u);
 // the radix sort (particle_sort.slang): stable, TAU_SORT_BITS a pass
 #define TAU_SORT_BITS 6u

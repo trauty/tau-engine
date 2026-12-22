@@ -96,6 +96,7 @@ namespace tau
         u32 first_part_slot = ~0u;
         // level 0, load to publish (handed to geometry)
         std::vector<vec4> meshlet_spheres;
+        std::vector<u32> meshlet_cones;
 
         // software rays (devices without ray queries): every part's BVH in a buffer of its own (bvh.h), the refs
         // load to publish (handed to geometry); a part without one: rays miss it

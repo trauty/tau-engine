@@ -11,11 +11,11 @@
 #include "tau/render/history.h"
 #include "tau/render/light_grid.h"
 #include "tau/render/light_shadows.h"
+#include "tau/render/post/aa.h"
 #include "tau/render/regions.h"
 #include "tau/render/settings.h"
 #include "tau/render/sky.h"
 #include "tau/render/stats.h"
-#include "tau/render/transparency.h"
 #include "tau/render/volumetrics.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/deletion.h"
@@ -28,6 +28,8 @@
 #include "tau/world_internal.h"
 
 #include <algorithm>
+#include <bit>
+#include <cassert>
 #include <cstddef>
 #include <limits>
 #include <span>
@@ -61,7 +63,9 @@ namespace tau::renderer::particles
             pipelines::pipeline_h scatter;
             // switch: full (as transparency's)
             pipelines::family_h light;
-            pipelines::pipeline_h draw;
+            // switch: pixel (some class drawn has a pixel() of its own)
+            pipelines::family_h draw;
+            pipelines::family_h draw_masked;
         };
         pipelines_t g_pipelines;
 
@@ -82,6 +86,9 @@ namespace tau::renderer::particles
             VkDeviceAddress groups = 0;
             u32 group_count = 0;
             f32 time = 0.0f;
+            // some class has a pixel() of its own; some are seen by their emission alone
+            bool pixel = false;
+            bool glows = false;
             std::vector<run_t> runs;
             std::vector<u32> pages;
             graph::pass_h update;
@@ -94,6 +101,8 @@ namespace tau::renderer::particles
         struct view_stats_t
         {
             u32 slots = 0;
+            // its regions drawing them
+            u32 regions = 0;
             tau::particles::stats_t world;
         };
         history::view_map_t<view_stats_t> g_stats;
@@ -216,10 +225,12 @@ namespace tau::renderer::particles
                           frame::view_globals_offset(0));
         }
 
-        // a view's buffers
+        // a list's buffers
         struct view_pass_t
         {
             u32 view_hash = 0;
+            u32 region = 0;
+            graph::buffer_h predicate;
             // slots to sort: the groups', the culled and the dead among them
             u32 count = 0;
             graph::buffer_h sprites;
@@ -230,8 +241,10 @@ namespace tau::renderer::particles
             VkDeviceAddress emitters = 0;
             VkDeviceAddress groups = 0;
             f32 time = 0.0f;
-            vec4 planes[6];
-            graph::image_h depth;
+            vec4 planes[TAU_PARTICLE_PLANES];
+            u32 plane_count = 0;
+            VkDeviceAddress surfaces = 0;
+            u32 surface_count = 0;
             frame::world_targets_t::lights_t lights;
             bool full = false;
             bool fogged = false;
@@ -252,16 +265,24 @@ namespace tau::renderer::particles
                 .sprites = graph::address(*rc.graph, p.sprites),
                 .keys = graph::address(*rc.graph, p.keys[0]),
                 .counters = graph::address(*rc.graph, p.counters),
+                .surfaces = p.surfaces,
+                .surface_count = p.surface_count,
+                .piece_bits = static_cast<u32>(std::bit_width(p.surface_count)),
                 .time = p.time,
+                .plane_count = p.plane_count,
             };
-            std::copy_n(p.planes, 6, params.planes);
+            std::copy_n(p.planes, p.plane_count, params.planes);
             const VkDeviceAddress address = upload_frame_data(&params, sizeof(params));
             const u32 globals = frame::view_globals_offset(p.view_hash);
+            regions::begin_if_seen(rc, p.predicate, p.region);
             dispatch_runs(rc, g_pipelines.look, graph::pass_list<view_pass_t, run_t>(data), address, globals);
             graph::compute_barrier(rc.cmd);
-            if (!pipelines::bind(rc, g_pipelines.args, globals)) { return; }
-            pipelines::push(rc.cmd, {address, 0, 0, 0});
-            vkCmdDispatch(rc.cmd, 1, 1, 1);
+            if (pipelines::bind(rc, g_pipelines.args, globals))
+            {
+                pipelines::push(rc.cmd, {address, 0, 0, 0});
+                vkCmdDispatch(rc.cmd, 1, 1, 1);
+            }
+            regions::end_if_seen(rc, p.region);
         }
 
         // reads, writes and what they overwrite, between two dispatches of the sort
@@ -275,23 +296,25 @@ namespace tau::renderer::particles
         u32 tiles_of(u32 count) { return (count + TAU_SORT_TILE - 1) / TAU_SORT_TILE; }
         u32 blocks_of(u32 count) { return (tiles_of(count) * TAU_SORT_DIGITS + TAU_SORT_SCAN - 1) / TAU_SORT_SCAN; }
 
-        // keys[0] into keys[TAU_SORT_PASSES % 2]
+        // keys[0] into keys[TAU_SORT_PASSES % 2]: the first pass over every slot, the others over the sprites seen
         void record_sort(const graph::record_ctx_t& rc, const void* data)
         {
             const view_pass_t& p = *static_cast<const view_pass_t*>(data);
-            const u32 tiles = tiles_of(p.count);
-            const u32 blocks = blocks_of(p.count);
             const u32 globals = frame::view_globals_offset(p.view_hash);
             const struct
             {
                 pipelines::pipeline_h pipeline;
                 u32 groups;
+                // ParticleCounters', 0: always that many
+                size_t indirect;
             } steps[] = {
-                {g_pipelines.count,   tiles },
-                {g_pipelines.scan,    blocks},
-                {g_pipelines.sums,    1     },
-                {g_pipelines.scatter, tiles },
+                {g_pipelines.count, tiles_of(p.count), offsetof(gpu::ParticleCounters, sort_tiles)},
+                {g_pipelines.scan, blocks_of(p.count), offsetof(gpu::ParticleCounters, sort_blocks)},
+                {g_pipelines.sums, 1, 0},
+                {g_pipelines.scatter, tiles_of(p.count), offsetof(gpu::ParticleCounters, sort_tiles)},
             };
+            const VkBuffer counters = graph::buffer(*rc.graph, p.counters);
+            regions::begin_if_seen(rc, p.predicate, p.region);
             for (u32 pass = 0; pass < TAU_SORT_PASSES; pass++)
             {
                 const gpu::SortParams params = {
@@ -299,20 +322,27 @@ namespace tau::renderer::particles
                     .dst = graph::address(*rc.graph, p.keys[(pass + 1) % 2]),
                     .counts = graph::address(*rc.graph, p.counts),
                     .sums = graph::address(*rc.graph, p.sums),
+                    .live = pass == 0
+                                ? 0
+                                : graph::address(*rc.graph, p.counters) + offsetof(gpu::ParticleCounters, visible),
                     .count = p.count,
                     .shift = pass * TAU_SORT_BITS,
-                    .tiles = tiles,
-                    .blocks = blocks,
+                    .skip = TAU_PARTICLE_KEY_NONE,
                 };
                 const VkDeviceAddress address = upload_frame_data(&params, sizeof(params));
                 for (const auto& step : steps)
                 {
-                    if (!pipelines::bind(rc, step.pipeline, globals)) { return; }
+                    if (!pipelines::bind(rc, step.pipeline, globals)) { continue; }
                     pipelines::push(rc.cmd, {address, 0, 0, 0});
-                    vkCmdDispatch(rc.cmd, step.groups, 1, 1);
+                    if (pass == 0 || step.indirect == 0) { vkCmdDispatch(rc.cmd, step.groups, 1, 1); }
+                    else
+                    {
+                        vkCmdDispatchIndirect(rc.cmd, counters, step.indirect);
+                    }
                     if (pass + 1 < TAU_SORT_PASSES || &step != &steps[3]) { sort_barrier(rc.cmd); }
                 }
             }
+            regions::end_if_seen(rc, p.region);
         }
 
         void record_light(const graph::record_ctx_t& rc, const void* data)
@@ -333,22 +363,8 @@ namespace tau::renderer::particles
                 return;
             }
             pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
+            // no groups without sprites: a region's too
             vkCmdDispatchIndirect(rc.cmd, graph::buffer(g, p.counters), offsetof(gpu::ParticleCounters, light_groups));
-        }
-
-        void record_draw(const graph::record_ctx_t& rc, const void* data)
-        {
-            const view_pass_t& p = *static_cast<const view_pass_t*>(data);
-            const graph::graph_t& g = *rc.graph;
-            const gpu::ParticleDrawParams params = {
-                .sprites = graph::address(g, p.sprites),
-                .order = graph::address(g, p.keys[TAU_SORT_PASSES % 2]),
-                .emitters = p.emitters,
-                .depth = graph::sampled_id(g, p.depth),
-            };
-            if (!pipelines::bind(rc, g_pipelines.draw, frame::view_globals_offset(p.view_hash))) { return; }
-            pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
-            vkCmdDrawIndirect(rc.cmd, graph::buffer(g, p.counters), offsetof(gpu::ParticleCounters, vertices), 1, 0);
         }
 
         world_frame_t* frame_of(const world_t& world)
@@ -407,7 +423,8 @@ namespace tau::renderer::particles
         g_pipelines.sums = pipelines::find(SORT_PATH, "cs_sort_sums");
         g_pipelines.scatter = pipelines::find(SORT_PATH, "cs_sort_scatter");
         g_pipelines.light = pipelines::find_family(LIGHT_PATH, "cs_particle_light", {"full"});
-        g_pipelines.draw = pipelines::find(DRAW_PATH, "fs_particle");
+        g_pipelines.draw = pipelines::find_family(DRAW_PATH, "fs_particle", {"pixel"});
+        g_pipelines.draw_masked = pipelines::find_family(DRAW_PATH, "fs_particle_masked", {"pixel"});
     }
 
     void shutdown()
@@ -475,6 +492,8 @@ namespace tau::renderer::particles
         f.runs.clear();
         f.update = {};
         f.time = static_cast<f32>(s->time);
+        f.pixel = false;
+        f.glows = false;
         f.ring_drawn.assign(s->rings.size(), false);
 
         g_emitter_of.assign(s->rings.size(), tau::particles::detail::NONE);
@@ -488,6 +507,8 @@ namespace tau::renderer::particles
             const u32 emitter = static_cast<u32>(g_emitters.size() - 1);
             g_emitter_of[i] = emitter;
             f.ring_drawn[i] = true;
+            f.pixel = f.pixel || (g_emitters.back().flags & TAU_PARTICLE_PIXEL) != 0;
+            f.glows = f.glows || r.light == particle_light_e::NONE;
             if (std::ranges::find(f.pages, r.page) == f.pages.end()) { f.pages.push_back(r.page); }
             add_groups(r, r.tail, r.head, particle_class, emitter, TAU_PARTICLE_SPAWN_NONE, g_seen);
             const u64 drawn = std::clamp(r.drawn, r.tail, r.head);
@@ -556,31 +577,45 @@ namespace tau::renderer::particles
         std::erase_if(s->births, [&](const birth_t& b) { return f->ring_drawn[b.ring]; });
     }
 
-    void draw(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t, world_t& world, bool fogged)
+    bool any(const frame::view_targets_t& t)
+    {
+        g_stats.get(t.view.name_hash) = {};
+        return t.world && frame_of(*t.world) && t.settings->debug.lighting.particles && t.scene_color.valid() &&
+               t.scene_depth.valid();
+    }
+
+    sprites_t add(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t, const list_t& list)
     {
         using graph::access_e;
-        const state_t* s = world_access_t::particles(world);
-        const world_frame_t* f = frame_of(world);
-        view_stats_t& view_stats = g_stats.get(t.view.name_hash);
-        view_stats = {};
-        if (!s || !f || !t.scene_color.valid() || !t.scene_depth.valid()) { return; }
-        if (!t.settings->debug.lighting.particles) { return; }
+        const state_t* s = world_access_t::particles(*t.world);
+        const world_frame_t* f = frame_of(*t.world);
+        if (!s || !f) { return {}; }
+        // what only glows is in the mask of the modes that would lose it
+        const pipelines::family_h family =
+            f->glows && aa::reads_coverage(t.view.aa_mode) ? g_pipelines.draw_masked : g_pipelines.draw;
+        const pipelines::pipeline_h draw = pipelines::kernel(family, f->pixel ? 1 : 0);
+        // still compiling: a pass without it would fail
+        if (pipelines::get(draw) == VK_NULL_HANDLE) { return {}; }
         ZoneScopedN("Particles");
+        assert(list.planes.size() <= TAU_PARTICLE_PLANES && list.surfaces.size() < TAU_PARTICLE_PIECES);
         const u32 count = f->group_count * BLOCK;
 
         view_pass_t p = {
-            .view_hash = t.view.name_hash,
+            .view_hash = list.view_hash,
+            .region = list.region,
+            .predicate = list.region != 0 ? t.regions.counts : graph::buffer_h{},
             .count = count,
             .emitters = f->emitters,
             .groups = f->groups,
             .time = f->time,
-            .depth = t.scene_depth,
-            .lights = w.lights,
-            .full = (w.lights.count > 0 && volumetrics::lights_in_medium()) || volumetrics::dense_media() ||
-                    t.fog.lights.valid(),
-            .fogged = fogged,
+            .plane_count = static_cast<u32>(list.planes.size()),
+            .surfaces = list.surfaces.empty() ? 0 : upload_frame_data(list.surfaces.data(), list.surfaces.size_bytes()),
+            .surface_count = static_cast<u32>(list.surfaces.size()),
+            .lights = list.lights,
+            .full = list.full,
+            .fogged = list.fogged,
         };
-        frustum_planes(t.view.view_proj, p.planes);
+        std::ranges::copy(list.planes, p.planes);
         const auto buffer = [&](const char* name, VkDeviceSize size)
         { return graph::create_buffer(g, name, {.size = size}); };
         p.sprites = buffer("ParticleSprites", VkDeviceSize(count) * sizeof(gpu::ParticleSprite));
@@ -590,6 +625,10 @@ namespace tau::renderer::particles
         p.counts = buffer("ParticleSortCounts", VkDeviceSize(tiles_of(count)) * TAU_SORT_DIGITS * 4);
         p.sums = buffer("ParticleSortSums", VkDeviceSize(blocks_of(count)) * 4);
         const graph::buffer_h order = p.keys[TAU_SORT_PASSES % 2];
+        const auto conditional = [&](graph::pass_h pass)
+        {
+            if (p.predicate.valid()) { graph::use(g, pass, p.predicate, access_e::CONDITIONAL); }
+        };
 
         const graph::pass_h clear = graph::add_pass(g, "ParticleClear", &record_clear, p);
         graph::use(g, clear, p.counters, access_e::TRANSFER_DST);
@@ -599,12 +638,16 @@ namespace tau::renderer::particles
         graph::use(g, look, p.sprites, access_e::STORAGE_WRITE);
         graph::use(g, look, p.keys[0], access_e::STORAGE_WRITE);
         graph::use(g, look, p.counters, access_e::STORAGE_READ_WRITE);
+        conditional(look);
 
         const graph::pass_h sort = graph::add_pass(g, "ParticleSort", &record_sort, p);
         graph::use(g, sort, p.keys[0], access_e::STORAGE_READ_WRITE);
         graph::use(g, sort, p.keys[1], access_e::STORAGE_WRITE);
         graph::use(g, sort, p.counts, access_e::STORAGE_WRITE);
         graph::use(g, sort, p.sums, access_e::STORAGE_WRITE);
+        graph::use(g, sort, p.counters, access_e::STORAGE_READ);
+        graph::use(g, sort, p.counters, access_e::INDIRECT);
+        conditional(sort);
 
         const graph::pass_h light = graph::add_pass(g, "ParticleLight", &record_light, p);
         graph::use(g, light, p.sprites, access_e::STORAGE_READ_WRITE);
@@ -613,40 +656,67 @@ namespace tau::renderer::particles
         graph::use(g, light, p.counters, access_e::INDIRECT);
         // the lights' rays where they have no shadow maps
         frame::use_tables(g, light, w);
-        light_grid::use(g, light, w.lights);
+        light_grid::use(g, light, p.lights);
         dir_light_shadows::use(g, light, t.dir_light);
         light_shadows::use(g, light, w.local_shadows);
         sky::use(g, light, w.sky);
         gi::use(g, light, w);
         volumetrics::use(g, light, t);
+        if (list.region != 0) { volumetrics::use_region_grid(g, light); }
 
-        transparency::own_target(g, t, fogged);
-        // the view's own depth: a link's surface hides what is behind it on this side
-        if (regions::active(t))
-        {
-            const VkExtent2D extent = graph::extent(g, t.scene_depth);
-            p.depth = graph::create_image(
-                g, "ParticleDepth",
-                {.format = graph::format(g, t.scene_depth), .width = extent.width, .height = extent.height});
-            regions::add_depth(g, t, 0, p.depth);
-        }
-        const graph::pass_h pass = graph::add_pass(g, "Particles", &record_draw, p);
-        graph::use(g, pass, t.scene_color, access_e::COLOR_READ_WRITE);
-        graph::use(g, pass, p.depth, access_e::DEPTH_READ);
-        graph::use(g, pass, p.depth, access_e::SAMPLED, graph::load_e::LOAD, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
-        graph::use(g, pass, p.sprites, access_e::STORAGE_READ);
-        graph::use(g, pass, order, access_e::STORAGE_READ);
-        graph::use(g, pass, p.counters, access_e::INDIRECT);
+        view_stats_t& view_stats = g_stats.get(t.view.name_hash);
+        view_stats.slots += count;
+        view_stats.regions += list.region != 0 ? 1 : 0;
+        view_stats.world = tau::particles::stats(*t.world);
+        t.covered = true;
+        return {.pipeline = draw,
+                .emitters = f->emitters,
+                .sprites = p.sprites,
+                .order = order,
+                .counters = p.counters,
+                .clip = list.clip,
+                .view_hash = list.view_hash,
+                .steady = t.view.aa_mode == aa_mode_e::SMAA_T2X,
+                .pieces = p.surface_count + 1};
+    }
 
-        view_stats = {count, tau::particles::stats(world)};
+    void use(graph::graph_t& g, graph::pass_h pass, const sprites_t& s, graph::image_h depth)
+    {
+        using graph::access_e;
+        graph::use(g, pass, depth, access_e::SAMPLED, graph::load_e::LOAD, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+        graph::use(g, pass, s.sprites, access_e::STORAGE_READ);
+        graph::use(g, pass, s.order, access_e::STORAGE_READ);
+        graph::use(g, pass, s.counters, access_e::INDIRECT);
+    }
+
+    VkDeviceAddress upload(const graph::record_ctx_t& rc, const sprites_t& s, graph::image_h depth)
+    {
+        const gpu::ParticleDrawParams params = {
+            .sprites = graph::address(*rc.graph, s.sprites),
+            .order = graph::address(*rc.graph, s.order),
+            .emitters = s.emitters,
+            .depth = graph::sampled_id(*rc.graph, depth),
+            .steady = s.steady ? 1u : 0u,
+            .clip = s.clip,
+        };
+        return upload_frame_data(&params, sizeof(params));
+    }
+
+    void draw(const graph::record_ctx_t& rc, const sprites_t& s, VkDeviceAddress params, u32 piece)
+    {
+        if (!pipelines::bind(rc, s.pipeline, frame::view_globals_offset(s.view_hash))) { return; }
+        pipelines::push(rc.cmd, {params, 0, 0, 0});
+        vkCmdDrawIndirect(rc.cmd, graph::buffer(*rc.graph, s.counters),
+                          offsetof(gpu::ParticleCounters, draws) + VkDeviceSize(piece) * 4 * sizeof(u32), 1, 0);
     }
 
     void write_stats(u32 view_hash, stats::sink_t& out)
     {
         const view_stats_t* v = g_stats.find(view_hash);
         if (!v || v->slots == 0) { return; }
-        out.line("particles: {} alive in {} rings ({} playing), {} slots sorted, {:.1f} MB", v->world.alive,
+        out.line("particles: {} alive in {} rings ({} playing), {} slots looked at{}, {:.1f} MB", v->world.alive,
                  v->world.rings, v->world.playing, v->slots,
+                 v->regions != 0 ? fmt::format(", {} view regions drawing theirs", v->regions) : std::string(),
                  static_cast<f64>(v->world.slots) * sizeof(gpu::Particle) / (1024.0 * 1024.0));
     }
 } // namespace tau::renderer::particles

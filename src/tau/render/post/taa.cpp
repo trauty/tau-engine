@@ -20,6 +20,7 @@ namespace tau::renderer::taa
         {
             u32 view_hash = 0;
             graph::image_h color, depth, motion, prev_depth, history, out;
+            bool covered = false;
         };
 
         void record(const graph::record_ctx_t& rc, const void* data)
@@ -33,6 +34,7 @@ namespace tau::renderer::taa
                 .prev_depth = graph::sampled_id(g, p.prev_depth),
                 .history = graph::sampled_id(g, p.history),
                 .out = graph::storage_id(g, p.out),
+                .covered = p.covered ? 1u : 0u,
             };
             if (!pipelines::bind(rc, g_resolve, frame::view_globals_offset(p.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
@@ -68,6 +70,7 @@ namespace tau::renderer::taa
             .prev_depth = reproject ? view.prev_depth : graph::image_h{},
             .history = reproject ? hist.previous : graph::image_h{},
             .out = hist.current,
+            .covered = view.coverage.valid(),
         };
         const graph::pass_h pass = graph::add_pass(g, "TaaResolve", &record, d);
         graph::use(g, pass, d.color, graph::access_e::SAMPLED);

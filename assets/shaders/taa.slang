@@ -16,6 +16,8 @@ static const uint TILE = 10;
 static const float ALPHA_STILL = 0.05f;
 static const float ALPHA_MOVING = 0.1f;
 static const float N_MAX = 32.0f;
+// its least weight where particles cover a pixel fully: they move on their own, the history there is another place's
+static const float ALPHA_COVERED = 0.7f;
 static const float GAMMA = 1.0f;
 // last frame's depth (its 3x3) brackets the surface's within this share of its view distance
 static const float DEPTH_TOL = 0.02f;
@@ -200,7 +202,12 @@ void cs_taa(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID, uint3 
         const float3 sd = sqrt(max(m2 / 9.0f - mean * mean, 0.0f));
         h = clip_to_box(h, max(mn, mean - GAMMA * sd), min(mx, mean + GAMMA * sd));
         const float speed = length(motion * float2(globals.render_size));
-        const float alpha = max(1.0f / n, lerp(ALPHA_STILL, ALPHA_MOVING, saturate(speed)));
+        float alpha = max(1.0f / n, lerp(ALPHA_STILL, ALPHA_MOVING, saturate(speed)));
+        if (p.covered != 0u)
+        {
+            const float covered = 1.0f - saturate(color_tex.Load(int3(int2(tid.xy), 0)).a);
+            alpha = max(alpha, ALPHA_COVERED * covered);
+        }
         result = lerp(h, cur, alpha);
     }
     const float2 u = screen_noise(tid.xy, NOISE_TAA);
