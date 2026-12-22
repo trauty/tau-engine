@@ -58,6 +58,31 @@ FragmentOut color_out(OverlayVertexOut input)
     return out;
 }
 
+// a ball's surface: this much of its colour where it faces the camera, all of it at the edge
+static const float BALL_FILL = 0.1f;
+
+[shader("vertex")]
+OverlayBallOut vs_overlay_ball(uint vertex_id: SV_VertexID, uint instance_id: SV_InstanceID)
+{ return overlayBallVertex(vertex_id, instance_id); }
+
+FragmentOut ball_out(OverlayBallOut input)
+{
+    const float facing = abs(dot(normalize(input.normal), normalize(input.to_camera)));
+    const float rim = pow(1.0f - facing, 3.0f);
+    FragmentOut out;
+    out.color = input.color;
+    out.color.a *= lerp(BALL_FILL, 1.0f, rim) * saturate(facing / max(fwidth(facing), 1e-5f));
+    return out;
+}
+
+[shader("fragment")]
+[Raster("vs_overlay_ball", "TransparentAlpha", 1, 0, "None")]
+FragmentOut fs_overlay_scene_ball(OverlayBallOut input) { return ball_out(input); }
+
+[shader("fragment")]
+[Raster("vs_overlay_ball", "TransparentAlpha", 1, 0, "None")]
+FragmentOut fs_overlay_top_ball(OverlayBallOut input) { return ball_out(input); }
+
 [shader("fragment")]
 [Raster("vs_overlay", "TransparentAlpha", 1, 0, "Back")]
 FragmentOut fs_overlay_scene(OverlayVertexOut input) { return color_out(input); }

@@ -782,3 +782,8 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
     X(RG8_UNORM, VK_FORMAT_R8G8_UNORM)                                                                                 \
     X(R8_UNORM, VK_FORMAT_R8_UNORM)                                                                                    \
     X(R32_UINT, VK_FORMAT_R32_UINT)
+
+// an overlay ball's grid (overlay.slang), two triangles a cell
+#define TAU_OVERLAY_BALL_SEGMENTS 64u
+#define TAU_OVERLAY_BALL_RINGS 32u
+#define TAU_OVERLAY_BALL_VERTICES (TAU_OVERLAY_BALL_SEGMENTS * TAU_OVERLAY_BALL_RINGS * 6u)

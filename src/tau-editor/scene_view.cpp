@@ -78,8 +78,8 @@ namespace tau::editor::scene_view
              {"clip_planes", "Clip Planes",
                  "Every clip plane's plane with the side it keeps; the selected ones show without it."},
              {"sounds", "Sounds",
-                 "How far every sound with a place is heard, and inside it up to where it is at full volume; the\n"
-                 "selected ones show without it."},
+                 "How far every sound with a place is heard; the selected ones show without it, and up to where they\n"
+                 "are at full volume too."},
              }
         };
 

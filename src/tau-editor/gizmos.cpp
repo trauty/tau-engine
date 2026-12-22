@@ -66,6 +66,8 @@ namespace tau::editor::gizmos
         // from the clipped entity to its plane
         constexpr vec4 CLIP_LINE_COLOR = {0.55f, 0.3f, 0.22f, 1.0f};
         constexpr vec4 SOUND_COLOR = {0.4f, 0.9f, 0.85f, 0.5f};
+        // not selected: hardly more than its edge
+        constexpr vec4 SOUND_FAINT_COLOR = {0.4f, 0.9f, 0.85f, 0.12f};
         // up to where it is at full volume
         constexpr vec4 SOUND_RADIUS_COLOR = {0.22f, 0.5f, 0.47f, 1.0f};
         // the unit shapes' half size
@@ -339,10 +341,13 @@ namespace tau::editor::gizmos
         {
             if (!source.spatial) { return; }
             const vec3 at = translation_of(transform_system::shown_world_matrix(reg, entity));
-            const auto sphere = [&](f32 r, vec4 color)
-            { b.add(overlay_shape_e::SPHERE, columns(at, {r, 0.0f, 0.0f}, {0.0f, r, 0.0f}, {0.0f, 0.0f, r}), color); };
-            sphere(source.range, SOUND_COLOR);
-            sphere(std::min(source.radius, source.range), SOUND_RADIUS_COLOR);
+            if (std::ranges::find(g_selected, entity) == g_selected.end())
+            {
+                b.ball(at, source.range, SOUND_FAINT_COLOR);
+                return;
+            }
+            b.ball(at, source.range, SOUND_COLOR);
+            b.ball(at, std::min(source.radius, source.range), SOUND_RADIUS_COLOR);
         }
 
         // ---- the kinds: every one through the view, or one entity

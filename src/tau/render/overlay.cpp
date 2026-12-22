@@ -14,6 +14,7 @@
 #include "tau/rhi/transfer.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -47,12 +48,20 @@ namespace tau::renderer
         std::vector<u32> g_free;
         overlay_shape_h g_builtin[static_cast<size_t>(overlay_shape_e::COUNT)] = {};
 
+        enum class kind_e : u8
+        {
+            LINES,
+            MESH,
+            BALLS,
+            COUNT,
+        };
+
         // a submit's draw; lines: a shape's address, or ~0 with the frame's own lines from first_line
         struct pending_t
         {
             u32 view_hash;
             overlay_depth_e depth;
-            bool mesh;
+            kind_e kind;
             asset_t<mesh_t> mesh_asset;
             VkDeviceAddress lines;
             u32 first_line;
@@ -62,11 +71,11 @@ namespace tau::renderer
             u32 instance_count;
         };
 
-        // lines: count vertices, a: the width's bits; mesh: count level-0 meshlets, a: the part slot
+        // lines and balls: count vertices, a: the lines' width's bits; mesh: count level-0 meshlets, a: the part slot
         struct draw_t
         {
             u32 view_hash;
-            bool mesh;
+            kind_e kind;
             VkDeviceAddress instances;
             VkDeviceAddress lines;
             u32 count;
@@ -76,12 +85,8 @@ namespace tau::renderer
             f32 alpha;
         };
 
-        // a line and a mesh pipeline per depth mode
-        struct pipeline_pair_t
-        {
-            pipelines::pipeline_h lines;
-            pipelines::pipeline_h mesh;
-        };
+        // by kind_e, per depth mode
+        using pipeline_set_t = std::array<pipelines::pipeline_h, static_cast<size_t>(kind_e::COUNT)>;
 
         std::vector<pending_t> g_pending;
         std::vector<gpu::OverlayLine> g_pending_lines;
@@ -98,8 +103,8 @@ namespace tau::renderer
         u32 g_draw_views = 0;
         u64 g_draws_frame = ~0ull;
 
-        pipeline_pair_t scene_pipelines;
-        pipeline_pair_t top_pipelines;
+        pipeline_set_t scene_pipelines;
+        pipeline_set_t top_pipelines;
 
         gpu::OverlayLine gpu_line(const overlay_line_t& line)
         {
@@ -110,28 +115,28 @@ namespace tau::renderer
             };
         }
 
-        void draw(VkCommandBuffer cmd, const pipeline_pair_t& pair, const std::vector<draw_t>& draws)
+        void draw(VkCommandBuffer cmd, const pipeline_set_t& set, const std::vector<draw_t>& draws)
         {
             bool first = true;
             u32 bound_view = 0;
-            bool bound_mesh = false;
+            kind_e bound_kind = kind_e::LINES;
             bool bound = false;
 
             for (const draw_t& d : draws)
             {
-                if (first || d.view_hash != bound_view || d.mesh != bound_mesh)
+                if (first || d.view_hash != bound_view || d.kind != bound_kind)
                 {
                     first = false;
                     bound_view = d.view_hash;
-                    bound_mesh = d.mesh;
+                    bound_kind = d.kind;
                     u32 offset = 0;
                     bound = frame::find_overlay_globals_offset(d.view_hash, offset) &&
-                            pipelines::bind(cmd, d.mesh ? pair.mesh : pair.lines, offset);
+                            pipelines::bind(cmd, set[static_cast<size_t>(d.kind)], offset);
                 }
                 if (!bound || d.count == 0 || d.instance_count == 0) { continue; }
 
                 pipelines::push(cmd, {d.instances, d.lines, d.a, std::bit_cast<u32>(d.alpha)});
-                if (d.mesh) { pipelines::draw_groups(cmd, d.count, d.instance_count); }
+                if (d.kind == kind_e::MESH) { pipelines::draw_groups(cmd, d.count, d.instance_count); }
                 else
                 {
                     vkCmdDraw(cmd, d.count, d.instance_count, 0, 0);
@@ -188,22 +193,29 @@ namespace tau::renderer
                 };
                 const VkDeviceAddress instances =
                     instances_address + u64(p.first_instance) * sizeof(gpu::OverlayInstance);
-                if (p.mesh)
+                if (p.kind == kind_e::MESH)
                 {
                     // a draw per part: its level-0 meshlets from the part table
                     const mesh_t* mesh = assets::get(p.mesh_asset);
                     if (!mesh || mesh->first_part_slot == ~0u) { continue; }
                     for (u32 i = 0; i < mesh->parts.size(); i++)
                     {
-                        add({p.view_hash, true, instances, 0, mesh->parts[i].lods[0].meshlet_count,
+                        add({p.view_hash, kind_e::MESH, instances, 0, mesh->parts[i].lods[0].meshlet_count,
                              mesh->first_part_slot + i, p.instance_count, 1.0f});
                     }
                     continue;
                 }
 
+                if (p.kind == kind_e::BALLS)
+                {
+                    add({p.view_hash, kind_e::BALLS, instances, 0, TAU_OVERLAY_BALL_VERTICES, 0, p.instance_count,
+                         1.0f});
+                    continue;
+                }
+
                 const VkDeviceAddress lines =
                     p.lines != ~0ull ? p.lines : lines_address + u64(p.first_line) * sizeof(gpu::OverlayLine);
-                add({p.view_hash, false, instances, lines, p.line_count * 6, std::bit_cast<u32>(p.width),
+                add({p.view_hash, kind_e::LINES, instances, lines, p.line_count * 6, std::bit_cast<u32>(p.width),
                      p.instance_count, 1.0f});
             }
 
@@ -382,8 +394,16 @@ namespace tau::renderer
 
         u32 count = 0;
         const u32 first = push_instances(desc.instances, count);
-        g_pending.push_back(
-            {desc.view_hash, desc.depth, false, {}, lines, first_line, line_count, desc.width_px, first, count});
+        g_pending.push_back({desc.view_hash,
+                             desc.depth,
+                             kind_e::LINES,
+                             {},
+                             lines,
+                             first_line,
+                             line_count,
+                             desc.width_px,
+                             first,
+                             count});
     }
 
     void submit_overlay(const overlay_mesh_desc_t& desc)
@@ -396,8 +416,16 @@ namespace tau::renderer
                     : desc.instances.subspan(at, std::min<size_t>(MAX_MESH_INSTANCES, desc.instances.size() - at));
             u32 count = 0;
             const u32 first = push_instances(part, count);
-            g_pending.push_back({desc.view_hash, desc.depth, true, desc.mesh, 0, 0, 0, 0.0f, first, count});
+            g_pending.push_back({desc.view_hash, desc.depth, kind_e::MESH, desc.mesh, 0, 0, 0, 0.0f, first, count});
         }
+    }
+
+    void submit_overlay(const overlay_balls_desc_t& desc)
+    {
+        if (desc.instances.empty()) { return; }
+        u32 count = 0;
+        const u32 first = push_instances(desc.instances, count);
+        g_pending.push_back({desc.view_hash, desc.depth, kind_e::BALLS, {}, 0, 0, 0, 0.0f, first, count});
     }
 
     overlay_shape_h overlay_shape(overlay_shape_e shape) { return g_builtin[static_cast<size_t>(shape)]; }
@@ -468,8 +496,19 @@ namespace tau::renderer
         runs[it->second].instances.push_back({world, color});
     }
 
+    void overlay_batch_t::ball(vec3 center, f32 radius, vec4 color)
+    {
+        mat4 m;
+        for (u32 i = 0; i < 3; i++) { m[i][i] = radius; }
+        m[3] = {center.x, center.y, center.z, 1.0f};
+        balls.push_back({m, color});
+    }
+
     void overlay_batch_t::submit(u32 view_hash, f32 width_px, overlay_depth_e depth)
     {
+        // under the lines
+        submit_overlay(overlay_balls_desc_t{.view_hash = view_hash, .instances = balls, .depth = depth});
+        balls.clear();
         for (run_t& run : runs)
         {
             if (!run.instances.empty())
@@ -501,9 +540,11 @@ namespace tau::renderer
         void init()
         {
             scene_pipelines = {pipelines::find(SHADER_PATH, "fs_overlay_scene"),
-                               pipelines::find(SHADER_PATH, "fs_overlay_scene_mesh")};
+                               pipelines::find(SHADER_PATH, "fs_overlay_scene_mesh"),
+                               pipelines::find(SHADER_PATH, "fs_overlay_scene_ball")};
             top_pipelines = {pipelines::find(SHADER_PATH, "fs_overlay_top"),
-                             pipelines::find(SHADER_PATH, "fs_overlay_top_mesh")};
+                             pipelines::find(SHADER_PATH, "fs_overlay_top_mesh"),
+                             pipelines::find(SHADER_PATH, "fs_overlay_top_ball")};
             for (u32 i = 0; i < static_cast<u32>(overlay_shape_e::COUNT); i++)
             {
                 g_builtin[i] =

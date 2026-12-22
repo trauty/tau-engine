@@ -84,8 +84,17 @@ namespace tau::renderer
         overlay_depth_e depth = overlay_depth_e::SCENE;
     };
 
+    // spheres of radius 1 per instance, scaled evenly: see-through, brighter towards the edge, from inside too
+    struct overlay_balls_desc_t
+    {
+        u32 view_hash = 0;
+        std::span<const overlay_instance_t> instances;
+        overlay_depth_e depth = overlay_depth_e::SEE_THROUGH;
+    };
+
     TAU_ENGINE_API void submit_overlay(const overlay_lines_desc_t& desc);
     TAU_ENGINE_API void submit_overlay(const overlay_mesh_desc_t& desc);
+    TAU_ENGINE_API void submit_overlay(const overlay_balls_desc_t& desc);
 
     TAU_ENGINE_API overlay_shape_h overlay_shape(overlay_shape_e shape);
     // usable at once; destroyed after the draws already submitted. Main thread
@@ -93,11 +102,12 @@ namespace tau::renderer
     // a stale or null handle is ignored
     TAU_ENGINE_API void destroy_overlay_shape(overlay_shape_h shape);
 
-    // instances by shape and loose lines gathered over one drawing, submitted as a draw per shape
+    // instances by shape, balls and loose lines gathered over one drawing, submitted as a draw per shape
     struct TAU_ENGINE_API overlay_batch_t
     {
         void add(overlay_shape_h shape, const mat4& world, vec4 color);
         void add(overlay_shape_e shape, const mat4& world, vec4 color) { add(overlay_shape(shape), world, color); }
+        void ball(vec3 center, f32 radius, vec4 color);
         void line(vec3 a, vec3 b, vec4 color) { lines.push_back({a, b, color}); }
         // then empty, its capacity kept
         void submit(u32 view_hash, f32 width_px = 1.0f, overlay_depth_e depth = overlay_depth_e::SEE_THROUGH);
@@ -110,6 +120,7 @@ namespace tau::renderer
         // in first-use order; emptied runs stay for the next batch
         std::vector<run_t> runs;
         std::unordered_map<u64, u32> run_of;
+        std::vector<overlay_instance_t> balls;
         std::vector<overlay_line_t> lines;
     };
 

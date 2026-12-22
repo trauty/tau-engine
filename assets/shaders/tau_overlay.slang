@@ -2,6 +2,8 @@ module tau_overlay;
 
 __exported import tau_meshlet;
 
+#include "tau/rhi/shader_shared.h"
+
 public struct OverlayVertexOut
 {
     public float4 position : SV_Position;
@@ -87,5 +89,33 @@ public OverlayVertexOut overlayMeshletVertex(OverlayMeshlet o, uint local)
     out.position = mul(globals.view_proj, mul(o.instance.model, float4(position, 1.0f)));
     out.color = overlayColor(o.instance.color);
     out.edge = float2(0.0f, 1.0f);
+    return out;
+}
+
+public struct OverlayBallOut
+{
+    public float4 position : SV_Position;
+    public float4 color;
+    public float3 normal;
+    public float3 to_camera;
+};
+
+// a unit sphere's grid without buffers, both sides seen
+public OverlayBallOut overlayBallVertex(uint vertex_id, uint instance_id)
+{
+    const OverlayInstance instance = getBufferAs<OverlayInstance>(pc.object_buffer)[instance_id];
+    static const uint2 CORNERS[6] = {uint2(0, 0), uint2(0, 1), uint2(1, 1), uint2(0, 0), uint2(1, 1), uint2(1, 0)};
+    const uint cell = vertex_id / 6;
+    const uint2 at = uint2(cell % TAU_OVERLAY_BALL_SEGMENTS, cell / TAU_OVERLAY_BALL_SEGMENTS) + CORNERS[vertex_id % 6];
+    const float around = float(at.x) / float(TAU_OVERLAY_BALL_SEGMENTS) * 6.28318531f;
+    const float down = float(at.y) / float(TAU_OVERLAY_BALL_RINGS) * 3.14159265f;
+    const float3 local = float3(sin(down) * cos(around), cos(down), sin(down) * sin(around));
+
+    const float4 world = mul(instance.model, float4(local, 1.0f));
+    OverlayBallOut out;
+    out.position = mul(globals.view_proj, world);
+    out.color = overlayColor(instance.color);
+    out.normal = mul(instance.model, float4(local, 0.0f)).xyz;
+    out.to_camera = globals.camera_pos.xyz - world.xyz;
     return out;
 }
