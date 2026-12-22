@@ -31,6 +31,13 @@ namespace tau::ui
             return {static_cast<u8>(rgb >> 16), static_cast<u8>(rgb >> 8), static_cast<u8>(rgb),
                     static_cast<u8>(std::clamp(alpha, 0.0f, 1.0f) * 255.0f + 0.5f)};
         }
+        // 0 .. 1
+        static constexpr color_t from(vec4 v)
+        {
+            const auto unorm = [](f32 x) { return static_cast<u8>(std::clamp(x, 0.0f, 1.0f) * 255.0f + 0.5f); };
+            return {unorm(v.x), unorm(v.y), unorm(v.z), unorm(v.w)};
+        }
+        constexpr operator vec4() const { return {r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f}; }
         constexpr u32 packed() const { return u32(r) | u32(g) << 8 | u32(b) << 16 | u32(a) << 24; }
         bool operator==(const color_t&) const = default;
     };

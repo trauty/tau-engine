@@ -2015,6 +2015,14 @@ namespace tau::renderer::frame
 
     VkExtent2D logical_extent() { return g_logical_extent; }
 
+    VkExtent2D next_extent()
+    {
+        const auto o = std::ranges::find(submitted_outputs, MAIN_VIEW, &output_target_t::view_hash);
+        const bool sized = o != submitted_outputs.end() && o->target_hash != "Swapchain"_h && o->extent.width > 0 &&
+                           o->extent.height > 0;
+        return sized ? o->extent : g_logical_extent;
+    }
+
     const fallbacks_t& fallbacks() { return g_fallbacks; }
 
     void write_stats(u32, stats::sink_t& out)

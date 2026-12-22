@@ -20,6 +20,7 @@
 #include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
 #include "tau/tween.h"
+#include "tau/ui/ui_internal.h"
 
 #include <algorithm>
 #include <utility>
@@ -109,6 +110,7 @@ namespace tau
         if (coroutines) { co::detail::stop(*coroutines); }
         input::detail::end_play();
         audio::detail::end_play();
+        ui::detail::end_play();
         is_simulating = false;
         frame_tick = {};
         step_tick = {};

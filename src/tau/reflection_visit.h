@@ -21,6 +21,7 @@ namespace tau::reflection
     //   void begin_struct(const type_t&)   void end_struct()   void begin_fields(const type_t&)   void end_fields()
     //   bool begin_field(const field_t&) (false: skipped)   void end_field(const field_t&, bool ok)
     //   bool done()                          a search stops at what it looked for
+    // a partial struct's unset fields are skipped, and structs with nothing set in them (not with ALL_FIELDS)
     // a false: the value did not encode; a list fails with its first element, a field is left out
     namespace visit_detail
     {
@@ -60,6 +61,21 @@ namespace tau::reflection
             const u32 count = type.list.size(list);
             if (count == 0) { return {}; }
             return {static_cast<const asset_handle_t*>(type.list.data(const_cast<void*>(list))), count};
+        }
+
+        // partial structs with nothing set, and nothing else
+        inline bool all_unset(const type_t& type, const void* data)
+        {
+            if (type.kind != kind_e::STRUCT) { return false; }
+            if (const set_fields_t* set = type.set_fields(data)) { return !set->any(); }
+            for (const field_t& field : type.fields)
+            {
+                if (field.accessor() || !all_unset(*field.type, static_cast<const u8*>(data) + field.offset))
+                {
+                    return false;
+                }
+            }
+            return !type.fields.empty();
         }
     } // namespace visit_detail
 
@@ -182,9 +198,16 @@ namespace tau::reflection
     void visit_fields(const type_t& type, const void* object, V& v)
     {
         if constexpr (requires { v.begin_fields(type); }) { v.begin_fields(type); }
+        const set_fields_t* set = visit_detail::all_fields<V>() ? nullptr : type.set_fields(object);
         for (const field_t& field : type.fields)
         {
             if (!visit_detail::all_fields<V>() && field.not_saved) { continue; }
+            if (set && !set->has(type.index_of(field))) { continue; }
+            if (!visit_detail::all_fields<V>() && !field.accessor() &&
+                visit_detail::all_unset(*field.type, static_cast<const u8*>(object) + field.offset))
+            {
+                continue;
+            }
             if (!visit_detail::visit_field(field, object, v)) { break; }
         }
         if constexpr (requires { v.end_fields(); }) { v.end_fields(); }
@@ -288,7 +311,7 @@ namespace tau::reflection
     namespace visit_detail
     {
         template <typename S>
-        bool read_field(const field_t& field, void* object, S& s, S& field_source)
+        bool read_field(const type_t& type, const field_t& field, void* object, S& s, S& field_source)
         {
             if (field.accessor())
             {
@@ -296,12 +319,12 @@ namespace tau::reflection
                 field.get(object, value.data());
                 if (!read_value(*field.type, value.data(), field_source)) { return s.not_taken(field, field_source); }
                 field.set(object, value.data());
-                return true;
             }
-            if (!read_value(*field.type, static_cast<u8*>(object) + field.offset, field_source))
+            else if (!read_value(*field.type, static_cast<u8*>(object) + field.offset, field_source))
             {
                 return s.not_taken(field, field_source);
             }
+            if (set_fields_t* set = type.set_fields(object)) { set->add(type.index_of(field)); }
             return true;
         }
     } // namespace visit_detail
@@ -314,7 +337,7 @@ namespace tau::reflection
                         {
                             const field_t* field = type.field(hash);
                             if (!field) { return s.missing_field(field_source); }
-                            return visit_detail::read_field(*field, object, s, field_source);
+                            return visit_detail::read_field(type, *field, object, s, field_source);
                         });
     }
 

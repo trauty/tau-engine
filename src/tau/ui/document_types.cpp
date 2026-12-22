@@ -1,0 +1,153 @@
+#include "tau/assets/font.h"
+#include "tau/assets/texture.h"
+#include "tau/components/reflect.h"
+#include "tau/components/ui.h"
+#include "tau/reflection.h"
+#include "tau/ui/document.h"
+
+namespace tau::reflection
+{
+    namespace
+    {
+        using namespace ui;
+
+        bool sized(const length_t& l) { return l.unit != unit_e::AUTO; }
+    } // namespace
+
+    void reflect_ui(types_t& types)
+    {
+        enumeration<unit_e>(types)
+            .value<unit_e::AUTO>(label("Auto"), tooltip("As large as what is inside"))
+            .value<unit_e::PIXELS>(label("Pixels"), tooltip("At the document's reference size"))
+            .value<unit_e::PERCENT>(label("Percent"), tooltip("Of the parent's inside"))
+            .value<unit_e::GROW>(label("Grow"), tooltip("Its share of what the others leave"));
+        enumeration<stack_e>(types)
+            .value<stack_e::COLUMN>(label("Column"))
+            .value<stack_e::ROW>(label("Row"))
+            .value<stack_e::OVERLAY>(label("Overlay"), tooltip("Over one another, each at its anchor"));
+        enumeration<justify_e>(types)
+            .value<justify_e::START>(label("Start"))
+            .value<justify_e::CENTER>(label("Center"))
+            .value<justify_e::END>(label("End"))
+            .value<justify_e::SPREAD>(label("Spread"), tooltip("The free space between them"));
+        enumeration<align_e>(types)
+            .value<align_e::START>(label("Start"))
+            .value<align_e::CENTER>(label("Center"))
+            .value<align_e::END>(label("End"))
+            .value<align_e::STRETCH>(label("Stretch"), tooltip("Auto sizes become the whole inside"));
+        enumeration<fit_e>(types)
+            .value<fit_e::STRETCH>(label("Stretch"))
+            .value<fit_e::CONTAIN>(label("Contain"), tooltip("Whole, in its proportions"))
+            .value<fit_e::COVER>(label("Cover"), tooltip("The box full, in its proportions, the rest cut off"));
+        enumeration<text_align_e>(types)
+            .value<text_align_e::LEFT>(label("Left"))
+            .value<text_align_e::CENTER>(label("Center"))
+            .value<text_align_e::RIGHT>(label("Right"));
+        enumeration<text_side_e>(types)
+            .value<text_side_e::TOP>(label("Top"))
+            .value<text_side_e::CENTER>(label("Center"))
+            .value<text_side_e::BOTTOM>(label("Bottom"));
+
+        structure<length_t>(types).field<&length_t::unit>().field<&length_t::value>(
+            visible_if<&sized>, tooltip("Pixels, percent, or the share of what is left"));
+
+        structure<layout_style_t>(types)
+            .partial<&layout_style_t::set>()
+            .field<&layout_style_t::stack>(tooltip("How it places its children"))
+            .field<&layout_style_t::justify>(tooltip("Its children along the stack"))
+            .field<&layout_style_t::align>(tooltip("Its children across the stack"))
+            .field<&layout_style_t::width>()
+            .field<&layout_style_t::height>()
+            .field<&layout_style_t::gap>(units::PIXELS, step(0.5), tooltip("Between its children"))
+            .field<&layout_style_t::padding>(units::PIXELS, step(0.5), tooltip("Left, top, right, bottom"))
+            .field<&layout_style_t::min_size>(min(0.0), units::PIXELS, step(0.5))
+            .field<&layout_style_t::max_size>(min(0.0), units::PIXELS, step(0.5), tooltip("0: any"))
+            .field<&layout_style_t::anchor>(tooltip("In an overlay: 0, 0 is the left top corner, 1, 1 the right bottom "
+                                                    "one, 0.5, 0.5 the middle"))
+            .field<&layout_style_t::offset>(units::PIXELS, step(0.5), tooltip("In an overlay: from its anchor"))
+            .field<&layout_style_t::clip>(tooltip("What is below it ends at its inside"));
+
+        structure<box_style_t>(types)
+            .partial<&box_style_t::set>()
+            .field<&box_style_t::color>(color, range(0.0, 1.0))
+            .field<&box_style_t::radii>(min(0.0), units::PIXELS, step(0.25),
+                                        tooltip("From the left top corner clockwise"))
+            .field<&box_style_t::border>(min(0.0), units::PIXELS, step(0.1), tooltip("Its width, inside the box"))
+            .field<&box_style_t::border_color>(color, range(0.0, 1.0))
+            .field<&box_style_t::shadow_color>(color, range(0.0, 1.0))
+            .field<&box_style_t::shadow_offset>(units::PIXELS, step(0.25))
+            .field<&box_style_t::shadow_blur>(min(0.0), units::PIXELS, step(0.25))
+            .field<&box_style_t::image_color>(color, range(0.0, 1.0), tooltip("Multiplies the image"))
+            .field<&box_style_t::image_fit>()
+            .field<&box_style_t::fill_color>(color, range(0.0, 1.0),
+                                             tooltip("Over the box from the left as far as the value: a progress bar"));
+
+        structure<text_style_t>(types)
+            .partial<&text_style_t::set>()
+            .field<&text_style_t::font>(tooltip("None: Inter"))
+            .field<&text_style_t::size>(min(1.0), units::PIXELS, step(0.25))
+            .field<&text_style_t::color>(color, range(0.0, 1.0))
+            .field<&text_style_t::align>()
+            .field<&text_style_t::side>(label("Vertical"))
+            .field<&text_style_t::line_spacing>(min(0.0), tooltip("Times the font's"))
+            .field<&text_style_t::letter_spacing>(tooltip("Of the text's size"), step(0.001))
+            .field<&text_style_t::max_lines>(tooltip("The rest becomes an ellipsis; 0: any number"))
+            .field<&text_style_t::fixed_digits>(tooltip("Every digit as wide as the widest: a running number stands "
+                                                        "still"))
+            .field<&text_style_t::outline>(min(0.0), units::PIXELS, step(0.05))
+            .field<&text_style_t::outline_color>(color, range(0.0, 1.0))
+            .field<&text_style_t::shadow_color>(color, range(0.0, 1.0))
+            .field<&text_style_t::shadow_offset>(units::PIXELS, step(0.1))
+            .field<&text_style_t::shadow_blur>(min(0.0), units::PIXELS, step(0.05));
+
+        structure<effect_style_t>(types)
+            .partial<&effect_style_t::set>()
+            .field<&effect_style_t::opacity>(range(0.0, 1.0))
+            .field<&effect_style_t::offset>(units::PIXELS, step(0.5))
+            .field<&effect_style_t::scale>(min(0.0))
+            .field<&effect_style_t::rotation>(units::RADIANS);
+
+        structure<style_t>(types)
+            .field<&style_t::layout>(tooltip("Its size, and how it places its children"))
+            .field<&style_t::box>()
+            .field<&style_t::text>(tooltip("What is not set comes from the parent"))
+            .field<&style_t::effect>(tooltip("Over it and all below it, without changing the layout"));
+
+        structure<content_t>(types)
+            .partial<&content_t::set>()
+            .field<&content_t::text>()
+            .field<&content_t::image>()
+            .field<&content_t::value>(range(0.0, 1.0), tooltip("How far the fill reaches"))
+            .field<&content_t::visible>(tooltip("Off: it takes no room either"));
+
+        structure<override_t>(types)
+            .field<&override_t::element>(tooltip("Its name in the document, \"row/label\" for one within another "
+                                                 "document in it"))
+            .field<&override_t::content>()
+            .field<&override_t::style>(tooltip("Over the element's own"))
+            .field<&override_t::own>(label("Values"));
+
+        structure<element_t>(types)
+            .field<&element_t::name>(tooltip("What code and overrides call it"))
+            .field<&element_t::content>()
+            .field<&element_t::style>()
+            .field<&element_t::own>(label("Values"), tooltip("Over its style"))
+            .field<&element_t::document>(tooltip("Another document whose root takes this element's place"))
+            .field<&element_t::overrides>(tooltip("Changes to that document's elements"))
+            .field<&element_t::children>();
+
+        data_type<ui_style_t>(types, icon("ui_style"), tooltip("Values UI elements share"))
+            .field<&ui_style_t::base>(tooltip("What this one does not set comes from there"))
+            .field<&ui_style_t::style>(label("Values"));
+        data_type<ui_document_t>(types, icon("ui_document"), tooltip("Text, boxes and images over the view"))
+            .field<&ui_document_t::reference>(min(1.0), units::PIXELS, step(1.0),
+                                              tooltip("Its lengths are pixels of an output this large, others scale "
+                                                      "them"))
+            .field<&ui_document_t::root>(tooltip("Fills the output where its size is auto"));
+
+        component<ui_screen_t>(types, icon("ui_screen"), tooltip("Shows a UI document over the view in Play"))
+            .field<&ui_screen_t::document>()
+            .field<&ui_screen_t::layer>(tooltip("Higher ones lie over lower ones"))
+            .field<&ui_screen_t::visible>(tooltip("Off: hidden, what the game set stays"));
+    }
+} // namespace tau::reflection

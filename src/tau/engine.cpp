@@ -20,6 +20,7 @@
 #include "tau/rhi/renderdoc.h"
 #include "tau/save.h"
 #include "tau/time.h"
+#include "tau/ui/ui_internal.h"
 #include "tau/vfs.h"
 #include "tau/window.h"
 #include "tau/world.h"
@@ -261,6 +262,7 @@ namespace tau::engine
             {
                 const tau::cpu_timers::scope_t stage(stage_e::SYSTEMS);
                 tau::audio::detail::update(*active_world, tau::time::get_dt());
+                tau::ui::detail::update(*active_world);
             }
 
             tau::renderer::frame::render(*active_world);
@@ -296,6 +298,7 @@ namespace tau::engine
 
         active_world.reset();
         tau::audio::detail::shutdown();
+        tau::ui::detail::shutdown();
         tau::options::detail::shutdown();
         tau::reflection::shutdown();
 

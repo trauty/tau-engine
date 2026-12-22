@@ -708,6 +708,11 @@ namespace tau::editor::panels
             i64 remove_at = -1;
             i64 move_up = -1;
 
+            // structs with a name show it
+            const reflection::field_t* name =
+                element.kind == kind_e::STRUCT ? element.field(hash_string("name")) : nullptr;
+            if (name && (name->type->kind != kind_e::STRING || name->accessor())) { name = nullptr; }
+
             const u32 count = type.list.size(list);
             for (u32 index = 0; index < count; index++)
             {
@@ -720,7 +725,12 @@ namespace tau::editor::panels
                 ImGui::EndDisabled();
                 ImGui::SameLine();
 
-                const std::string element_label = "[" + std::to_string(index) + "]";
+                std::string element_label = "[" + std::to_string(index) + "]";
+                if (name)
+                {
+                    const auto& text = *reinterpret_cast<const std::string*>(element_at(index) + name->offset);
+                    if (!text.empty()) { element_label += " " + text + "###element"; }
+                }
                 if (draw_value(world, element_label.c_str(), element, element_at(index), nullptr, nullptr))
                 {
                     changed = true;
@@ -762,6 +772,11 @@ namespace tau::editor::panels
             }
             if (type.kind == kind_e::STRUCT)
             {
+                // a partial one with nothing set starts folded
+                if (const reflection::set_fields_t* set = type.set_fields(data))
+                {
+                    ImGui::SetNextItemOpen(set->any(), ImGuiCond_Once);
+                }
                 const bool open = ImGui::TreeNodeEx(label, ImGuiTreeNodeFlags_DefaultOpen);
                 show_tooltip(tooltip);
                 if (!open) { return false; }
@@ -861,6 +876,42 @@ namespace tau::editor::panels
             return changed;
         }
 
+        // a partial struct's: marked and with a reset while it is set, an edit sets it
+        bool draw_partial_field(tau::world_t& world, const reflection::type_t& type, void* object,
+                                const reflection::field_t& field, reflection::set_fields_t& set)
+        {
+            const u32 index = type.index_of(field);
+            const bool is_set = set.has(index);
+            bool changed = false;
+            ImGui::PushID(static_cast<i32>(field.id));
+            if (ImGui::BeginTable("##partial", 2))
+            {
+                ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn("reset", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                if (is_set) { mark_override(); }
+                if (draw_one_field(world, type, object, field))
+                {
+                    set.add(index);
+                    changed = true;
+                }
+                ImGui::TableNextColumn();
+                if (is_set && widgets::icon_button("##reset", "reset", "Reset: not set here"))
+                {
+                    // shown as the default again
+                    const reflection::value_t defaults(&type);
+                    const void* from = static_cast<const u8*>(defaults.data()) + field.offset;
+                    field.type->ops.assign(static_cast<u8*>(object) + field.offset, from);
+                    set.remove(index);
+                    changed = true;
+                }
+                ImGui::EndTable();
+            }
+            ImGui::PopID();
+            return changed;
+        }
+
         bool draw_struct(tau::world_t& world, const reflection::type_t& type, void* object,
                          const std::unordered_set<std::string>* overridden, std::span<const std::string_view> skip)
         {
@@ -872,10 +923,16 @@ namespace tau::editor::panels
                 if (overridden && field.hidden && overridden->contains(field.key())) { hidden_overridden = true; }
             }
 
+            reflection::set_fields_t* set = type.set_fields(object);
             for (const reflection::field_t& field : type.fields)
             {
                 if (std::find(skip.begin(), skip.end(), field.name) != skip.end()) { continue; }
                 if (field.hidden || !reflection::visible(field, object)) { continue; }
+                if (set)
+                {
+                    if (draw_partial_field(world, type, object, field, *set)) { was_modified = true; }
+                    continue;
+                }
 
                 if (overridden && (overridden->contains(field.key()) || (field.not_saved && hidden_overridden)))
                 {

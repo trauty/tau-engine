@@ -182,6 +182,8 @@ namespace tau::renderer::frame
 
     // the main view's output size as the window sees it (last submitted); the scene cameras' aspect
     TAU_ENGINE_API VkExtent2D logical_extent();
+    // the same for the next render(): an output submitted for it already counts
+    VkExtent2D next_extent();
 
     // outputs, submitted for the next render(): each shows one view at its extent ({0, 0}: the swapchain's); none
     // submitted: the swapchain (headless: 1280x720) shows the main view. A view no output shows is not rendered

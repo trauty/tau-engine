@@ -75,6 +75,7 @@ namespace tau::editor::icons
             "particles",
             "audio_source",
             "audio_listener",
+            "ui_screen",
             "environment",
             "fog_volume",
             "irradiance_volume",

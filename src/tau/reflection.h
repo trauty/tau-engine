@@ -317,6 +317,20 @@ namespace tau::reflection
         const void* value = nullptr;
     };
 
+    // which fields of a partial struct are set (structure_t::partial), by their place in type_t::fields. Only those are
+    // saved, a load sets what it reads; the others are for the reader to fill in from elsewhere (a base, a parent)
+    struct set_fields_t
+    {
+        static constexpr u32 LIMIT = 64;
+        u64 bits = 0;
+
+        constexpr bool has(u32 index) const { return (bits >> index & 1u) != 0; }
+        constexpr void add(u32 index) { bits |= u64(1) << index; }
+        constexpr void remove(u32 index) { bits &= ~(u64(1) << index); }
+        constexpr bool any() const { return bits != 0; }
+        bool operator==(const set_fields_t&) const = default;
+    };
+
     struct type_t;
 
     struct value_ops_t
@@ -430,6 +444,9 @@ namespace tau::reflection
         std::vector<field_t> fields;
         // STRUCT: every leaf below the fields, in declaration order
         std::vector<leaf_t> leaves;
+        // partial structs: where a value keeps its set_fields_t
+        static constexpr u32 NOT_PARTIAL = UINT32_MAX;
+        u32 set_offset = NOT_PARTIAL;
         // ENUM: read through the underlying type
         std::vector<enumerator_t> enumerators;
         u8 underlying_size = 0;
@@ -452,6 +469,15 @@ namespace tau::reflection
             }
             return nullptr;
         }
+
+        // of a value of it; null: not a partial struct, every field counts
+        set_fields_t* set_fields(void* value) const
+        {
+            return set_offset != NOT_PARTIAL ? reinterpret_cast<set_fields_t*>(static_cast<u8*>(value) + set_offset)
+                                             : nullptr;
+        }
+        const set_fields_t* set_fields(const void* value) const { return set_fields(const_cast<void*>(value)); }
+        u32 index_of(const field_t& field) const { return static_cast<u32>(&field - fields.data()); }
 
         const enumerator_t* enumerator_of(u32 id) const
         {
@@ -956,6 +982,7 @@ namespace tau::reflection
         TAU_ENGINE_API void set_component(types_t& types, type_t* type, const component_ops_t& ops);
         TAU_ENGINE_API void set_on_changed(type_t* type, void (*fn)(world_t&, ecs::entity_t));
         TAU_ENGINE_API void set_data_asset(type_t* type);
+        TAU_ENGINE_API void set_partial(type_t* type, u32 set_offset);
         TAU_ENGINE_API void set_enumerator(types_t& types, type_t* type, u32 id, std::span<const attr_arg_t> attrs);
         TAU_ENGINE_API void add_alias(types_t& types, std::string_view from, std::string_view to);
         TAU_ENGINE_API void add_migration(types_t& types, std::string_view key, migrate_fn_t fn);
@@ -1424,6 +1451,17 @@ namespace tau::reflection
         structure_t& accessor(const A&... attrs)
         {
             if (m_type) { detail::add_accessor<Set, Get, false>(*m_types, m_type, attrs...); }
+            return *this;
+        }
+
+        // each value knows which of its fields are set, in the set_fields_t member S: for list elements and nested
+        // structs of data assets and saves (a component's own fields are always all there). The inspector marks and
+        // resets them
+        template <auto S>
+        structure_t& partial()
+        {
+            static_assert(std::is_same_v<typename detail::member_t<decltype(S)>::type, set_fields_t>);
+            if (m_type) { detail::set_partial(m_type, detail::offset_of<S>()); }
             return *this;
         }
 

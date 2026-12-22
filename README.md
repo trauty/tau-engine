@@ -487,6 +487,49 @@ ui::draw(list);                                                      // every fr
   atlas's sharpness, worth raising for text over 100 pixels only; `range` is how far
   outlines and shadows can reach.
 
+### UI documents
+
+What is on the screen as data: a **UI Document** (New > Data in the asset browser) is a
+tree of elements, laid out and drawn by the engine. Show one with a `ui_screen_t` on an
+entity, or from code with `ui::open(path)`. Documents run in Play.
+
+An element is a box that can hold a text, an image, a value (a progress bar) and other
+elements. Its style has four groups: `layout`, `box`, `text` and `effect`. Only what is
+set counts, marked in the inspector with a button to take it back, and everything else
+comes from below: the parent (text only), the style's base, the style, the element's own
+values.
+
+* **Sizes**: `AUTO` (as large as the content), `PIXELS`, `PERCENT` of the parent and
+  `GROW` (a share of what is left). Pixels are those of the document's `reference` size,
+  1920 x 1080 unless set; a larger or smaller output scales the whole document.
+  `ui::set_scale` is the player's own size on top.
+* **Stacks**: `COLUMN`, `ROW`, and `OVERLAY`, where each child sits at its `anchor`: {0, 0}
+  is the left top corner, {0.5, 0.5} the middle, {1, 1} the right bottom corner.
+* **Styles** are assets several elements share (**UI Style**), with a `base` each.
+* **Documents within documents**: an element's `document` puts another one in its place, a
+  button in a menu. `overrides` change elements in it by name, `"row/label"` two levels down.
+
+Code changes elements by their name, and the changes stay when the document is edited:
+
+```cpp
+#include "tau/ui/document.h"
+namespace ui = tau::ui;
+
+const ui::instance_t hud = ui::instance_of(player);                  // its ui_screen_t's; or ui::open("game://...")
+
+ui::set_text(hud, "speed", "{:.1f} m/s", speed);
+ui::set_value(hud, "health", health / max_health);
+ui::set_visible(hud, "hint", near_door);
+ui::set_style(hud, "timer", finished_style);                         // a data_ref_t<ui_style_t>
+ui::set<&ui::effect_style_t::opacity>(hud, "timer", fade);           // one value of its style
+ui::reset(hud, "timer");                                             // the document's again
+```
+
+* **Cheap every frame**: a call with the value it already has does nothing. An effect
+  (opacity, offset, scale, rotation) only moves what is drawn, so animate those; a text
+  or a size lays the document out again, about 10 us for 100 elements.
+* `ui::rect_of(hud, "timer")` is where it was last drawn, in the output's pixels.
+
 ### Cameras
 
 The main view shows the camera with the highest `priority` (a tie warns and

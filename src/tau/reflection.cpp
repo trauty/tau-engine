@@ -146,10 +146,32 @@ namespace tau::reflection
             }
         }
 
+        // a partial struct flattened into its owner's leaves, which do not carry what is set
+        const field_t* flattened_partial(const type_t& type)
+        {
+            for (const field_t& field : type.fields)
+            {
+                if (field.type->kind != kind_e::STRUCT) { continue; }
+                if (field.type->set_offset != type_t::NOT_PARTIAL || flattened_partial(*field.type)) { return &field; }
+            }
+            return nullptr;
+        }
+
         void finish(types_t& types)
         {
             for (type_t& type : types.types)
             {
+                if (type.set_offset != type_t::NOT_PARTIAL && type.fields.size() > set_fields_t::LIMIT)
+                {
+                    TAU_LOG_ERROR("REFLECTION", "{}: a partial struct has at most {} fields", type.key,
+                                  set_fields_t::LIMIT);
+                    type.set_offset = type_t::NOT_PARTIAL;
+                }
+                if (const field_t* field = type.component ? flattened_partial(type) : nullptr)
+                {
+                    TAU_LOG_ERROR("REFLECTION", "{}::{}: a component holds partial structs in lists only", type.key,
+                                  field->name);
+                }
                 for (const field_t& field : type.fields)
                 {
                     if (!walkable(*field.type))
@@ -255,6 +277,7 @@ namespace tau::reflection
             reflect_input(types);
             reflect_audio(types);
             reflect_audio_source(types);
+            reflect_ui(types);
         }
     } // namespace
 
@@ -511,6 +534,8 @@ namespace tau::reflection
         }
 
         void set_data_asset(type_t* type) { type->data_asset = true; }
+
+        void set_partial(type_t* type, u32 set_offset) { type->set_offset = set_offset; }
 
         void set_enumerator(types_t& types, type_t* type, u32 id, std::span<const attr_arg_t> attrs)
         {
