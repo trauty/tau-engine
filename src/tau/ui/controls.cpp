@@ -1,4 +1,5 @@
 #include "tau/audio/audio.h"
+#include "tau/audio/audio_internal.h"
 #include "tau/input.h"
 #include "tau/log.h"
 #include "tau/profiling.h"
@@ -140,7 +141,7 @@ namespace tau::ui
             if (!c || c->disabled) { return; }
             if (const asset_t<sound_t> sound = s.nodes[c->node].style.sound.*which)
             {
-                audio::play(sound, {.bus = audio::bus_e::UI});
+                audio::play(sound, {.bus = audio::detail::ui_bus()});
             }
         }
 

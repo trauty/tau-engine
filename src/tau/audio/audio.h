@@ -5,6 +5,8 @@
 #include "tau/entity.h"
 #include "tau/math.h"
 
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace tau { struct sound_t; }
@@ -13,31 +15,26 @@ namespace tau { struct sound_t; }
 // what one frame starts and changes is heard together. Everything here is for the game's thread
 namespace tau::audio
 {
-    enum class bus_e : u8
+    // the bus over all others. The others are the project's mixer's (buses.h), by their names
+    constexpr std::string_view MASTER = "Master";
+
+    struct player_volume_t
     {
-        // over all others
-        MASTER,
-        MUSIC,
-        EFFECTS,
-        AMBIENT,
-        VOICE,
-        UI,
-        COUNT,
+        std::string bus;
+        f32 volume = 1.0f;
+        bool operator==(const player_volume_t&) const = default;
     };
-    // EFFECTS, AMBIENT and VOICE belong to the game's world: a time scale of 0 holds them, MUSIC and UI go on
-    TAU_ENGINE_API bool follows_game_time(bus_e bus);
 
     // the player's volumes, in the options (options.h): sliders from 0 to 1, squared (half: -12 dB, about half as loud)
     struct audio_settings_t
     {
-        f32 master = 1.0f;
-        f32 music = 1.0f;
-        f32 effects = 1.0f;
-        f32 ambient = 1.0f;
-        f32 voice = 1.0f;
-        f32 ui = 1.0f;
+        // the buses at 1 need no entry
+        std::vector<player_volume_t> volumes;
         // sounds go on while another window has the focus
         bool in_background = true;
+
+        TAU_ENGINE_API f32 volume(std::string_view bus) const;
+        TAU_ENGINE_API void set_volume(std::string_view bus, f32 volume);
         bool operator==(const audio_settings_t&) const = default;
     };
 
@@ -64,7 +61,8 @@ namespace tau::audio
 
     struct play_desc_t
     {
-        bus_e bus = bus_e::EFFECTS;
+        // by its name in the mixer, read by the call; empty: the mixer's default one
+        std::string_view bus;
         // a factor: 1 as recorded, 0.5 is 6 dB less
         f32 volume = 1.0f;
         // 1/64 to 4, 2 an octave up and twice as fast
@@ -87,8 +85,8 @@ namespace tau::audio
     };
 
     // heard with this frame; a sound still loading starts when it is there. Out of range it takes no mixing and is
-    // where it would have been when it comes back (a long mp3 or ogg loop where it was). Past MAX_MIXED the quietest of
-    // EFFECTS and AMBIENT do the same; past MAX_VOICES nothing more is played (an empty voice)
+    // where it would have been when it comes back (a long mp3 or ogg loop where it was). Past MAX_MIXED the quietest on
+    // buses that give way do the same; past MAX_VOICES nothing more is played (an empty voice)
     constexpr u32 MAX_VOICES = 1024;
     constexpr u32 MAX_MIXED = 128;
     TAU_ENGINE_API voice_t play(asset_t<sound_t> sound, const play_desc_t& desc = {});
@@ -96,8 +94,8 @@ namespace tau::audio
     TAU_ENGINE_API voice_t crossfade(voice_t from, asset_t<sound_t> to, f32 seconds, const play_desc_t& desc = {});
 
     TAU_ENGINE_API void stop(voice_t voice, f32 fade_out = 0.0f);
-    // every sound on the bus, MASTER: all
-    TAU_ENGINE_API void stop(bus_e bus, f32 fade_out = 0.0f);
+    // every sound on the bus and on those that go into it
+    TAU_ENGINE_API void stop(std::string_view bus, f32 fade_out = 0.0f);
 
     // until its end, or stop(); also while it waits for its load, is paused or out of range
     TAU_ENGINE_API bool is_playing(voice_t voice);
@@ -114,12 +112,13 @@ namespace tau::audio
     TAU_ENGINE_API void set_place(voice_t voice, const place_t& at);
     TAU_ENGINE_API void set_range(voice_t voice, f32 radius, f32 range);
 
-    // the game's mix (quieter music under a voice), beside the player's volumes; as new at every Play
-    TAU_ENGINE_API void set_volume(bus_e bus, f32 volume, f32 seconds = 0.0f);
-    TAU_ENGINE_API void set_pitch(bus_e bus, f32 pitch);
-    TAU_ENGINE_API void set_paused(bus_e bus, bool paused);
-    TAU_ENGINE_API f32 volume(bus_e bus);
-    TAU_ENGINE_API bool is_paused(bus_e bus);
+    // the game's changes to the mix (quieter music under a voice), times the mixer's and the player's volumes; as new
+    // at every Play
+    TAU_ENGINE_API void set_volume(std::string_view bus, f32 volume, f32 seconds = 0.0f);
+    TAU_ENGINE_API void set_pitch(std::string_view bus, f32 pitch);
+    TAU_ENGINE_API void set_paused(std::string_view bus, bool paused);
+    TAU_ENGINE_API f32 volume(std::string_view bus);
+    TAU_ENGINE_API bool is_paused(std::string_view bus);
 
     struct stats_t
     {

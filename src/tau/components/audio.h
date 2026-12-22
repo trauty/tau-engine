@@ -4,6 +4,8 @@
 #include "tau/audio/audio.h"
 #include "tau/defines.h"
 
+#include <string>
+
 namespace tau
 {
     struct sound_t;
@@ -13,7 +15,8 @@ namespace tau
     struct TAU_ENGINE_API audio_source_t
     {
         asset_t<sound_t> sound;
-        audio::bus_e bus = audio::bus_e::EFFECTS;
+        // by its name in the project's mixer, empty: the mixer's default one
+        std::string bus;
         // true: plays, from the start of Play when saved so; false stops it. One without loop sets it false at its end
         bool playing = true;
         bool loop = true;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "tau/asset.h"
 #include "tau/audio/audio.h"
 #include "tau/audio/links.h"
 #include "tau/defines.h"
@@ -7,6 +8,7 @@
 #include "tau/math.h"
 
 #include <span>
+#include <string_view>
 
 namespace tau
 {
@@ -29,6 +31,16 @@ namespace tau::audio::detail
     void init(bool device);
     // before the assets go
     void shutdown();
+
+    // the project's audio_mixer_t by its vfs path, empty: only the master bus. Its edits are heard at once
+    TAU_ENGINE_API void use_mixer(std::string_view path);
+    // null: the project has none
+    TAU_ENGINE_API asset_handle_t mixer();
+    // of the mixer in use, 0 the master; "" past the last one
+    TAU_ENGINE_API const char* bus_name(u32 index);
+    TAU_ENGINE_API bool has_bus(std::string_view name);
+    // of the controls' sounds
+    std::string_view ui_bus();
 
     // the buses as new
     void begin_play();

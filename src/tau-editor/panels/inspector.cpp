@@ -480,6 +480,43 @@ namespace tau::editor::panels
             return changed;
         }
 
+        // one that is none of the names stays until another is picked
+        bool draw_name_choice(const char* label, std::string& value, const reflection::choices_t& choices)
+        {
+            const auto name_of = [&](u32 i)
+            {
+                const char* name = choices.name(i);
+                return std::string_view(name ? name : "");
+            };
+            bool known = false;
+            for (u32 i = 0; i < choices.count && !value.empty(); i++) { known |= name_of(i) == value; }
+            const std::string shown =
+                !value.empty() ? (known ? value : value + " (missing)") : std::string(choices.none ? choices.none : "");
+
+            bool changed = false;
+            const std::string id = widgets::label_column(label);
+            if (!ImGui::BeginCombo(id.c_str(), shown.c_str())) { return false; }
+            if (choices.none && ImGui::Selectable(choices.none, value.empty()))
+            {
+                changed = !value.empty();
+                value.clear();
+            }
+            for (u32 i = 0; i < choices.count; i++)
+            {
+                const std::string name(name_of(i));
+                if (name.empty()) { continue; }
+                const bool selected = name == value;
+                if (ImGui::Selectable(name.c_str(), selected) && !selected)
+                {
+                    value = name;
+                    changed = true;
+                }
+                if (selected) { ImGui::SetItemDefaultFocus(); }
+            }
+            ImGui::EndCombo();
+            return changed;
+        }
+
         // a checkbox per named bit in the value column, wrapped inside it
         bool draw_flags(const char* label, void* data, scalar_e scalar, const reflection::flags_t& flags)
         {
@@ -789,6 +826,12 @@ namespace tau::editor::panels
             bool changed = false;
             ImGui::BeginGroup();
             if (reflection::is_pod(type.kind)) { changed = draw_pod(label, data, type.kind, field, owner); }
+            else if (const reflection::choices_t* names =
+                         field ? reflection::attr<reflection::choices_t>(*field) : nullptr;
+                     names && type.kind == kind_e::STRING)
+            {
+                changed = draw_name_choice(label, *static_cast<std::string*>(data), *names);
+            }
             else if (type.kind == kind_e::STRING)
             {
                 std::string& target = *static_cast<std::string*>(data);

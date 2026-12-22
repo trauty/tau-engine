@@ -13,7 +13,7 @@ namespace tau::audio
     // frames per block: what a gain takes to change
     constexpr u32 BLOCK = 256;
     constexpr u32 SLOTS = 160;
-    constexpr u32 MAX_BUSES = 8;
+    constexpr u32 MAX_BUSES = 32;
     constexpr f32 MIN_PITCH = 1.0f / 64.0f;
     constexpr f32 MAX_PITCH = 4.0f;
 
@@ -56,6 +56,8 @@ namespace tau::audio
 
     struct bus_state_t
     {
+        // the bus it goes into, before it in the list
+        u8 into = 0;
         f32 gain = 1.0f;
         ramp_t volume;
     };
@@ -65,7 +67,7 @@ namespace tau::audio
         std::array<voice_state_t, SLOTS> voices;
         // slots in use end here
         u32 count = 0;
-        // bus 0 is the master, over the others
+        // bus 0 is the master
         std::array<bus_state_t, MAX_BUSES> buses;
     };
 

@@ -368,7 +368,7 @@ namespace tau::audio
             m_bus_volumes[b].advance();
             m_bus_levels[b] = m_bus_volumes[b].value * state.buses[b].gain;
         }
-        for (u32 b = 1; b < MAX_BUSES; b++) { m_bus_levels[b] *= m_bus_levels[0]; }
+        for (u32 b = 1; b < MAX_BUSES; b++) { m_bus_levels[b] *= m_bus_levels[state.buses[b].into]; }
 
         std::memset(m_mix, 0, sizeof(m_mix));
         m_block_voices = 0;

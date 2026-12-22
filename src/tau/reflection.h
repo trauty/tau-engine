@@ -216,11 +216,13 @@ namespace tau::reflection
     struct visible_if_t
     { bool (*fn)(const void* owner) = nullptr; };
 
-    // an integer picked by name: name(value) for 0 .. count - 1, "" leaves a value out of the list
+    // an integer picked by name: name(value) for 0 .. count - 1, "" leaves a value out of the list. A string picked
+    // from the names, none: what the list calls an empty one, null: it does not offer that
     struct choices_t
     {
         const char* (*name)(u32 value) = nullptr;
         u32 count = 0;
+        const char* none = nullptr;
     };
 
     // an integer's bits by name: name(bit) for bits 0 .. count - 1, "" leaves a bit out
@@ -258,7 +260,8 @@ namespace tau::reflection
     constexpr range_t range(f64 lo, f64 hi) { return {lo, hi}; }
     constexpr min_t min(f64 lo) { return {lo}; }
     constexpr step_t step(f64 value) { return {value}; }
-    constexpr choices_t choices(const char* (*name)(u32 value), u32 count) { return {name, count}; }
+    constexpr choices_t choices(const char* (*name)(u32 value), u32 count, const char* none = nullptr)
+    { return {name, count, none}; }
     constexpr flags_t flags(const char* (*name)(u32 bit), u32 count) { return {name, count}; }
     constexpr point_t point(point_space_e space) { return {space}; }
     constexpr icon_t icon(const char* name) { return {name}; }

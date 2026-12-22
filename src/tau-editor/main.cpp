@@ -19,6 +19,7 @@
 #include "tau-editor/import_edit.h"
 #include "tau-editor/logo.h"
 #include "tau-editor/material_edit.h"
+#include "tau-editor/mixer_edit.h"
 #include "tau-editor/outline_feed.h"
 #include "tau-editor/panels/asset_browser.h"
 #include "tau-editor/panels/console.h"
@@ -352,6 +353,7 @@ int main(int argc, char** argv)
     tau::editor::data_edit::init(editor_ctx);
     tau::editor::import_edit::init(editor_ctx);
     tau::editor::sound_edit::init(editor_ctx);
+    tau::editor::mixer_edit::init(editor_ctx);
     tau::editor::ui_edit::init(editor_ctx);
     tau::editor::panels::init_ui_document();
     tau::editor::asset_files::init(editor_ctx);

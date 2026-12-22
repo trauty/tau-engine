@@ -254,4 +254,16 @@ namespace tau::editor::project_settings
         }
         ImGui::End();
     }
+
+    void set_audio_mixer(const editor_context_t& ctx, const std::string& path)
+    {
+        project_t project;
+        if (!project_t::load(ctx.project.file, project)) { return; }
+        project.settings.audio_mixer = path;
+        if (!project_t::set_settings(ctx.project.file, project.settings)) { return; }
+        project::apply(project);
+        // the open window's copy, its other edits stay
+        g_settings.audio_mixer = path;
+        TAU_LOG_INFO("PROJECT", "The project's audio mixer is {}", path);
+    }
 } // namespace tau::editor::project_settings

@@ -385,8 +385,8 @@ namespace audio = tau::audio;
 
 audio::play(jump);                                                  // an asset_t<sound_t>, once
 audio::play(jump, {.volume = 0.6f, .pitch = 1.1f});
-music = audio::play(calm, {.bus = audio::bus_e::MUSIC, .loop = true, .fade_in = 2.0f});
-music = audio::crossfade(music, chase, 1.5f, {.bus = audio::bus_e::MUSIC, .loop = true});
+music = audio::play(calm, {.bus = "Music", .loop = true, .fade_in = 2.0f});
+music = audio::crossfade(music, chase, 1.5f, {.bus = "Music", .loop = true});
 audio::stop(music, 0.5f);                                           // fades out
 audio::play(hit, {.at = contact.point, .range = 30.0f});            // in the world
 audio::play(engine, {.loop = true, .at = car});                     // follows an entity, ends with it
@@ -401,11 +401,19 @@ co_await tau::co::until([&] { return !audio::is_playing(line); });  // a corouti
   nothing. A sound still loading starts when it is there, and one that plays keeps
   its samples through an unload or a reload. Sounds go on across scene loads, until
   they end or Play stops.
-* **Buses**: `MASTER` over `MUSIC`, `EFFECTS`, `AMBIENT`, `VOICE` and `UI`. A time
-  scale of 0 holds `EFFECTS`, `AMBIENT` and `VOICE`; music and the menu's sounds go
-  on. The player's volumes are the options struct `audio_settings_t` (squared, as
-  sliders should feel); the game's own mix is `set_volume(bus, ...)`, `set_pitch` and
-  `set_paused`, as new at every Play.
+* **Buses** are named in the project's **audio mixer**, a data asset (New > Data > Audio
+  Mixer, then "Use in This Project" in its inspector or `audio_mixer` in Project
+  Settings). A bus goes into another one or into `audio::MASTER`, and the volume, pitch
+  and pause of those above it count for it too. "Stops With the Game" holds it at a time
+  scale of 0, "Gives Way" lets its quietest sounds go when there are too many. Edits are
+  heard at once, in Play too. A new mixer, like a project without one, has only the
+  master, which never stops with the game. A sound without a bus, or with one the mixer
+  does not have (a warning), plays on its "Default Bus", a control of a UI on its
+  "UI Sounds"; both are the master until you pick another.
+* **Volumes** multiply: the mixer's, the game's (`set_volume("Music", 0.3f, 0.5f)` under
+  a voice, with `set_pitch` and `set_paused` as new at every Play) and the player's, the
+  options struct `audio_settings_t`: a slider from 0 to 1 per bus, squared, as sliders
+  should feel (`settings.set_volume("Music", 0.5f)`).
 * **Places**: a sound with `at` is heard from the active camera: at full volume up to
   `radius`, half as much (6 dB) at each doubling from there, silent from `range`. It
   moves between the ears without ever leaving one of them, and inside its radius it is
@@ -419,7 +427,7 @@ co_await tau::co::until([&] { return !audio::is_playing(line); });  // a corouti
   `sounds` off makes a link a screen, only to be seen through.
 * **1024 sounds, 128 of them mixed**: one out of range costs next to nothing and is
   where it would have been when it comes back (a long mp3 or ogg loop where it was).
-  Past 128 the quietest of `EFFECTS` and `AMBIENT` do the same. Too many loud ones
+  Past 128 the quietest on buses that give way do the same. Too many loud ones
   are held under the limit instead of clipping.
 * **Import settings** (the `.meta`): `storage` keeps an mp3 or ogg as it is or
   decodes it at the cook. The default decodes up to 10 seconds (no work to play,
@@ -643,7 +651,8 @@ if (ui::clicked(menu, "quit")) { tau::game::quit(); }                  // a buil
   in the set `input::UI_ACTIONS`, rebound like any other. A game's own menu actions belong
   in that set too; switch it off while a menu waits for a key to bind.
 * **Sounds**: a control's style has them in `sound`: `focus`, `click`, and a slider's `change`.
-  They play on the UI bus; a menu that opens under a resting pointer is silent.
+  They play on the audio mixer's "UI Sounds" bus; a menu that opens under a resting
+  pointer is silent.
 * An element with `pointer` off lets the pointer through: a frame or a vignette over a menu.
 
 ### Cameras

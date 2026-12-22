@@ -73,10 +73,9 @@ namespace tau::editor::sound_edit
             // the inspector comes a frame after a double click
             g_preview.shown = true;
             g_preview.seen = false;
-            g_preview.voice = audio::play(asset_t<sound_t>{sound}, {.bus = audio::bus_e::MASTER,
-                                                                    .loop = g_preview.loop,
-                                                                    .fade_in = from > 0.0f ? SOFT : 0.0f,
-                                                                    .start = from});
+            g_preview.voice = audio::play(
+                asset_t<sound_t>{sound},
+                {.bus = audio::MASTER, .loop = g_preview.loop, .fade_in = from > 0.0f ? SOFT : 0.0f, .start = from});
         }
 
         // ---- the waveform of the one inspected, read a few milliseconds a frame
@@ -334,8 +333,14 @@ namespace tau::editor::sound_edit
 
         std::vector<std::string> source_notes(world_t& world, ecs::entity_t entity)
         {
-            if (world.registry.get<audio_source_t>(entity).sound.handle.is_valid()) { return {}; }
-            return {"No sound: nothing plays"};
+            const audio_source_t& source = world.registry.get<audio_source_t>(entity);
+            std::vector<std::string> out;
+            if (!source.sound.handle.is_valid()) { out.push_back("No sound: nothing plays"); }
+            if (!source.bus.empty() && !audio::detail::has_bus(source.bus))
+            {
+                out.push_back("The mixer has no bus '" + source.bus + "': it plays on the default one");
+            }
+            return out;
         }
 
         std::vector<std::string> listener_notes(world_t& world, ecs::entity_t)

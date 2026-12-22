@@ -1,6 +1,8 @@
 #include "tau/components/audio.h"
 
 #include "tau/assets/sound.h"
+#include "tau/audio/audio_internal.h"
+#include "tau/audio/mixer.h"
 #include "tau/components/reflect.h"
 #include "tau/reflection.h"
 
@@ -17,7 +19,8 @@ namespace tau::reflection
                                   tooltip("Plays a sound from the entity in Play, heard from the active camera"))
             .field<&audio_source_t::sound>()
             .field<&audio_source_t::bus>(
-                tooltip("Whose volume it follows; Effects, Ambient and Voice hold while the time scale is 0"))
+                choices(&audio::detail::bus_name, audio::MAX_BUSES, "Default"),
+                tooltip("The bus of the project's audio mixer it goes into, for its volume and pitch"))
             .field<&audio_source_t::playing>(
                 tooltip("Starts with Play. Set by the game to start and stop it; a sound that does not loop turns it "
                         "off at its end"))

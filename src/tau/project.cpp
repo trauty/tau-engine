@@ -1,6 +1,7 @@
 #include "tau/project.h"
 
 #include "tau/asset.h"
+#include "tau/audio/audio_internal.h"
 #include "tau/components/reflect.h"
 #include "tau/log.h"
 #include "tau/os.h"
@@ -100,6 +101,7 @@ namespace tau
             project_settings_t s;
             s.startup_scene = data.value("startup_scene", "");
             s.graphics_presets = data.value("graphics_presets", "");
+            s.audio_mixer = data.value("audio_mixer", "");
             if (const auto it = data.find("fixed_update_hz"); it != data.end())
             {
                 if (it->is_number_unsigned()) { s.fixed_update_hz = it->get<u32>(); }
@@ -125,6 +127,7 @@ namespace tau
             data["startup_scene"] = s.startup_scene;
             data["fixed_update_hz"] = s.fixed_update_hz;
             data["graphics_presets"] = s.graphics_presets;
+            data["audio_mixer"] = s.audio_mixer;
         }
 
         // what a game runs with, the same keys in both files
@@ -311,6 +314,7 @@ namespace tau
             physics::set_project_layers(project.physics_layers);
             g_applied = project.settings;
             renderer::settings::use_presets(asset_path(g_applied.graphics_presets));
+            audio::detail::use_mixer(asset_path(g_applied.audio_mixer));
             const auto named =
                 std::ranges::count_if(project.physics_layers.names, [](const std::string& n) { return !n.empty(); });
             TAU_LOG_INFO("PROJECT", "{}: fixed update {} Hz, {} physics layer(s), startup scene '{}'",
@@ -332,7 +336,7 @@ namespace tau
             }
             assets::read_guid_map((game / assets::GUID_MAP_FILE).generic_string());
 
-            // the preset table loads from the tree
+            // the preset table and the mixer load from the tree
             apply(project);
         }
 
@@ -390,6 +394,9 @@ namespace tau::reflection
             .field<&project_settings_t::graphics_presets>(
                 tooltip("The graphics preset table (a data asset): a path under the project's assets or a guid. Its "
                         "rows may chain the engine's layers (engine://assets/settings/presets). Empty: the engine's "
-                        "table"));
+                        "table"))
+            .field<&project_settings_t::audio_mixer>(tooltip(
+                "The buses the sounds go into (an Audio Mixer data asset): a path under the project's assets or "
+                "a guid. Its inspector sets it too. Empty: only the master bus"));
     }
 } // namespace tau::reflection

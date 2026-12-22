@@ -1,7 +1,9 @@
 #include "tau/audio/audio.h"
 
+#include "tau/assets/data.h"
 #include "tau/assets/sound.h"
 #include "tau/audio/audio_internal.h"
+#include "tau/audio/buses.h"
 #include "tau/audio/links.h"
 #include "tau/audio/mixer.h"
 #include "tau/components/audio.h"
@@ -26,7 +28,10 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace tau::audio
 {
@@ -36,8 +41,6 @@ namespace tau::audio
         constexpr u32 INDEX_MASK = (1u << INDEX_BITS) - 1;
         constexpr u32 MAX_GENERATION = (1u << (32 - INDEX_BITS)) - 1;
         static_assert(MAX_VOICES <= INDEX_MASK + 1 && MAX_MIXED < SLOTS);
-        constexpr u32 BUS_COUNT = static_cast<u32>(bus_e::COUNT);
-        static_assert(BUS_COUNT <= MAX_BUSES);
         constexpr u32 NONE = ~0u;
         // Stop, a voice that gives way
         constexpr f32 QUICK_FADE = 0.03f;
@@ -90,7 +93,9 @@ namespace tau::audio
             state_e state = state_e::FREE;
             u32 generation = 0;
             asset_t<sound_t> sound;
+            // without its bus' name
             play_desc_t desc;
+            u32 bus = 0;
             bool paused = false;
             level_t volume;
             level_t fade;
@@ -132,11 +137,17 @@ namespace tau::audio
             std::unique_ptr<decoder_t> decoder;
         };
 
+        // what the game changed, beside the mixer's own
         struct bus_t
         {
             f32 volume = 1.0f;
             f32 pitch = 1.0f;
             bool paused = false;
+
+            // this frame's, those it goes into included
+            f32 loud = 1.0f;
+            f32 all_pitch = 1.0f;
+            bool held = false;
         };
 
         // indices handed out and taken back, the ones in use side by side
@@ -170,7 +181,17 @@ namespace tau::audio
         pool_t<MAX_VOICES> g_playing;
         std::array<slot_t, SLOTS> g_slots;
         pool_t<SLOTS> g_mixed;
-        std::array<bus_t, BUS_COUNT> g_buses;
+        bus_layout_t g_layout = []
+        {
+            std::vector<std::string> none;
+            return make_layout({}, none);
+        }();
+        std::array<bus_t, MAX_BUSES> g_buses;
+        // null: only the master
+        asset_t<data_asset_t> g_mixer_asset;
+        u32 g_mixer_version = 0;
+        // names no bus has, warned about
+        std::vector<std::string> g_unknown;
         // a new number for every ramp
         u32 g_ramps = 0;
         bool g_full_warned = false;
@@ -210,8 +231,6 @@ namespace tau::audio
                 SDL_PutAudioStreamData(stream, block, static_cast<int>(sizeof(block)));
             }
         }
-
-        u32 index_of(bus_e bus) { return std::min(static_cast<u32>(bus), BUS_COUNT - 1); }
 
         // NaN too
         f32 not_negative(f32 value) { return value > 0.0f ? value : 0.0f; }
@@ -319,6 +338,106 @@ namespace tau::audio
             v.state = state_e::STOPPING;
         }
 
+        // ---- the buses
+
+        // NONE: the mixer has none of this name
+        u32 find_bus(std::string_view name)
+        {
+            const u32 bus = g_layout.find(name);
+            if (bus == NONE && std::ranges::find(g_unknown, name) == g_unknown.end())
+            {
+                g_unknown.emplace_back(name);
+                std::string names;
+                for (const bus_layout_t::entry_t& b : g_layout.buses) { names += (names.empty() ? "" : ", ") + b.name; }
+                TAU_LOG_WARN("AUDIO", "No bus '{}' in the mixer: {}", name, names);
+            }
+            return bus;
+        }
+
+        // a sound's
+        u32 bus_of(std::string_view name)
+        {
+            const u32 bus = name.empty() ? g_layout.default_bus : find_bus(name);
+            return bus != NONE ? bus : g_layout.default_bus;
+        }
+
+        // what plays and what the game changed stay on their buses, by name
+        void use_layout(bus_layout_t layout)
+        {
+            if (layout == g_layout) { return; }
+            std::array<u32, MAX_BUSES> now = {};
+            std::array<bus_t, MAX_BUSES> buses = {};
+            for (u32 b = 0; b < g_layout.buses.size(); b++)
+            {
+                const u32 to = layout.find(g_layout.buses[b].name);
+                now[b] = to != NONE ? to : layout.default_bus;
+                if (to != NONE) { buses[to] = g_buses[b]; }
+            }
+            for (u32 i = 0; i < g_playing.used; i++)
+            {
+                playing_t& v = g_voices[g_playing.order[i]];
+                v.bus = now[v.bus];
+            }
+            // fading ones too, nobody's any more
+            for (u32 i = 0; i < g_mixed.used; i++)
+            {
+                voice_state_t& to = g_wish.voices[g_mixed.order[i]];
+                to.bus = static_cast<u8>(now[to.bus]);
+            }
+            g_layout = std::move(layout);
+            g_buses = buses;
+            for (u32 b = 0; b < MAX_BUSES; b++)
+            {
+                g_wish.buses[b] = {
+                    .volume = {.target = volume_of(g_buses[b].volume), .seq = ++g_ramps}
+                };
+            }
+            g_unknown.clear();
+        }
+
+        // the project's mixer, when it is another one or was edited
+        void read_mixer()
+        {
+            const data_asset_t* asset = assets::get(g_mixer_asset);
+            const u32 version = asset ? asset->version : 0;
+            if (version == g_mixer_version) { return; }
+            g_mixer_version = version;
+
+            const audio_mixer_t* mixer = data::get<audio_mixer_t>(g_mixer_asset);
+            std::vector<std::string> problems;
+            use_layout(make_layout(mixer ? *mixer : audio_mixer_t{}, problems));
+            for (const std::string& problem : problems)
+            {
+                TAU_LOG_WARN("AUDIO", "{}: {}", assets::path_of(g_mixer_asset.handle), problem);
+            }
+        }
+
+        // every bus' volume and pitch this frame, whether it stands still
+        void settle_buses(bool held)
+        {
+            const audio_settings_t& player = options::get<audio_settings_t>();
+            for (u32 b = 0; b < g_layout.buses.size(); b++)
+            {
+                const bus_layout_t::entry_t& mixer = g_layout.buses[b];
+                const f32 slider = std::min(not_negative(player.volume(mixer.name)), 1.0f);
+                bus_state_t& to = g_wish.buses[b];
+                to.into = static_cast<u8>(mixer.into);
+                to.gain = slider * slider * volume_of(mixer.volume);
+
+                bus_t& bus = g_buses[b];
+                bus.loud = to.gain * volume_of(bus.volume);
+                bus.all_pitch = mixer.pitch * bus.pitch;
+                bus.held = bus.paused || (held && mixer.follows_game_time);
+                if (b == 0) { continue; }
+                const bus_t& into = g_buses[mixer.into];
+                bus.loud *= into.loud;
+                bus.all_pitch *= into.all_pitch;
+                bus.held |= into.held;
+            }
+            const bool away = g_stream && !player.in_background && !SDL_GetKeyboardFocus();
+            if (g_muted || away) { g_wish.buses[0].gain = 0.0f; }
+        }
+
         // ---- the mixer's slots
 
         void take_slot(playing_t& v)
@@ -385,27 +504,16 @@ namespace tau::audio
 
         // coming back into an mp3 / ogg means decoding up to there: its loops hold their place, the rest is mixed on
         bool can_rest(const playing_t& v) { return !v.compressed() || v.desc.loop; }
-        bool gives_way(const playing_t& v)
-        { return can_rest(v) && (v.desc.bus == bus_e::EFFECTS || v.desc.bus == bus_e::AMBIENT); }
-
-        f32 pitch_of(const playing_t& v)
-        {
-            const f32 bus = v.desc.bus == bus_e::MASTER ? 1.0f : g_buses[index_of(v.desc.bus)].pitch;
-            return v.desc.pitch * g_buses[0].pitch * bus;
-        }
-
-        bool paused(const playing_t& v, bool held)
-        {
-            return v.paused || g_buses[0].paused || g_buses[index_of(v.desc.bus)].paused ||
-                   (held && follows_game_time(v.desc.bus));
-        }
+        bool gives_way(const playing_t& v) { return can_rest(v) && g_layout.buses[v.bus].gives_way; }
+        f32 pitch_of(const playing_t& v) { return v.desc.pitch * g_buses[v.bus].all_pitch; }
+        bool paused(const playing_t& v) { return v.paused || g_buses[v.bus].held; }
 
         // a resting voice's clock; it may end
-        void pass_time(playing_t& v, bool held)
+        void pass_time(playing_t& v)
         {
             const u64 now = g_mixer.blocks();
             const u64 blocks = now - std::exchange(v.clock, now);
-            if (v.compressed() || paused(v, held)) { return; }
+            if (v.compressed() || paused(v)) { return; }
             const f32 wish = pitch_of(v);
             const f64 pitch = wish > MIN_PITCH ? static_cast<f64>(std::min(wish, MAX_PITCH)) : MIN_PITCH;
             const f64 frames = static_cast<f64>(v.frames);
@@ -526,7 +634,7 @@ namespace tau::audio
         }
 
         // every voice's place, time and gain; the loudest get the mixer's slots
-        void hear(world_t& world, const detail::listener_t& listener, bool held)
+        void hear(world_t& world, const detail::listener_t& listener)
         {
             const f32 range = farthest();
             if (listener.valid && range > 0.0f)
@@ -558,14 +666,14 @@ namespace tau::audio
                     if (v.slot != NONE) { rest(v, before); }
                     else
                     {
-                        pass_time(v, held);
+                        pass_time(v);
                     }
                     continue;
                 }
                 f32 loud = std::numeric_limits<f32>::max();
                 if (gives_way(v))
                 {
-                    loud = v.volume.target * g_buses[index_of(v.desc.bus)].volume * v.sound_gain * v.reach *
+                    loud = v.volume.target * g_buses[v.bus].loud * v.sound_gain * v.reach *
                            (v.slot != NONE ? STAY_LOUDER : 1.0f);
                 }
                 g_wanting[wanting++] = {loud, g_playing.order[i]};
@@ -587,7 +695,7 @@ namespace tau::audio
                 if (v.slot != NONE) { rest(v, v.reach); }
                 else
                 {
-                    pass_time(v, held);
+                    pass_time(v);
                 }
             }
             for (u32 i = 0; i < wanting; i++)
@@ -608,25 +716,17 @@ namespace tau::audio
             }
         }
 
-        void write_wish(bool held)
+        void write_wish()
         {
-            const auto heard = [](f32 slider) { return slider * slider; };
-            const audio_settings_t& player = options::get<audio_settings_t>();
-            const f32 volumes[BUS_COUNT] = {player.master,  player.music, player.effects,
-                                            player.ambient, player.voice, player.ui};
-            for (u32 b = 0; b < BUS_COUNT; b++) { g_wish.buses[b].gain = heard(std::clamp(volumes[b], 0.0f, 1.0f)); }
-            const bool away = g_stream && !player.in_background && !SDL_GetKeyboardFocus();
-            if (g_muted || away) { g_wish.buses[0].gain = 0.0f; }
-
             for (u32 i = 0; i < g_playing.used; i++)
             {
                 const playing_t& v = g_voices[g_playing.order[i]];
                 if (v.slot == NONE) { continue; }
                 voice_state_t& to = g_wish.voices[v.slot];
-                to.bus = static_cast<u8>(index_of(v.desc.bus));
+                to.bus = static_cast<u8>(v.bus);
                 to.loop = v.desc.loop;
                 // a paused one that is stopped never sounds again
-                to.paused = paused(v, held) || (v.state == state_e::STOPPING && to.paused);
+                to.paused = paused(v) || (v.state == state_e::STOPPING && to.paused);
                 to.pitch = pitch_of(v);
                 std::memcpy(to.gain, v.gain, sizeof(to.gain));
             }
@@ -678,7 +778,22 @@ namespace tau::audio
         }
     } // namespace
 
-    bool follows_game_time(bus_e bus) { return bus == bus_e::EFFECTS || bus == bus_e::AMBIENT || bus == bus_e::VOICE; }
+    f32 audio_settings_t::volume(std::string_view bus) const
+    {
+        const auto at = std::ranges::find(volumes, bus, &player_volume_t::bus);
+        return at != volumes.end() ? at->volume : 1.0f;
+    }
+
+    void audio_settings_t::set_volume(std::string_view bus, f32 volume)
+    {
+        volume = std::min(not_negative(volume), 1.0f);
+        const auto at = std::ranges::find(volumes, bus, &player_volume_t::bus);
+        if (at != volumes.end()) { at->volume = volume; }
+        else
+        {
+            volumes.push_back({std::string(bus), volume});
+        }
+    }
 
     voice_t play(asset_t<sound_t> sound, const play_desc_t& desc)
     {
@@ -702,6 +817,8 @@ namespace tau::audio
         v.generation = v.generation == MAX_GENERATION ? 1 : v.generation + 1;
         v.sound = sound;
         v.desc = desc;
+        v.desc.bus = {};
+        v.bus = bus_of(desc.bus);
         v.point = at.world ? at.world_position() : desc.at.point;
         v.volume = level(desc.volume, desc.volume, 0.0f);
         v.fade = level(desc.fade_in > 0.0f ? 0.0f : 1.0f, 1.0f, desc.fade_in);
@@ -723,12 +840,14 @@ namespace tau::audio
         if (playing_t* v = find(voice)) { end(*v, fade_out); }
     }
 
-    void stop(bus_e bus, f32 fade_out)
+    void stop(std::string_view bus, f32 fade_out)
     {
+        const u32 stopped = find_bus(bus);
+        if (stopped == NONE) { return; }
         for (u32 i = g_playing.used; i-- > 0;)
         {
             playing_t& v = g_voices[g_playing.order[i]];
-            if (bus == bus_e::MASTER || v.desc.bus == bus) { end(v, fade_out); }
+            if (g_layout.goes_into(v.bus, stopped)) { end(v, fade_out); }
         }
     }
 
@@ -784,18 +903,35 @@ namespace tau::audio
         v->desc.range = range;
     }
 
-    void set_volume(bus_e bus, f32 volume, f32 seconds)
+    void set_volume(std::string_view bus, f32 volume, f32 seconds)
     {
-        const u32 b = index_of(bus);
-        if (g_buses[b].volume == volume && seconds == 0.0f) { return; }
+        const u32 b = find_bus(bus);
+        if (b == NONE || (g_buses[b].volume == volume && seconds == 0.0f)) { return; }
         g_buses[b].volume = volume;
         g_wish.buses[b].volume = {.target = volume_of(volume), .seconds = not_negative(seconds), .seq = ++g_ramps};
     }
 
-    void set_pitch(bus_e bus, f32 pitch) { g_buses[index_of(bus)].pitch = pitch; }
-    void set_paused(bus_e bus, bool paused) { g_buses[index_of(bus)].paused = paused; }
-    f32 volume(bus_e bus) { return g_buses[index_of(bus)].volume; }
-    bool is_paused(bus_e bus) { return g_buses[index_of(bus)].paused; }
+    void set_pitch(std::string_view bus, f32 pitch)
+    {
+        if (const u32 b = find_bus(bus); b != NONE) { g_buses[b].pitch = pitch; }
+    }
+
+    void set_paused(std::string_view bus, bool paused)
+    {
+        if (const u32 b = find_bus(bus); b != NONE) { g_buses[b].paused = paused; }
+    }
+
+    f32 volume(std::string_view bus)
+    {
+        const u32 b = find_bus(bus);
+        return b != NONE ? g_buses[b].volume : 1.0f;
+    }
+
+    bool is_paused(std::string_view bus)
+    {
+        const u32 b = find_bus(bus);
+        return b != NONE && g_buses[b].paused;
+    }
 
     const stats_t& stats() { return g_stats; }
 
@@ -826,18 +962,48 @@ namespace tau::audio
             for (u32 i = g_playing.used; i-- > 0;) { free_voice(g_voices[g_playing.order[i]]); }
             for (u32 i = g_mixed.used; i-- > 0;) { free_slot(g_mixed.order[i]); }
             g_capture = {};
+            use_mixer({});
         }
+
+        void use_mixer(std::string_view path)
+        {
+            asset_t<data_asset_t> next;
+            if (!path.empty()) { next = assets::pin(assets::load<data_asset_t>(std::string(path))); }
+            const asset_t<data_asset_t> previous = std::exchange(g_mixer_asset, next);
+            if (previous) { assets::unpin(previous.handle); }
+
+            // another one's may be the same
+            g_mixer_version = ~0u;
+            read_mixer();
+            if (path.empty()) { return; }
+            if (data::get<audio_mixer_t>(next))
+            {
+                TAU_LOG_INFO("AUDIO", "Mixer {}: {} buses", path, g_layout.buses.size() - 1);
+            }
+            else
+            {
+                TAU_LOG_ERROR("AUDIO", "No audio mixer at {}, there is only the master bus", path);
+            }
+        }
+
+        asset_handle_t mixer() { return g_mixer_asset.handle; }
+        const char* bus_name(u32 index)
+        { return index < g_layout.buses.size() ? g_layout.buses[index].name.c_str() : ""; }
+
+        bool has_bus(std::string_view name) { return g_layout.find(name) != NONE; }
+        std::string_view ui_bus() { return g_layout.buses[g_layout.ui_bus].name; }
 
         void begin_play()
         {
             end_play();
             g_full_warned = false;
+            g_unknown.clear();
         }
 
         void end_play()
         {
-            stop(bus_e::MASTER, QUICK_FADE);
-            for (u32 b = 0; b < BUS_COUNT; b++)
+            stop(MASTER, QUICK_FADE);
+            for (u32 b = 0; b < MAX_BUSES; b++)
             {
                 g_buses[b] = {};
                 g_wish.buses[b].volume = {.seq = ++g_ramps};
@@ -852,6 +1018,8 @@ namespace tau::audio
             const f32 fade_in = v->desc.fade_in;
             const f32 start = v->desc.start;
             v->desc = desc;
+            v->desc.bus = {};
+            v->bus = bus_of(desc.bus);
             v->desc.fade_in = fade_in;
             v->desc.start = start;
         }
@@ -909,8 +1077,10 @@ namespace tau::audio
             }
 
             const bool held = world.simulating() && world.time_scale() == 0.0f;
-            hear(world, auditions ? g_audition.listener : find_listener(world), held);
-            write_wish(held);
+            read_mixer();
+            settle_buses(held);
+            hear(world, auditions ? g_audition.listener : find_listener(world));
+            write_wish();
             g_mixer.publish(g_wish);
 
             if (!g_stream)
@@ -932,15 +1102,31 @@ namespace tau::reflection
 {
     void reflect_audio(types_t& types)
     {
+        using bus_t = audio::bus_desc_t;
+        structure<bus_t>(types, label("Bus"))
+            .field<&bus_t::name>()
+            .field<&bus_t::parent>(label("Goes Into"),
+                                   tooltip("The bus whose volume, pitch and pause count for this one too"))
+            .field<&bus_t::volume>(range(0.0, 2.0), tooltip("1 as it comes in, 0.5 is 6 dB less"))
+            .field<&bus_t::pitch>(range(1.0 / 64.0, 4.0), tooltip("2 an octave up and twice as fast"))
+            .field<&bus_t::follows_game_time>(
+                label("Stops With the Game"),
+                tooltip("Its sounds hold while the time scale is 0, as in a pause menu; so do those of a bus that goes "
+                        "into this one"))
+            .field<&bus_t::gives_way>(
+                tooltip("With more than 128 sounds at once the quietest of these are left out until there is room"));
+        data_type<audio::audio_mixer_t>(types, label("Audio Mixer"))
+            .field<&audio::audio_mixer_t::volume>(label("Master"), range(0.0, 2.0), tooltip("Over every bus"))
+            .field<&audio::audio_mixer_t::buses>()
+            .field<&audio::audio_mixer_t::default_bus>(tooltip("Of sounds that name no bus, or one that is not here"))
+            .field<&audio::audio_mixer_t::ui_bus>(label("UI Sounds"), tooltip("Of the sounds of a UI's controls"));
+
         using settings_t = audio::audio_settings_t;
-        enumeration<audio::bus_e>(types);
+        structure<audio::player_volume_t>(types)
+            .field<&audio::player_volume_t::bus>()
+            .field<&audio::player_volume_t::volume>(range(0.0, 1.0));
         options_type<settings_t>(types, label("Audio"))
-            .field<&settings_t::master>(range(0.0, 1.0))
-            .field<&settings_t::music>(range(0.0, 1.0))
-            .field<&settings_t::effects>(range(0.0, 1.0))
-            .field<&settings_t::ambient>(range(0.0, 1.0))
-            .field<&settings_t::voice>(range(0.0, 1.0))
-            .field<&settings_t::ui>(range(0.0, 1.0))
+            .field<&settings_t::volumes>()
             .field<&settings_t::in_background>(tooltip("Sounds go on while another window has the focus"));
     }
 } // namespace tau::reflection

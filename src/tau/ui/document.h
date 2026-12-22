@@ -210,7 +210,7 @@ namespace tau::ui
         f32 delay = 0.0f;
     };
 
-    // a control's, on the UI bus
+    // a control's, on the mixer's ui_bus
     struct sound_style_t
     {
         reflection::set_fields_t set;
