@@ -48,6 +48,7 @@ namespace tau::renderer::particles
         constexpr const char* SORT_PATH = "engine://assets/shaders/particle_sort.slang";
         constexpr const char* LIGHT_PATH = "engine://assets/shaders/particle_light.slang";
         constexpr const char* DRAW_PATH = "engine://assets/shaders/particle_draw.slang";
+        constexpr const char* HALF_PATH = "engine://assets/shaders/particle_half.slang";
         constexpr u32 BLOCK = TAU_PARTICLE_BLOCK;
         // a frame that comes late moves them at most this far
         constexpr f64 MAX_STEP = 0.5;
@@ -66,6 +67,9 @@ namespace tau::renderer::particles
             // switch: pixel (some class drawn has a pixel() of its own)
             pipelines::family_h draw;
             pipelines::family_h draw_masked;
+            pipelines::family_h front;
+            pipelines::pipeline_h half_depth;
+            pipelines::pipeline_h over;
         };
         pipelines_t g_pipelines;
 
@@ -89,6 +93,8 @@ namespace tau::renderer::particles
             // some class has a pixel() of its own; some are seen by their emission alone
             bool pixel = false;
             bool glows = false;
+            // some may go into a layer
+            bool half = false;
             std::vector<run_t> runs;
             std::vector<u32> pages;
             graph::pass_h update;
@@ -103,6 +109,8 @@ namespace tau::renderer::particles
             u32 slots = 0;
             // its regions drawing them
             u32 regions = 0;
+            // layers at half resolution, theirs too
+            u32 layers = 0;
             tau::particles::stats_t world;
         };
         history::view_map_t<view_stats_t> g_stats;
@@ -245,10 +253,16 @@ namespace tau::renderer::particles
             u32 plane_count = 0;
             VkDeviceAddress surfaces = 0;
             u32 surface_count = 0;
+            u32 layered = 0;
+            // the layers' density, a tile each
+            graph::image_h front[2];
+            VkExtent2D front_size{};
             frame::world_targets_t::lights_t lights;
             bool full = false;
             bool fogged = false;
         };
+
+        u32 piece_bits(const view_pass_t& p) { return static_cast<u32>(std::bit_width(p.surface_count)); }
 
         void record_clear(const graph::record_ctx_t& rc, const void* data)
         {
@@ -267,9 +281,10 @@ namespace tau::renderer::particles
                 .counters = graph::address(*rc.graph, p.counters),
                 .surfaces = p.surfaces,
                 .surface_count = p.surface_count,
-                .piece_bits = static_cast<u32>(std::bit_width(p.surface_count)),
+                .piece_bits = piece_bits(p),
                 .time = p.time,
                 .plane_count = p.plane_count,
+                .layered = p.layered,
             };
             std::copy_n(p.planes, p.plane_count, params.planes);
             const VkDeviceAddress address = upload_frame_data(&params, sizeof(params));
@@ -356,6 +371,10 @@ namespace tau::renderer::particles
                 .emitters = p.emitters,
                 .lights = light_grid::refs(g, p.lights),
                 .fog = p.fogged ? 1u : 0u,
+                .piece_bits = piece_bits(p),
+                .layered = p.layered,
+                .front = {graph::sampled_id(g, p.front[0]), graph::sampled_id(g, p.front[1])},
+                .front_size = {p.front_size.width, p.front_size.height},
             };
             if (!pipelines::bind(rc, pipelines::kernel(g_pipelines.light, p.full ? 1 : 0),
                                  frame::view_globals_offset(p.view_hash)))
@@ -365,6 +384,104 @@ namespace tau::renderer::particles
             pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
             // no groups without sprites: a region's too
             vkCmdDispatchIndirect(rc.cmd, graph::buffer(g, p.counters), offsetof(gpu::ParticleCounters, light_groups));
+        }
+
+        // the pieces that get a layer: the one behind all glass, then the deepest
+        u32 layered_pieces(std::span<const gpu::ParticleSurface> surfaces)
+        {
+            const u32 pieces = static_cast<u32>(surfaces.size()) + 1;
+            if (pieces <= TAU_PARTICLE_LAYERS) { return (1u << pieces) - 1u; }
+            const auto depth = [&](u32 k)
+            { return surfaces[k - 1].distance - (k < surfaces.size() ? surfaces[k].distance : 0.0f); };
+            u32 out = 1;
+            for (u32 n = 1; n < TAU_PARTICLE_LAYERS; n++)
+            {
+                u32 best = 0;
+                for (u32 k = 1; k < pieces; k++)
+                {
+                    if (((out >> k) & 1u) == 0 && (best == 0 || depth(k) > depth(best))) { best = k; }
+                }
+                out |= 1u << best;
+            }
+            return out;
+        }
+
+        // of a target 1 / scale the view's size: a texel exactly scale pixels, at an odd size too
+        void set_viewport(VkCommandBuffer cmd, VkExtent2D view, u32 scale, i32 x, VkExtent2D size)
+        {
+            const VkViewport vp = {static_cast<f32>(x),
+                                   0.0f,
+                                   static_cast<f32>(view.width) / static_cast<f32>(scale),
+                                   static_cast<f32>(view.height) / static_cast<f32>(scale),
+                                   0.0f,
+                                   1.0f};
+            const VkRect2D scissor = {
+                {x, 0},
+                size
+            };
+            vkCmdSetViewport(cmd, 0, 1, &vp);
+            vkCmdSetScissor(cmd, 0, 1, &scissor);
+        }
+
+        VkExtent2D scaled(VkExtent2D e, u32 scale)
+        { return {(e.width + scale - 1) / scale, (e.height + scale - 1) / scale}; }
+
+        // a list's passes for its layers
+        struct layer_pass_t
+        {
+            sprites_t sprites;
+            graph::buffer_h predicate;
+            pipelines::pipeline_h pipeline;
+            VkExtent2D view{};
+            graph::image_h depth;
+            u32 layer = 0;
+            // the piece it is of
+            u32 piece = 0;
+        };
+
+        void draw_indirect(const graph::record_ctx_t& rc, const sprites_t& s, size_t offset, u32 index)
+        {
+            vkCmdDrawIndirect(rc.cmd, graph::buffer(*rc.graph, s.counters),
+                              offset + VkDeviceSize(index) * 4 * sizeof(u32), 1, 0);
+        }
+
+        void record_front(const graph::record_ctx_t& rc, const void* data)
+        {
+            const layer_pass_t& p = *static_cast<const layer_pass_t*>(data);
+            if (!pipelines::bind(rc, p.pipeline, frame::view_globals_offset(p.sprites.view_hash))) { return; }
+            const VkDeviceAddress params = upload(rc, p.sprites, {});
+            const VkExtent2D tile = scaled(p.view, TAU_PARTICLE_FRONT_SCALE);
+            regions::begin_if_seen(rc, p.predicate, p.sprites.region);
+            for (u32 i = 0; i < static_cast<u32>(std::popcount(p.sprites.layered)); i++)
+            {
+                set_viewport(rc.cmd, p.view, TAU_PARTICLE_FRONT_SCALE, static_cast<i32>(i * tile.width), tile);
+                pipelines::push(rc.cmd, {params, 0, i, 0});
+                draw_indirect(rc, p.sprites, offsetof(gpu::ParticleCounters, front), i);
+            }
+            regions::end_if_seen(rc, p.sprites.region);
+        }
+
+        void record_half_depth(const graph::record_ctx_t& rc, const void* data)
+        {
+            const layer_pass_t& p = *static_cast<const layer_pass_t*>(data);
+            if (!pipelines::bind(rc, p.pipeline, frame::view_globals_offset(p.sprites.view_hash))) { return; }
+            set_viewport(rc.cmd, p.view, 2, 0, rc.area.extent);
+            pipelines::push(rc.cmd,
+                            {upload(rc, p.sprites, p.depth), 0, static_cast<u32>(std::popcount(p.sprites.layered)), 0});
+            regions::begin_if_seen(rc, p.predicate, p.sprites.region);
+            vkCmdDraw(rc.cmd, 6, 1, 0, 0);
+            regions::end_if_seen(rc, p.sprites.region);
+        }
+
+        void record_layer(const graph::record_ctx_t& rc, const void* data)
+        {
+            const layer_pass_t& p = *static_cast<const layer_pass_t*>(data);
+            if (!pipelines::bind(rc, p.pipeline, frame::view_globals_offset(p.sprites.view_hash))) { return; }
+            set_viewport(rc.cmd, p.view, 2, 0, rc.area.extent);
+            pipelines::push(rc.cmd, {upload(rc, p.sprites, p.sprites.half_depth), 0, 0, 0});
+            regions::begin_if_seen(rc, p.predicate, p.sprites.region);
+            draw_indirect(rc, p.sprites, offsetof(gpu::ParticleCounters, draws), 2 * p.piece);
+            regions::end_if_seen(rc, p.sprites.region);
         }
 
         world_frame_t* frame_of(const world_t& world)
@@ -408,6 +525,7 @@ namespace tau::renderer::particles
             if (r.light != particle_light_e::NONE) { e.flags |= TAU_PARTICLE_LIT; }
             if (r.light == particle_light_e::ROUND) { e.flags |= TAU_PARTICLE_ROUND; }
             if (classes::particle_pixel(particle_class)) { e.flags |= TAU_PARTICLE_PIXEL; }
+            if (r.light == particle_light_e::ROUND && !r.full_resolution) { e.flags |= TAU_PARTICLE_HALF; }
             g_emitters.push_back(e);
             return true;
         }
@@ -425,6 +543,9 @@ namespace tau::renderer::particles
         g_pipelines.light = pipelines::find_family(LIGHT_PATH, "cs_particle_light", {"full"});
         g_pipelines.draw = pipelines::find_family(DRAW_PATH, "fs_particle", {"pixel"});
         g_pipelines.draw_masked = pipelines::find_family(DRAW_PATH, "fs_particle_masked", {"pixel"});
+        g_pipelines.front = pipelines::find_family(DRAW_PATH, "fs_particle_front", {"pixel"});
+        g_pipelines.half_depth = pipelines::find(HALF_PATH, "fs_particle_half_depth");
+        g_pipelines.over = pipelines::find(HALF_PATH, "fs_particle_over");
     }
 
     void shutdown()
@@ -494,6 +615,7 @@ namespace tau::renderer::particles
         f.time = static_cast<f32>(s->time);
         f.pixel = false;
         f.glows = false;
+        f.half = false;
         f.ring_drawn.assign(s->rings.size(), false);
 
         g_emitter_of.assign(s->rings.size(), tau::particles::detail::NONE);
@@ -509,6 +631,7 @@ namespace tau::renderer::particles
             f.ring_drawn[i] = true;
             f.pixel = f.pixel || (g_emitters.back().flags & TAU_PARTICLE_PIXEL) != 0;
             f.glows = f.glows || r.light == particle_light_e::NONE;
+            f.half = f.half || (g_emitters.back().flags & TAU_PARTICLE_HALF) != 0;
             if (std::ranges::find(f.pages, r.page) == f.pages.end()) { f.pages.push_back(r.page); }
             add_groups(r, r.tail, r.head, particle_class, emitter, TAU_PARTICLE_SPAWN_NONE, g_seen);
             const u64 drawn = std::clamp(r.drawn, r.tail, r.head);
@@ -616,6 +739,15 @@ namespace tau::renderer::particles
             .fogged = list.fogged,
         };
         std::ranges::copy(list.planes, p.planes);
+        const pipelines::pipeline_h front = pipelines::kernel(g_pipelines.front, f->pixel ? 1 : 0);
+        if (f->half && t.settings->graphics.particles.half_resolution && pipelines::get(front) != VK_NULL_HANDLE &&
+            pipelines::get(g_pipelines.half_depth) != VK_NULL_HANDLE &&
+            pipelines::get(g_pipelines.over) != VK_NULL_HANDLE &&
+            pipelines::get(pipelines::kernel(g_pipelines.draw, f->pixel ? 1 : 0)) != VK_NULL_HANDLE)
+        {
+            p.layered = layered_pieces(list.surfaces);
+        }
+        const u32 layers = static_cast<u32>(std::popcount(p.layered));
         const auto buffer = [&](const char* name, VkDeviceSize size)
         { return graph::create_buffer(g, name, {.size = size}); };
         p.sprites = buffer("ParticleSprites", VkDeviceSize(count) * sizeof(gpu::ParticleSprite));
@@ -649,7 +781,44 @@ namespace tau::renderer::particles
         graph::use(g, sort, p.counters, access_e::INDIRECT);
         conditional(sort);
 
+        sprites_t out = {.pipeline = draw,
+                         .emitters = f->emitters,
+                         .sprites = p.sprites,
+                         .order = order,
+                         .counters = p.counters,
+                         .clip = list.clip,
+                         .view_hash = list.view_hash,
+                         .steady = t.view.aa_mode == aa_mode_e::SMAA_T2X,
+                         .pieces = p.surface_count + 1,
+                         .layered = p.layered,
+                         .region = list.region};
+        if (layers != 0)
+        {
+            const VkExtent2D view = graph::extent(g, t.scene_color);
+            p.front_size = scaled(view, TAU_PARTICLE_FRONT_SCALE);
+            const graph::pass_h pass = graph::add_pass(
+                g, "ParticleFront", &record_front,
+                layer_pass_t{.sprites = out, .predicate = p.predicate, .pipeline = front, .view = view});
+            for (graph::image_h& image : p.front)
+            {
+                image = graph::create_image(g, "ParticleFront",
+                                            {.format = VK_FORMAT_R16G16B16A16_SFLOAT,
+                                             .width = p.front_size.width * layers,
+                                             .height = p.front_size.height});
+                graph::use(g, pass, image, access_e::COLOR_WRITE, graph::load_e::CLEAR);
+            }
+            graph::use(g, pass, p.sprites, access_e::STORAGE_READ);
+            graph::use(g, pass, order, access_e::STORAGE_READ);
+            graph::use(g, pass, p.counters, access_e::STORAGE_READ);
+            graph::use(g, pass, p.counters, access_e::INDIRECT);
+            conditional(pass);
+        }
+
         const graph::pass_h light = graph::add_pass(g, "ParticleLight", &record_light, p);
+        if (layers != 0)
+        {
+            for (const graph::image_h image : p.front) { graph::use(g, light, image, access_e::SAMPLED); }
+        }
         graph::use(g, light, p.sprites, access_e::STORAGE_READ_WRITE);
         graph::use(g, light, order, access_e::STORAGE_READ);
         graph::use(g, light, p.counters, access_e::STORAGE_READ);
@@ -667,17 +836,59 @@ namespace tau::renderer::particles
         view_stats_t& view_stats = g_stats.get(t.view.name_hash);
         view_stats.slots += count;
         view_stats.regions += list.region != 0 ? 1 : 0;
+        view_stats.layers += layers;
         view_stats.world = tau::particles::stats(*t.world);
         t.covered = true;
-        return {.pipeline = draw,
-                .emitters = f->emitters,
-                .sprites = p.sprites,
-                .order = order,
-                .counters = p.counters,
-                .clip = list.clip,
-                .view_hash = list.view_hash,
-                .steady = t.view.aa_mode == aa_mode_e::SMAA_T2X,
-                .pieces = p.surface_count + 1};
+        return out;
+    }
+
+    void add_layers(graph::graph_t& g, const frame::view_targets_t& t, sprites_t& s, graph::image_h depth)
+    {
+        using graph::access_e;
+        if (s.layered == 0) { return; }
+        const world_frame_t* f = frame_of(*t.world);
+        const VkExtent2D view = graph::extent(g, t.scene_color);
+        const VkExtent2D half = scaled(view, 2);
+        const auto uses = [&](graph::pass_h pass)
+        {
+            graph::use(g, pass, s.counters, access_e::STORAGE_READ);
+            if (s.region != 0) { graph::use(g, pass, t.regions.counts, access_e::CONDITIONAL); }
+        };
+        layer_pass_t p = {.predicate = s.region != 0 ? t.regions.counts : graph::buffer_h{},
+                          .pipeline = g_pipelines.half_depth,
+                          .view = view,
+                          .depth = depth};
+        s.half_depth = graph::create_image(
+            g, "ParticleHalfDepth", {.format = graph::format(g, depth), .width = half.width, .height = half.height});
+        p.sprites = s;
+        // written over the layers' rectangle only, nothing is read past it
+        const graph::pass_h down = graph::add_pass(g, "ParticleHalfDepth", &record_half_depth, p);
+        graph::use(g, down, s.half_depth, access_e::DEPTH_WRITE, graph::load_e::CLEAR);
+        graph::use(g, down, depth, access_e::SAMPLED, graph::load_e::LOAD, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+        uses(down);
+
+        p.pipeline = pipelines::kernel(g_pipelines.draw, f->pixel ? 1 : 0);
+        VkClearValue clear = {};
+        clear.color.float32[3] = 1.0f;
+        for (u32 piece = 0; piece < s.pieces; piece++)
+        {
+            if (((s.layered >> piece) & 1u) == 0) { continue; }
+            s.layers[p.layer] = graph::create_image(
+                g, "ParticleLayer",
+                {.format = VK_FORMAT_R16G16B16A16_SFLOAT, .width = half.width, .height = half.height, .clear = clear});
+            p.sprites = s;
+            p.piece = piece;
+            const graph::pass_h pass = graph::add_pass(g, "ParticleLayer", &record_layer, p);
+            graph::use(g, pass, s.layers[p.layer], access_e::COLOR_WRITE, graph::load_e::CLEAR);
+            graph::use(g, pass, s.half_depth, access_e::DEPTH_READ);
+            graph::use(g, pass, s.half_depth, access_e::SAMPLED, graph::load_e::LOAD,
+                       VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+            graph::use(g, pass, s.sprites, access_e::STORAGE_READ);
+            graph::use(g, pass, s.order, access_e::STORAGE_READ);
+            graph::use(g, pass, s.counters, access_e::INDIRECT);
+            uses(pass);
+            p.layer++;
+        }
     }
 
     void use(graph::graph_t& g, graph::pass_h pass, const sprites_t& s, graph::image_h depth)
@@ -687,36 +898,55 @@ namespace tau::renderer::particles
         graph::use(g, pass, s.sprites, access_e::STORAGE_READ);
         graph::use(g, pass, s.order, access_e::STORAGE_READ);
         graph::use(g, pass, s.counters, access_e::INDIRECT);
+        if (s.layered == 0) { return; }
+        graph::use(g, pass, s.counters, access_e::STORAGE_READ);
+        graph::use(g, pass, s.half_depth, access_e::SAMPLED, graph::load_e::LOAD,
+                   VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+        for (const graph::image_h layer : s.layers)
+        {
+            if (!layer.valid()) { continue; }
+            graph::use(g, pass, layer, access_e::SAMPLED, graph::load_e::LOAD, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+        }
     }
 
     VkDeviceAddress upload(const graph::record_ctx_t& rc, const sprites_t& s, graph::image_h depth)
     {
-        const gpu::ParticleDrawParams params = {
+        gpu::ParticleDrawParams params = {
             .sprites = graph::address(*rc.graph, s.sprites),
             .order = graph::address(*rc.graph, s.order),
             .emitters = s.emitters,
+            .counters = graph::address(*rc.graph, s.counters),
             .depth = graph::sampled_id(*rc.graph, depth),
             .steady = s.steady ? 1u : 0u,
+            .half_depth = graph::sampled_id(*rc.graph, s.half_depth),
             .clip = s.clip,
         };
+        for (u32 i = 0; i < TAU_PARTICLE_LAYERS; i++) { params.layers[i] = graph::sampled_id(*rc.graph, s.layers[i]); }
         return upload_frame_data(&params, sizeof(params));
     }
 
     void draw(const graph::record_ctx_t& rc, const sprites_t& s, VkDeviceAddress params, u32 piece)
     {
-        if (!pipelines::bind(rc, s.pipeline, frame::view_globals_offset(s.view_hash))) { return; }
+        const u32 globals = frame::view_globals_offset(s.view_hash);
+        if (((s.layered >> piece) & 1u) != 0 && pipelines::bind(rc, g_pipelines.over, globals))
+        {
+            const u32 layer = static_cast<u32>(std::popcount(s.layered & ((1u << piece) - 1u)));
+            pipelines::push(rc.cmd, {params, 0, layer, 0});
+            draw_indirect(rc, s, offsetof(gpu::ParticleCounters, over), layer);
+        }
+        if (!pipelines::bind(rc, s.pipeline, globals)) { return; }
         pipelines::push(rc.cmd, {params, 0, 0, 0});
-        vkCmdDrawIndirect(rc.cmd, graph::buffer(*rc.graph, s.counters),
-                          offsetof(gpu::ParticleCounters, draws) + VkDeviceSize(piece) * 4 * sizeof(u32), 1, 0);
+        draw_indirect(rc, s, offsetof(gpu::ParticleCounters, draws), 2 * piece + 1);
     }
 
     void write_stats(u32 view_hash, stats::sink_t& out)
     {
         const view_stats_t* v = g_stats.find(view_hash);
         if (!v || v->slots == 0) { return; }
-        out.line("particles: {} alive in {} rings ({} playing), {} slots looked at{}, {:.1f} MB", v->world.alive,
+        out.line("particles: {} alive in {} rings ({} playing), {} slots looked at{}{}, {:.1f} MB", v->world.alive,
                  v->world.rings, v->world.playing, v->slots,
                  v->regions != 0 ? fmt::format(", {} view regions drawing theirs", v->regions) : std::string(),
+                 v->layers != 0 ? fmt::format(", {} layers at half resolution", v->layers) : std::string(),
                  static_cast<f64>(v->world.slots) * sizeof(gpu::Particle) / (1024.0 * 1024.0));
     }
 } // namespace tau::renderer::particles

@@ -1,13 +1,15 @@
 // the light a view's particles scatter and the fog in front of them, once a particle (render/particles.h), in place in
 // their sprites. A particle is a ball in the medium: the directional light through its cascades, the light grid's lights
 // through their faces and the GI from the froxels' SH (the probes outside their grid) as two-band SH, kept as a mean and
-// a main direction. FULL as in transparent.slang: the lights through the medium, the dense volumes, the per-pixel lights
+// a main direction. FULL as in transparent.slang: the lights through the medium, the dense volumes, the per-pixel lights.
+// One drawn over its piece's half-resolution layer is dimmed by what of the layer is in front of it
 import tau_fog;
 import tau_globals;
 import tau_irradiance;
 import tau_lighting;
 import tau_lights;
 import tau_math;
+import tau_particle_layers;
 import tau_probes;
 import tau_rgb9e5;
 import tau_sh;
@@ -98,6 +100,25 @@ void add_gi(inout Incoming o, float3 pos, float3 v)
     o.dir.y += 0.25f * luminance(up - down);
 }
 
+// how much of a sprite of the piece at screen uv, dist away, its layer lets through
+float layer_transmittance(ParticleLightParams* p, uint piece, float2 uv, float dist)
+{
+    const uint index = layer_of(p.layered, piece);
+    const ParticleLayer l = particle_layer(p.counters, index);
+    if (any(l.hi <= l.lo)) { return 1.0f; }
+    const float x = l.slice(dist);
+    if (x <= 0.0f) { return 1.0f; }
+    const float2 tile = float2(p.front_size);
+    const float2 texel = clamp(uv * float2(globals.render_size) / float(TAU_PARTICLE_FRONT_SCALE), 0.5f, tile - 0.5f);
+    const float2 at = (texel + float2(float(index) * tile.x, 0.0f)) /
+                      float2(tile.x * float(countbits(p.layered)), tile.y);
+    const float4 a = getTexture(p.front[0]).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), at, 0.0f);
+    const float4 b = getTexture(p.front[1]).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), at, 0.0f);
+    const float slices[TAU_PARTICLE_FRONT_SLICES + 1u] = { 0.0f, a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w };
+    const uint k = min(uint(x), TAU_PARTICLE_FRONT_SLICES - 1u);
+    return exp(-lerp(slices[k], slices[k + 1u], x - float(k)));
+}
+
 uint snorm10(float x) { return uint(int(round(clamp(x, -1.0f, 1.0f) * 511.0f))) & 0x3FFu; }
 
 [shader("compute")]
@@ -106,15 +127,16 @@ void cs_particle_light<let FULL : bool>(uint3 tid: SV_DispatchThreadID)
 {
     ParticleLightParams* p = params();
     if (tid.x >= ((ParticleCounters*)p.counters).visible) { return; }
-    ParticleSprite* s = (ParticleSprite*)p.sprites + ((uint2*)p.order)[tid.x].y;
+    const uint2 entry = ((uint2*)p.order)[tid.x];
+    ParticleSprite* s = (ParticleSprite*)p.sprites + entry.y;
     const float3 pos = s.center;
     const float4 clip = mul(globals.view_proj, float4(pos, 1.0f));
     const float d = max(clip.w, 1e-3f);
+    const float2 uv = saturate(clip.xy / d * 0.5f + 0.5f);
 
     float4 fog = float4(0.0f, 0.0f, 0.0f, 1.0f);
     if (p.fog != 0u)
     {
-        const float2 uv = saturate(clip.xy / d * 0.5f + 0.5f);
         fog = fog_at<false>(fog_data(), uv, d);
         if (FULL)
         {
@@ -128,7 +150,15 @@ void cs_particle_light<let FULL : bool>(uint3 tid: SV_DispatchThreadID)
         if (!all(isfinite(fog))) { fog = float4(0.0f, 0.0f, 0.0f, 1.0f); }
     }
     s.fog = pack_rgb9e5(max(fog.rgb, 0.0f));
-    s.cover = (s.cover & 0xFFFFu) | (half_bits(fog.a) << 16);
+    uint cover = s.cover & 0xFFFFu;
+    const uint range = particle_range(entry.x, p.piece_bits, p.layered);
+    if ((range & 1u) != 0u && has_layer(p.layered, range >> 1u))
+    {
+        const float seen = layer_transmittance(p, range >> 1u, uv, distance(pos, globals.camera_pos.xyz));
+        cover = half_bits(half_value(cover) * seen);
+        s.emission = pack_rgb9e5(unpack_rgb9e5(s.emission) * seen);
+    }
+    s.cover = cover | (half_bits(fog.a) << 16);
 
     const uint flags = ((ParticleEmitterData*)p.emitters)[s.emitter & 0xFFFFu].flags;
     if ((flags & TAU_PARTICLE_LIT) == 0u) { return; }

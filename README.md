@@ -486,6 +486,11 @@ particles::burst(world, splinters, {.at = hit.point, .up = hit.normal}); // a da
   `Flat` is for dust and splashes, `None` for what only glows. They cast no shadows.
 * **Colour and emission** are apart: opacity 0 with emission only adds light (sparks), opacity
   with a colour covers (smoke). Everything is drawn far to near.
+* **Large smoke**: `Round` particles from 16 pixels across draw at half resolution, over three times
+  as fast where they fill the view, and small ones inside are dimmed by the smoke in front of them.
+  With glass in view the four deepest gaps between panes do, the rest stays at full resolution. An
+  emitter's **Full Resolution** keeps an explosion's detail, `particles.half_resolution` is the
+  graphics setting.
 * **Glass**: each particle is drawn before or after a pane as its centre lies behind or in front of
   it. Past 31 pieces of glass in view the ones closest behind each other count as one.
 * **View links** show the particles at their far side; a particle itself does not go through one.

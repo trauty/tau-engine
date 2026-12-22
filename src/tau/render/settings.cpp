@@ -994,6 +994,12 @@ namespace tau::reflection
                 tooltip("Per dense volume, the local lights reaching it with a transmittance grid of their own (the "
                         "others: a short chord through its density)"));
 
+        using particles_t = renderer::particle_settings_t;
+        structure<particles_t>(types, label("Particles"))
+            .field<&particles_t::half_resolution>(
+                tooltip("Large smoke at half resolution, several times as fast where it fills the view. Off: every "
+                        "sprite at the image's own"));
+
         using memory_t = renderer::memory_settings_t;
         structure<memory_t>(types, label("Memory"))
             .field<&memory_t::budget_mb>(
@@ -1012,6 +1018,7 @@ namespace tau::reflection
             .field<&renderer::graphics_settings_t::reflections>()
             .field<&renderer::graphics_settings_t::probes>(label("Reflection Probes"))
             .field<&renderer::graphics_settings_t::volumetrics>()
+            .field<&renderer::graphics_settings_t::particles>()
             .field<&renderer::graphics_settings_t::memory>();
 
         using lighting_debug_t = renderer::lighting_debug_t;

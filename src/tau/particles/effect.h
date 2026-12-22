@@ -41,6 +41,9 @@ namespace tau
         // they move along with the source; off: born there, then on their own
         bool local = false;
         particle_light_e light = particle_light_e::ROUND;
+        // large ROUND ones stay sharp (an explosion's detail) instead of drawing at half resolution
+        // (graphics.particles.half_resolution)
+        bool full_resolution = false;
     };
 
     // emitters that play together: a data asset, played by a particle_source_t or particles::burst

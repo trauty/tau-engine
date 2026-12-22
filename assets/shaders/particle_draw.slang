@@ -3,10 +3,13 @@
 // for the anti-aliasing. Depth-tested, faded where a sprite meets a surface or the camera, cut at a view region's exit
 //   fs_particle         one source: a grey transmittance needs no second, and it blends 2.6x as fast
 //   fs_particle_masked  dual source: what only glows counts as covering too
+//   fs_particle_front   a half-resolution layer's sprites into its density by distance (tau_particle_layers.slang)
+// fs_particle draws the layers too, with the layers' depth
 // PIXEL: some class drawn has a pixel() of its own
 import tau_gbuffer;
 import tau_math;
 import tau_particle_classes;
+import tau_particle_layers;
 import tau_rgb9e5;
 import tau_view;
 
@@ -123,12 +126,9 @@ void class_pixel(ParticleVertex v, ParticleSprite s, ParticleEmitterData* e, out
     emission = px.emission * (globals.exposure * cover.y);
 }
 
-// the sprite's pixel, premultiplied and pre exposed, its opacity in a; glow: its emission alone
-float4 particle_color<let PIXEL : bool>(ParticleVertex v, out float3 glow)
+// colour x light, opacity, emission: before the light's direction and the fades
+void sprite_pixel<let PIXEL : bool>(ParticleVertex v, out float3 lit, out float opacity, out float3 emission)
 {
-    float3 lit;
-    float opacity;
-    float3 emission;
     bool own = false;
     if (PIXEL)
     {
@@ -147,6 +147,22 @@ float4 particle_color<let PIXEL : bool>(ParticleVertex v, out float3 glow)
         opacity = v.lit.a * t.a;
         emission = v.emission.rgb * t.rgb * t.a;
     }
+}
+
+// at the camera, d its view depth
+float near_fade(float d, float softness)
+{
+    const float near = globals.projection[2][3];
+    return saturate((d - near) / max(softness, near));
+}
+
+// the sprite's pixel, premultiplied and pre exposed, its opacity in a; glow: its emission alone
+float4 particle_color<let PIXEL : bool>(ParticleVertex v, out float3 glow)
+{
+    float3 lit;
+    float opacity;
+    float3 emission;
+    sprite_pixel<PIXEL>(v, lit, opacity, emission);
 
     // a ball bulging towards the viewer
     const float2 q = float2(v.uv.x, 1.0f - v.uv.y) * 2.0f - 1.0f;
@@ -157,8 +173,7 @@ float4 particle_color<let PIXEL : bool>(ParticleVertex v, out float3 glow)
     const float behind = getTexture(params().depth).Load(int3(int2(v.position.xy), 0)).r;
     const float softness = max(v.emission.w, 1e-4f);
     float fade = behind > 0.0f ? saturate((view_depth(behind) - d) / softness) : 1.0f;
-    const float near = globals.projection[2][3];
-    fade *= saturate((d - near) / max(softness, near));
+    fade *= near_fade(d, softness);
 
     const float alpha = saturate(opacity) * fade;
     glow = emission * fade;
@@ -205,5 +220,43 @@ ParticleMaskedOut fs_particle_masked<let PIXEL : bool>(ParticleVertex v)
     ParticleMaskedOut o;
     o.color = float4(c.rgb, 0.0f);
     o.trans = float4(float3(1.0f - c.a), 1.0f - max(c.a, isfinite(g) ? g / (g + 0.1f) : 0.0f));
+    return o;
+}
+
+[RenderTargetsConfig]
+struct ParticleFrontOut
+{
+    [RenderTarget("RGBA16_FLOAT")]
+    [[vk::location(0)]]
+    float4 near : SV_Target0;
+    [RenderTarget("RGBA16_FLOAT")]
+    [[vk::location(1)]]
+    float4 far : SV_Target1;
+};
+
+// its optical depth into the slices behind it; pc.custom_data: the layer
+[shader("fragment")]
+[Raster("vs_particle", "TransparentAdd", 0, 0, "None")]
+ParticleFrontOut fs_particle_front<let PIXEL : bool>(ParticleVertex v)
+{
+    float3 lit;
+    float opacity;
+    float3 emission;
+    sprite_pixel<PIXEL>(v, lit, opacity, emission);
+    const float d = view_depth(v.position.z);
+    const float alpha = saturate(opacity) * near_fade(d, max(v.emission.w, 1e-4f));
+    const float depth = isfinite(alpha) ? -log(1.0f - min(alpha, 0.999f)) : 0.0f;
+
+    ParticleSprite* s = (ParticleSprite*)params().sprites + v.sprite;
+    const float2 size = halves(s.size);
+    // almost a card, as the sort has it; a ball's whole thickness left sparks at the back too bright
+    const float thickness = max(0.25f * min(size.x, size.y), 1e-3f);
+    const float dist = distance(s.center, globals.camera_pos.xyz);
+    const ParticleLayer layer = particle_layer(params().counters, pc.custom_data);
+    float4 z[2];
+    for (uint k = 0; k < TAU_PARTICLE_FRONT_SLICES; ++k) { z[k / 4u][k % 4u] = layer.slice_distance(float(k + 1u)); }
+    ParticleFrontOut o;
+    o.near = depth * saturate((z[0] - dist) / thickness + 0.5f);
+    o.far = depth * saturate((z[1] - dist) / thickness + 0.5f);
     return o;
 }

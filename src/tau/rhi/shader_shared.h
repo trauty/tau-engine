@@ -760,19 +760,35 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_PARTICLE_LIT 1u   // else only its emission
 #define TAU_PARTICLE_ROUND 2u // brighter towards the light, as a ball
 #define TAU_PARTICLE_PIXEL 4u // its class has a pixel() of its own
+#define TAU_PARTICLE_HALF 8u  // its large ones may go into a half-resolution layer
 // ParticleSprite.light_dir's top two bits: how it faces
 #define TAU_PARTICLE_BILLBOARD 0u
 #define TAU_PARTICLE_STRETCHED 1u
 #define TAU_PARTICLE_ORIENTED 2u
-// a sprite's sort key: its piece in the top bits (as many as the pieces need), then far to near; NONE: the
-// culled and the dead
+// a sprite's sort key: its piece in the top bits (as many as the pieces need), with layers a bit set on what is in
+// none, then far to near; NONE: the culled and the dead
 #define TAU_PARTICLE_KEY_BITS 18u
 #define TAU_PARTICLE_KEY_NONE 0x3FFFFu
 // drawn in pieces between the glass surfaces (transparency.h): piece k before surface k, the last one after them all
 #define TAU_PARTICLE_PIECES 32u
+// a piece's sprites in its half-resolution layer, then its others
+#define TAU_PARTICLE_RANGES 64u
+// pieces with a layer at most
+#define TAU_PARTICLE_LAYERS 4u
+// words of ParticleCounters.layers a layer
+#define TAU_PARTICLE_LAYER_WORDS 6u
+// pixels across from which a sprite goes into one
+#define TAU_PARTICLE_HALF_PIXELS 16.0f
+// pixels per texel of a layer's density by distance, its slices
+#define TAU_PARTICLE_FRONT_SCALE 8u
+#define TAU_PARTICLE_FRONT_SLICES 8u
 // a view region's: the frustum's and its pyramid's
 #define TAU_PARTICLE_PLANES 12u
 TAU_SHARED_CHECK(TAU_PARTICLE_KEY_NONE == (1u << TAU_PARTICLE_KEY_BITS) - 1u);
+// cs_particle_look's lanes clear and add up a counter each
+TAU_SHARED_CHECK(TAU_PARTICLE_RANGES == 2u * TAU_PARTICLE_PIECES);
+TAU_SHARED_CHECK(TAU_PARTICLE_RANGES <= TAU_PARTICLE_BLOCK);
+TAU_SHARED_CHECK(TAU_PARTICLE_LAYERS* TAU_PARTICLE_LAYER_WORDS <= TAU_PARTICLE_BLOCK);
 // the radix sort (particle_sort.slang): stable, TAU_SORT_BITS a pass
 #define TAU_SORT_BITS 6u
 #define TAU_SORT_DIGITS 64u

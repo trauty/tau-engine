@@ -29,7 +29,10 @@ namespace tau::reflection
             .field<&particle_emitter_t::duration>(min(0.0), units::SECONDS,
                                                   tooltip("0: as long as the effect's source plays"))
             .field<&particle_emitter_t::local>(tooltip("They move with the source. Off: born there, then on their own"))
-            .field<&particle_emitter_t::light>();
+            .field<&particle_emitter_t::light>()
+            .field<&particle_emitter_t::full_resolution>(
+                tooltip("Large Round ones keep their detail, as an explosion's. Off: they draw at half resolution, "
+                        "several times as fast"));
 
         data_type<particle_effect_t>(types, icon("particles"), tooltip("Particle emitters that play together"))
             .field<&particle_effect_t::emitters>();

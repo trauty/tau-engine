@@ -1,12 +1,13 @@
 // the particles' simulation and their look in a view (render/particles.h), a kernel per [ParticleClass] over groups of up
 // to TAU_PARTICLE_BLOCK slots:
 //   cs_particle_update  the living move and age, this frame's are born (aged to where in the frame they were)
-//   cs_particle_look    look() into a sprite per slot of a group, the ones seen counted by piece; (key, sprite) for the
-//                       sort
+//   cs_particle_look    look() into a sprite per slot of a group, the ones seen counted by range, the layers' extents;
+//                       (key, sprite) for the sort
 //   cs_particle_args    what sorts, lights and draws the ones seen
 import tau_gbuffer;
 import tau_math;
 import tau_particle_classes;
+import tau_particle_layers;
 import tau_rgb9e5;
 
 #include "tau/rhi/shader_shared.h"
@@ -98,13 +99,15 @@ uint pack_axis(float3 v)
     return unorm16(o.x * 0.5f + 0.5f) | (unorm16(o.y * 0.5f + 0.5f) << 16);
 }
 
-groupshared uint group_pieces[TAU_PARTICLE_PIECES];
+groupshared uint group_ranges[TAU_PARTICLE_RANGES];
+groupshared uint group_layers[TAU_PARTICLE_LAYERS * TAU_PARTICLE_LAYER_WORDS];
 
 [shader("compute")]
 [numthreads(TAU_PARTICLE_BLOCK, 1, 1)]
 void cs_particle_look<C : IParticleClass>(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
 {
-    if (lane < TAU_PARTICLE_PIECES) { group_pieces[lane] = 0u; }
+    group_ranges[lane] = 0u;
+    if (lane < TAU_PARTICLE_LAYERS * TAU_PARTICLE_LAYER_WORDS) { group_layers[lane] = 0u; }
     GroupMemoryBarrierWithGroupSync();
 
     ParticleParams* pp = params();
@@ -114,14 +117,43 @@ void cs_particle_look<C : IParticleClass>(uint3 gid: SV_GroupID, uint lane: SV_G
     ((uint2*)pp.keys)[index] = uint2(key, index);
     if (key != TAU_PARTICLE_KEY_NONE)
     {
-        InterlockedAdd(group_pieces[key >> (TAU_PARTICLE_KEY_BITS - pp.piece_bits)], 1u);
+        InterlockedAdd(group_ranges[particle_range(key, pp.piece_bits, pp.layered)], 1u);
     }
 
     GroupMemoryBarrierWithGroupSync();
-    if (lane <= pp.surface_count && group_pieces[lane] > 0u)
+    ParticleCounters* c = (ParticleCounters*)pp.counters;
+    if (group_ranges[lane] > 0u) { InterlockedAdd(c.pieces[lane], group_ranges[lane]); }
+    if (pp.layered != 0u && lane < TAU_PARTICLE_LAYERS * TAU_PARTICLE_LAYER_WORDS && group_layers[lane] > 0u)
     {
-        InterlockedAdd(((ParticleCounters*)pp.counters).pieces[lane], group_pieces[lane]);
+        InterlockedMax(c.layers[lane], group_layers[lane]);
     }
+}
+
+// a sprite's ball into its layer's extent
+void add_to_layer(uint layer, float3 center, float dist, float radius)
+{
+    const float4 c = mul(globals.view_proj, float4(center, 1.0f));
+    const float near = globals.projection[2][3];
+    const float2 z = float2(c.w - radius, c.w + radius);
+    const float2 last = float2(globals.render_size) - 1.0f;
+    float2 lo = 0.0f;
+    float2 hi = last;
+    if (z.x > near)
+    {
+        const float2 r = radius * float2(length(globals.view_proj[0].xyz), length(globals.view_proj[1].xyz));
+        lo = min((c.xy - r) / z.x, (c.xy - r) / z.y) * 0.5f + 0.5f;
+        hi = max((c.xy + r) / z.x, (c.xy + r) / z.y) * 0.5f + 0.5f;
+        // a pixel more: drawn without the jitter or with it
+        lo = clamp(lo * float2(globals.render_size) - 1.0f, 0.0f, last);
+        hi = clamp(hi * float2(globals.render_size) + 1.0f, 0.0f, last);
+    }
+    const uint at = layer * TAU_PARTICLE_LAYER_WORDS;
+    InterlockedMax(group_layers[at], ~uint(lo.x));
+    InterlockedMax(group_layers[at + 1u], ~uint(lo.y));
+    InterlockedMax(group_layers[at + 2u], uint(hi.x));
+    InterlockedMax(group_layers[at + 3u], uint(hi.y));
+    InterlockedMax(group_layers[at + 4u], ~asuint(max(dist - radius, near)));
+    InterlockedMax(group_layers[at + 5u], asuint(max(dist + radius, near)));
 }
 
 // the piece a particle is drawn in: by its distance, but behind every surface its sight line crosses before it and in
@@ -198,18 +230,27 @@ uint look_at<C : IParticleClass>(ParticleParams* pp, ParticleGroup g, uint lane,
 
     // 2^-6 .. 2^14 metres in even steps of their logarithm, the farthest first
     const float far = saturate((log2(max(dist, 1e-3f)) + 6.0f) / 20.0f);
-    const uint bits = TAU_PARTICLE_KEY_BITS - pp.piece_bits;
-    const uint key = uint((1.0f - far) * float((1u << bits) - 2u));
-    return pp.surface_count > 0u ? (piece_of(pp, center, dist) << bits) | key : key;
+    const uint piece = pp.surface_count > 0u ? piece_of(pp, center, dist) : 0u;
+    const uint bits = TAU_PARTICLE_KEY_BITS - pp.piece_bits - (pp.layered != 0u ? 1u : 0u);
+    uint key = (piece << (TAU_PARTICLE_KEY_BITS - pp.piece_bits)) | uint((1.0f - far) * float((1u << bits) - 2u));
+    if (pp.layered == 0u) { return key; }
+    if ((e.flags & TAU_PARTICLE_HALF) != 0u && has_layer(pp.layered, piece) &&
+        min(seen.x, seen.y) >= TAU_PARTICLE_HALF_PIXELS * dist * globals.pixel_spread)
+    {
+        add_to_layer(layer_of(pp.layered, piece), center, dist, radius);
+        return key;
+    }
+    return key | (1u << bits);
 }
 
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void cs_particle_args()
 {
-    ParticleCounters* c = (ParticleCounters*)params().counters;
+    ParticleParams* p = params();
+    ParticleCounters* c = (ParticleCounters*)p.counters;
     uint visible = 0u;
-    for (uint i = 0; i <= params().surface_count; ++i)
+    for (uint i = 0; i < 2u * (p.surface_count + 1u); ++i)
     {
         c.draws[4u * i] = c.pieces[i] * 6u;
         c.draws[4u * i + 1u] = 1u;
@@ -218,6 +259,19 @@ void cs_particle_args()
         visible += c.pieces[i];
     }
     c.visible = visible;
+    for (uint k = 0; k <= p.surface_count; ++k)
+    {
+        if (!has_layer(p.layered, k)) { continue; }
+        const uint at = 4u * layer_of(p.layered, k);
+        c.front[at] = c.pieces[2u * k + 1u] > 0u ? c.draws[8u * k] : 0u;
+        c.front[at + 1u] = 1u;
+        c.front[at + 2u] = c.draws[8u * k + 2u];
+        c.front[at + 3u] = 0u;
+        c.over[at] = c.pieces[2u * k] > 0u ? 6u : 0u;
+        c.over[at + 1u] = 1u;
+        c.over[at + 2u] = 0u;
+        c.over[at + 3u] = 0u;
+    }
     const uint tiles = (visible + TAU_SORT_TILE - 1u) / TAU_SORT_TILE;
     c.light_groups = { (visible + TAU_PARTICLE_BLOCK - 1u) / TAU_PARTICLE_BLOCK, 1u, 1u };
     c.sort_tiles = { tiles, 1u, 1u };

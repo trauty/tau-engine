@@ -164,6 +164,13 @@ namespace tau::renderer
     struct geometry_settings_t
     { f32 lod_error_px = 1.0f; };
 
+    // render/particles.h
+    struct particle_settings_t
+    {
+        // large ROUND sprites (smoke) in layers of half the resolution
+        bool half_resolution = true;
+    };
+
     // the main view's regions (render/regions.h): what view_link_t surfaces show
     struct view_link_settings_t
     {
@@ -217,6 +224,7 @@ namespace tau::renderer
         reflection_settings_t reflections;
         reflection_probe_settings_t probes;
         volumetric_settings_t volumetrics;
+        particle_settings_t particles;
         memory_settings_t memory;
     };
 

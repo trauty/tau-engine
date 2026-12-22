@@ -462,6 +462,7 @@ namespace tau::renderer::transparency
             if (!glass && !sprites) { return; }
             // with regions every list draws against a depth of its own
             if (!(data.depth == t.scene_depth)) { regions::add_depth(g, t, region, data.depth); }
+            if (sprites) { particles::add_layers(g, t, data.sprites, data.depth); }
 
             const char* name = region != 0 ? (glass ? "RegionTransparency" : "RegionParticles")
                                            : (glass ? "Transparency" : "Particles");

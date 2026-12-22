@@ -129,6 +129,7 @@ namespace tau::particles
             r.material = e.material;
             r.local = local;
             r.light = e.light;
+            r.full_resolution = e.full_resolution;
             r.page = page;
             r.first = first * BLOCK;
             r.capacity = blocks * BLOCK;
@@ -209,6 +210,7 @@ namespace tau::particles
 
             ring_t& r = s.rings[ring];
             r.light = e.light;
+            r.full_resolution = e.full_resolution;
             if (local) { r.to_world = from.to_world; }
             count = std::min<u32>(count, r.capacity - static_cast<u32>(r.head - r.tail));
             if (count == 0) { return; }

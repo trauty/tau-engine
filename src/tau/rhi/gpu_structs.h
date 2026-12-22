@@ -1477,7 +1477,7 @@ namespace tau::gpu
         float dt;
         float time; // seconds of the world's particles
         uint plane_count;
-        uint _pad;
+        uint layered; // bit k: piece k has a half-resolution layer
     };
 
     // a glass surface the particles are sorted against (transparency.cpp), several where there are too many
@@ -1497,9 +1497,15 @@ namespace tau::gpu
         // the sort's passes after the first
         uint sort_tiles[3];
         uint sort_blocks[3];
-        uint pieces[TAU_PARTICLE_PIECES];
-        // per piece: vertices, instances, first vertex, first instance
-        uint draws[4u * TAU_PARTICLE_PIECES];
+        // sprites a range: a piece's in its layer, then its others
+        uint pieces[TAU_PARTICLE_RANGES];
+        // per range: vertices, instances, first vertex, first instance
+        uint draws[4u * TAU_PARTICLE_RANGES];
+        // per layer: ~min x, ~min y, max x, max y (pixels), ~min and max distance from the camera (float bits)
+        uint layers[TAU_PARTICLE_LAYER_WORDS * TAU_PARTICLE_LAYERS];
+        // per layer, as draws: its sprites into its density where the piece has others, the layer over the image
+        uint front[4u * TAU_PARTICLE_LAYERS];
+        uint over[4u * TAU_PARTICLE_LAYERS];
     };
 
     // a particle as a view draws it
@@ -1532,7 +1538,12 @@ namespace tau::gpu
         uint64_t emitters;
         LightRefs lights;
         uint fog; // 1: the fog was applied over the image this frame
+        uint piece_bits;
+        uint layered; // ParticleParams'
         uint _pad;
+        // the layers' density (sampled ids), a tile of front_size texels each beside the other
+        uint front[2];
+        uint2 front_size;
     };
 
     // particle_sort.slang's
@@ -1555,9 +1566,13 @@ namespace tau::gpu
         uint64_t sprites;
         uint64_t order;
         uint64_t emitters;
-        uint depth;  // sampled id
-        uint steady; // 1: without the jitter, as nothing takes it back out where they cover (SMAA T2X)
+        uint64_t counters;
+        uint depth;      // sampled id: at the target's resolution
+        uint steady;     // 1: without the jitter, as nothing takes it back out where they cover (SMAA T2X)
+        uint half_depth; // sampled id: the layers'
+        uint _pad;
         float4 clip; // world, kept where dot(xyz, p) + w >= 0: a view region's exit (the view's own: 0, 0, 0, 1)
+        uint layers[TAU_PARTICLE_LAYERS]; // sampled ids
     };
 
     // vis_view.slang's cs_gbuffer_view; storage ids
@@ -1828,11 +1843,11 @@ namespace tau::gpu
     X(ParticleGroup, 16)                                                                                               \
     X(ParticleParams, 272)                                                                                             \
     X(ParticleSurface, 32)                                                                                             \
-    X(ParticleCounters, 680)                                                                                           \
+    X(ParticleCounters, 1544)                                                                                          \
     X(ParticleSprite, 64)                                                                                              \
-    X(ParticleLightParams, 96)                                                                                         \
+    X(ParticleLightParams, 120)                                                                                        \
     X(SortParams, 56)                                                                                                  \
-    X(ParticleDrawParams, 48)
+    X(ParticleDrawParams, 80)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

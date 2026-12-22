@@ -57,6 +57,7 @@ namespace tau::particles::detail
         asset_t<material_t> material;
         bool local = false;
         particle_light_e light = particle_light_e::ROUND;
+        bool full_resolution = false;
         u32 page = 0;
         // in slots, whole blocks
         u32 first = 0;
