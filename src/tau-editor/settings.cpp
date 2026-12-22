@@ -129,6 +129,9 @@ namespace tau::editor::settings
                 {"post_processing", options.post_processing                                 },
                 {"stats",           options.stats                                           },
                 {"gizmos",          std::move(gizmos)                                       },
+                {"scene_gizmos",    scene_view::gizmo_level_id(options.scene_gizmos)        },
+                {"game_gizmos",     scene_view::gizmo_level_id(options.game_gizmos)         },
+                {"follow_play",     options.follow_play                                     },
             };
         }
 
@@ -141,11 +144,19 @@ namespace tau::editor::settings
                 options.debug_view = renderer::frame::find_debug_view(key).value_or(options.debug_view);
                 options.post_processing = data.value("post_processing", options.post_processing);
                 options.stats = data.value("stats", options.stats);
+                options.follow_play = data.value("follow_play", options.follow_play);
                 const nlohmann::json gizmos = data.value("gizmos", nlohmann::json::array());
                 for (u32 i = 0; i < static_cast<u32>(scene_view::gizmo_e::COUNT); i++)
                 {
                     const char* id = scene_view::gizmo_id(static_cast<scene_view::gizmo_e>(i));
                     if (std::ranges::find(gizmos, nlohmann::json(id)) != gizmos.end()) { options.gizmos |= 1u << i; }
+                }
+                for (u32 i = 0; i < static_cast<u32>(scene_view::gizmo_level_e::COUNT); i++)
+                {
+                    const auto level = static_cast<scene_view::gizmo_level_e>(i);
+                    const std::string id = scene_view::gizmo_level_id(level);
+                    if (data.value("scene_gizmos", std::string()) == id) { options.scene_gizmos = level; }
+                    if (data.value("game_gizmos", std::string()) == id) { options.game_gizmos = level; }
                 }
             }
             scene_view::set_options(options);
@@ -397,8 +408,21 @@ namespace tau::editor::settings
 
         bool draw_editing()
         {
+            bool changed = false;
+            scene_view::options_t view = scene_view::options();
+            if (widgets::checkbox(widgets::label_column("Play shows the game").c_str(), &view.follow_play))
+            {
+                scene_view::set_options(view);
+                changed = true;
+            }
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("Play brings the game tab to the front, Stop the tab from before");
+            }
+
             ImGui::SeparatorText("Snapping, while Ctrl is held");
-            return handles::edit_snaps();
+            changed |= handles::edit_snaps();
+            return changed;
         }
     } // namespace
 

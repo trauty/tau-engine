@@ -210,7 +210,7 @@ namespace tau::editor::scene_edit
                        .label = "Frame Selection",
                        .keys = {ImGuiKey_F},
                        .scope = SCENE,
-                       .enabled = [](const editor_context_t& ctx) { return editing(ctx) && !ctx.selection.empty(); },
+                       .enabled = [](const editor_context_t& ctx) { return !ctx.selection.empty(); },
                        .run =
                            [](world_t& world, editor_context_t& ctx, const request_t& request)
                        {

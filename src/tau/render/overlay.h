@@ -18,8 +18,10 @@ namespace tau::renderer
     {
         // tested against the view's depth
         SCENE,
-        // in front of everything, tested only against the other ON_TOP items
+        // in front of everything, tested only against the other ON_TOP meshes
         ON_TOP,
+        // like ON_TOP, but faint where the scene is in front of it
+        SEE_THROUGH,
     };
 
     struct overlay_line_t
@@ -70,7 +72,7 @@ namespace tau::renderer
         std::span<const overlay_line_t> lines;
         // none: once, untransformed, white
         std::span<const overlay_instance_t> instances;
-        f32 width_px = 1.5f;
+        f32 width_px = 1.0f;
         overlay_depth_e depth = overlay_depth_e::ON_TOP;
     };
 
@@ -98,7 +100,7 @@ namespace tau::renderer
         void add(overlay_shape_e shape, const mat4& world, vec4 color) { add(overlay_shape(shape), world, color); }
         void line(vec3 a, vec3 b, vec4 color) { lines.push_back({a, b, color}); }
         // then empty, its capacity kept
-        void submit(u32 view_hash, f32 width_px = 1.5f, overlay_depth_e depth = overlay_depth_e::ON_TOP);
+        void submit(u32 view_hash, f32 width_px = 1.0f, overlay_depth_e depth = overlay_depth_e::SEE_THROUGH);
 
         struct run_t
         {

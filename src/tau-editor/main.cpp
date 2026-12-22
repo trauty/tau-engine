@@ -66,6 +66,7 @@
 static bool process_editor_event(const SDL_Event& event, tau::editor_context_t& ctx)
 {
     ImGui_ImplSDL3_ProcessEvent(&event);
+    tau::editor::editor_camera::process(event);
     ImGuiIO& io = ImGui::GetIO();
 
     // window close asks when unsaved, signal quit does not
@@ -92,7 +93,7 @@ static bool process_editor_event(const SDL_Event& event, tau::editor_context_t& 
     // a click in the game view gives the game the input, one outside takes it back: neither is the game's
     if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && !tau::input::detail::locked())
     {
-        const bool in_view = scene_view::get().hovered;
+        const bool in_view = scene_view::get().hovered && scene_view::tab() == scene_view::tab_e::GAME;
         if (in_view != scene_view::game_focused())
         {
             scene_view::set_game_focus(in_view);
@@ -133,13 +134,15 @@ static ImGuiID default_dock_layout()
     ImGuiID dock_viewport = dock_main;
 
     ImGui::DockBuilderDockWindow("Scene Viewport", dock_viewport);
+    ImGui::DockBuilderDockWindow("Game Viewport", dock_viewport);
     ImGui::DockBuilderDockWindow("Hierarchy", dock_hierarchy);
     ImGui::DockBuilderDockWindow("History", dock_hierarchy);
     ImGui::DockBuilderDockWindow("Inspector", dock_inspector);
     ImGui::DockBuilderDockWindow("Assets", dock_bottom);
     ImGui::DockBuilderDockWindow("Console", dock_bottom);
 
-    // hierarchy in front
+    // the scene and the hierarchy in front
+    ImGui::DockBuilderGetNode(dock_viewport)->SelectedTabId = ImHashStr("#TAB", 4, ImHashStr("Scene Viewport"));
     ImGui::DockBuilderGetNode(dock_hierarchy)->SelectedTabId = ImHashStr("#TAB", 4, ImHashStr("Hierarchy"));
     ImGui::DockBuilderGetNode(dock_bottom)->SelectedTabId = ImHashStr("#TAB", 4, ImHashStr("Assets"));
 
@@ -196,7 +199,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
         tau::editor::panels::publish_title_bar();
         tau::editor::imgui::submit(ImGui::GetDrawData());
 
-        tau::editor::scene_view::submit(ctx);
+        tau::editor::scene_view::submit();
         return;
     }
 
@@ -255,8 +258,9 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     tau::editor::imgui::submit(ImGui::GetDrawData());
 
     tau::editor::scene_view::view_t& view = tau::editor::scene_view::get();
-    if (ctx.mode == tau::editor_mode_e::EDIT) { tau::editor::editor_camera::update(view.camera, view.hovered); }
-    tau::editor::scene_view::submit(ctx);
+    tau::editor::editor_camera::update(view.camera, view.hovered && tau::editor::scene_view::tab() ==
+                                                                        tau::editor::scene_view::tab_e::SCENE);
+    tau::editor::scene_view::submit();
     // other worlds: after the panels asked for them
     tau::editor::preview::update_live();
     tau::editor::thumbnails::update(ctx);

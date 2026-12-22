@@ -6,11 +6,18 @@ public struct OverlayVertexOut
 {
     public float4 position : SV_Position;
     public float4 color;
+    // pixels from a line's middle, half its width
+    public noperspective float2 edge;
 };
 
 static const float NEAR_W = 1e-4;
+// lines this share nearer than they are: one on a surface is in front of it
+static const float DEPTH_BIAS = 0.01f;
 
-// lines (pc.material_buffer) drawn per instance (pc.object_buffer), pc.custom_data: the width's bits
+float4 overlayColor(float4 color) { return float4(color.rgb, color.a * asfloat(pc.texture_id)); }
+
+// lines (pc.material_buffer) drawn per instance (pc.object_buffer), pc.custom_data: the width's bits,
+// pc.texture_id: the alpha's
 public OverlayVertexOut overlayVertex(uint vertex_id, uint instance_id)
 {
     OverlayInstance instance = getBufferAs<OverlayInstance>(pc.object_buffer)[instance_id];
@@ -23,7 +30,8 @@ public OverlayVertexOut overlayVertex(uint vertex_id, uint instance_id)
     float4 clip_a = mul(globals.view_proj, mul(instance.model, float4(line.a.xyz, 1.0f)));
     float4 clip_b = mul(globals.view_proj, mul(instance.model, float4(line.b.xyz, 1.0f)));
 
-    out.color = line.color * instance.color;
+    out.color = overlayColor(line.color * instance.color);
+    out.edge = float2(0.0f);
     if (clip_a.w < NEAR_W && clip_b.w < NEAR_W)
     {
         out.position = float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -38,7 +46,9 @@ public OverlayVertexOut overlayVertex(uint vertex_id, uint instance_id)
     float2 dir = clip_b.xy / clip_b.w * half_size - clip_a.xy / clip_a.w * half_size;
     float len = length(dir);
     dir = len > 1e-6f ? dir / len : float2(1.0f, 0.0f);
-    float2 offset = float2(-dir.y, dir.x) * (asfloat(pc.custom_data) * 0.5f) / half_size;
+    // half a pixel more on both sides for the smooth edge
+    float half_width = asfloat(pc.custom_data) * 0.5f;
+    float2 offset = float2(-dir.y, dir.x) * (half_width + 0.5f) / half_size;
 
     bool at_b = corner == 2 || corner == 4 || corner == 5;
     // counter-clockwise on screen, the front face
@@ -46,7 +56,9 @@ public OverlayVertexOut overlayVertex(uint vertex_id, uint instance_id)
 
     float4 clip = at_b ? clip_b : clip_a;
     clip.xy += offset * side * clip.w;
+    clip.z *= 1.0f + DEPTH_BIAS;
     out.position = clip;
+    out.edge = float2(side * (half_width + 0.5f), half_width);
     return out;
 }
 
@@ -73,6 +85,7 @@ public OverlayVertexOut overlayMeshletVertex(OverlayMeshlet o, uint local)
     const float3 position = part_position(o.part, v);
     OverlayVertexOut out;
     out.position = mul(globals.view_proj, mul(o.instance.model, float4(position, 1.0f)));
-    out.color = o.instance.color;
+    out.color = overlayColor(o.instance.color);
+    out.edge = float2(0.0f, 1.0f);
     return out;
 }

@@ -4,6 +4,7 @@ function main()
     import("core.project.config")
     local tau_project = import("tau_project", {rootdir = path.join(os.scriptdir(), "modules")})
     local tau_toolchain = import("tau_toolchain", {rootdir = path.join(os.scriptdir(), "modules")})
+    local tau_licenses = import("tau_licenses", {rootdir = path.join(os.scriptdir(), "modules")})
 
     config.load()
 
@@ -37,6 +38,7 @@ function main()
     os.mkdir(outdir)
     os.cp(exe, path.join(outdir, path.filename(exe)))
     os.cp(assets, path.join(outdir, "assets"))
+    local licenses = tau_licenses.write(path.directory(os.scriptdir()), os.projectdir(), path.join(outdir, "licenses.txt"))
     if plat == "windows" then
         if #tau_toolchain.runtime_dlls() == 0 then
             cprint("${yellow}no VC++ runtime DLLs in the engine's toolchain/windows/redist: the game needs the " ..
@@ -48,5 +50,6 @@ function main()
     cprint("${bright green}Packaged ${clear}%s", name)
     cprint("  binary: %s", path.join(outdir, path.filename(exe)))
     cprint("  assets: %s/", path.join(outdir, "assets"))
+    cprint("  licenses: %s (%d)", path.join(outdir, "licenses.txt"), licenses)
     cprint("  ${dim}ship the whole %s/ folder${clear}", path.relative(outdir, os.projectdir()))
 end

@@ -37,6 +37,7 @@ OverlayVertexOut vs_overlay_mesh(uint vid: SV_VulkanVertexID, uint instance_id: 
         OverlayVertexOut out;
         out.position = SLOT_CULLED;
         out.color = float4(0.0f);
+        out.edge = float2(0.0f);
         return out;
     }
     return overlayMeshletVertex(o, meshlet_local_triangle(o.part, o.meshlet, s.triangle)[s.corner]);
@@ -53,6 +54,7 @@ FragmentOut color_out(OverlayVertexOut input)
 {
     FragmentOut out;
     out.color = input.color;
+    out.color.a *= saturate(input.edge.y + 0.5f - abs(input.edge.x));
     return out;
 }
 
@@ -65,7 +67,7 @@ FragmentOut fs_overlay_scene(OverlayVertexOut input) { return color_out(input); 
 FragmentOut fs_overlay_scene_mesh(OverlayVertexOut input) { return color_out(input); }
 
 [shader("fragment")]
-[Raster("vs_overlay", "TransparentAlpha", 1, 1, "Back")]
+[Raster("vs_overlay", "TransparentAlpha", 1, 0, "Back")]
 FragmentOut fs_overlay_top(OverlayVertexOut input) { return color_out(input); }
 
 [shader("fragment")]

@@ -145,6 +145,7 @@ namespace tau::editor::prefab_stage
         g.selection = ctx.selection;
         g.camera = scene_view::get().camera;
 
+        scene_view::show(scene_view::tab_e::SCENE);
         g.open = true;
         g.prefab = handle;
         g.base = prefab->source;

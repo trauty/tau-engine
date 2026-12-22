@@ -65,7 +65,7 @@ namespace tau::editor::gizmos
         constexpr vec4 CLIP_COLOR = {1.0f, 0.5f, 0.35f, 1.0f};
         // from the clipped entity to its plane
         constexpr vec4 CLIP_LINE_COLOR = {0.55f, 0.3f, 0.22f, 1.0f};
-        constexpr vec4 SOUND_COLOR = {0.4f, 0.9f, 0.85f, 1.0f};
+        constexpr vec4 SOUND_COLOR = {0.4f, 0.9f, 0.85f, 0.5f};
         // up to where it is at full volume
         constexpr vec4 SOUND_RADIUS_COLOR = {0.22f, 0.5f, 0.47f, 1.0f};
         // the unit shapes' half size
@@ -404,6 +404,9 @@ namespace tau::editor::gizmos
 
     void draw(ecs::registry_t& reg, const editor_context_t& ctx, u32 view_hash)
     {
+        const scene_view::gizmo_level_e level = scene_view::gizmo_level();
+        if (level == scene_view::gizmo_level_e::NONE) { return; }
+
         g_selected.clear();
         for (const u64 guid : ctx.selection.keys())
         {
@@ -411,9 +414,11 @@ namespace tau::editor::gizmos
             if (entity != ecs::NULL_ENTITY) { g_selected.push_back(entity); }
         }
 
+        const auto every = [level](gizmo_e gizmo)
+        { return level == scene_view::gizmo_level_e::KINDS && scene_view::shows(gizmo); };
         for (const kind_t& k : KINDS)
         {
-            if (scene_view::shows(k.gizmo)) { k.all(reg, g_batch); }
+            if (every(k.gizmo)) { k.all(reg, g_batch); }
             else
             {
                 for (const ecs::entity_t entity : g_selected) { k.one(reg, entity, g_batch); }
@@ -421,7 +426,7 @@ namespace tau::editor::gizmos
         }
         g_batch.submit(view_hash);
 
-        if (scene_view::shows(gizmo_e::COLLIDERS)) { physics::draw_colliders(reg, view_hash); }
+        if (every(gizmo_e::COLLIDERS)) { physics::draw_colliders(reg, view_hash); }
         else if (!g_selected.empty()) { physics::draw_colliders(reg, view_hash, g_selected); }
     }
 } // namespace tau::editor::gizmos

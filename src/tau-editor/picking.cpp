@@ -132,7 +132,7 @@ namespace tau::editor::picking
             it = g_picks.erase(it);
 
             // slots are reassigned by a load; a hot reload's world has other entities
-            if (ctx.mode != editor_mode_e::EDIT || pick.world != &world || !renderer::scene::of(world) ||
+            if (pick.world != &world || !renderer::scene::of(world) ||
                 renderer::scene::of(world)->generation != pick.scene || bytes.size() < sizeof(u32))
             {
                 continue;

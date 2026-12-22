@@ -5,6 +5,8 @@
 
 #include <span>
 
+union SDL_Event;
+
 namespace tau { struct world_t; }
 
 namespace tau::editor
@@ -23,7 +25,9 @@ namespace tau::editor
     namespace editor_camera
     {
         void init();
-        // in Edit, after the panels
+        // its own keys and mouse: in Play the input is the game's
+        void process(const SDL_Event& event);
+        // after the panels
         void update(editor_camera_t& camera, bool view_hovered);
         bool flying();
 

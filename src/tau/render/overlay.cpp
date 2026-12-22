@@ -28,6 +28,8 @@ namespace tau::renderer
         constexpr u32 CIRCLE_SEGMENTS = 48;
         // pipelines::draw_groups's y: the guaranteed minimum of maxMeshWorkGroupCount
         constexpr u32 MAX_MESH_INSTANCES = 65535;
+        // SEE_THROUGH behind the scene
+        constexpr f32 HIDDEN_ALPHA = 0.3f;
 
         struct shape_t
         {
@@ -70,6 +72,8 @@ namespace tau::renderer
             u32 count;
             u32 a;
             u32 instance_count;
+            // times each colour's
+            f32 alpha;
         };
 
         // a line and a mesh pipeline per depth mode
@@ -126,7 +130,7 @@ namespace tau::renderer
                 }
                 if (!bound || d.count == 0 || d.instance_count == 0) { continue; }
 
-                pipelines::push(cmd, {d.instances, d.lines, d.a, 0});
+                pipelines::push(cmd, {d.instances, d.lines, d.a, std::bit_cast<u32>(d.alpha)});
                 if (d.mesh) { pipelines::draw_groups(cmd, d.count, d.instance_count); }
                 else
                 {
@@ -175,7 +179,13 @@ namespace tau::renderer
             {
                 if (!frame::find_view_globals(p.view_hash)) { continue; }
                 view_draws_t& d = g_draws[view_draws(p.view_hash)];
-                std::vector<draw_t>& target = p.depth == overlay_depth_e::SCENE ? d.scene : d.top;
+                // SEE_THROUGH: faint everywhere, over it what the scene leaves visible
+                const auto add = [&](draw_t draw)
+                {
+                    if (p.depth != overlay_depth_e::ON_TOP) { d.scene.push_back(draw); }
+                    if (p.depth == overlay_depth_e::SEE_THROUGH) { draw.alpha = HIDDEN_ALPHA; }
+                    if (p.depth != overlay_depth_e::SCENE) { d.top.push_back(draw); }
+                };
                 const VkDeviceAddress instances =
                     instances_address + u64(p.first_instance) * sizeof(gpu::OverlayInstance);
                 if (p.mesh)
@@ -185,16 +195,16 @@ namespace tau::renderer
                     if (!mesh || mesh->first_part_slot == ~0u) { continue; }
                     for (u32 i = 0; i < mesh->parts.size(); i++)
                     {
-                        target.push_back({p.view_hash, true, instances, 0, mesh->parts[i].lods[0].meshlet_count,
-                                          mesh->first_part_slot + i, p.instance_count});
+                        add({p.view_hash, true, instances, 0, mesh->parts[i].lods[0].meshlet_count,
+                             mesh->first_part_slot + i, p.instance_count, 1.0f});
                     }
                     continue;
                 }
 
                 const VkDeviceAddress lines =
                     p.lines != ~0ull ? p.lines : lines_address + u64(p.first_line) * sizeof(gpu::OverlayLine);
-                target.push_back({p.view_hash, false, instances, lines, p.line_count * 6, std::bit_cast<u32>(p.width),
-                                  p.instance_count});
+                add({p.view_hash, false, instances, lines, p.line_count * 6, std::bit_cast<u32>(p.width),
+                     p.instance_count, 1.0f});
             }
 
             g_pending.clear();

@@ -89,6 +89,8 @@ namespace tau::editor::commands
         DEBUG_VIEW,
         // value: scene_view::gizmo_e
         GIZMO,
+        // value: scene_view::gizmo_level_e, for the tab in front
+        GIZMO_LEVEL,
         POST_PROCESSING,
         STATS,
 

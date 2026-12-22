@@ -245,9 +245,9 @@ pad does. `options::save()` keeps the changes ("Options" below).
 Mouse look holds the pointer: `input::set_cursor(cursor_e::LOCKED)` (or
 `HIDDEN`, `NORMAL`) states what the game wants, and the host applies it while
 the game has the input (`input::has_focus()`): in a build while its window is
-focused, in the editor while the Play view is. Play focuses the view; Escape
+focused, in the editor while its game tab is. Play focuses the tab; Escape
 (the game still sees it) or a click outside gives the input back to the editor,
-a click in the view takes it again. An Escape that opens a modal document, a pause
+a click in the tab takes it again. An Escape that opens a modal document, a pause
 menu, leaves the input with the game. Every Play starts `NORMAL`.
 
 ### Coroutines
@@ -742,6 +742,11 @@ the asset in the editor, and point at it from a component with a
 `tau::data_ref_t<T>` field. `tau::data::get_or_default(ref)` reads it without a
 lock, the struct's defaults while it is unset or loading.
 
+In the editor the **Scene Viewport** looks through the editor's camera, the **Game Viewport** beside it through
+the scene's active one, with the game's UI. Play brings the game's to the front and Stop goes back (Settings,
+Editing); in Play the scene's flies through the running game and selects by clicks, the input stays off the game.
+Only the tab in front is rendered.
+
 ### Prefabs and scenes
 
 `tau::prefab::spawn` (`tau/prefab.h`) makes an instance at once, also inside a
@@ -859,7 +864,9 @@ TAU_SYSTEM(shoot, UPDATE);
   changes at once, its rotation stays the game's, and a write on it or above
   it teleports it. Queries hit it, sensors see it, and its contacts come with
   the bodies'. tau-game's `walk_players` is a whole one.
-* **Colliders** in the scene view's **Gizmos** menu outlines every collider, in Edit and Play.
+* **Colliders** in the scene view's **Gizmos** menu outlines every collider. The menu also sets how much shows at
+  all, apart for the scene and the game tab: nothing, the selected entities', or those and every one of the kinds
+  switched on. The game tab starts with nothing.
 
 ### Graphics settings
 
@@ -963,8 +970,12 @@ Bundle the self-contained standalone binary with its cooked assets into
 
 ```bash
 tau build -m release --standalone=y   # static build + cook
-tau package                           # -> dist/<project>/{<game>, assets/}
+tau package                           # -> dist/<project>/{<game>, assets/, licenses.txt}
 ```
+
+`licenses.txt` holds the licenses of the engine, the libraries in it and its font: they ask
+to be shipped with the game. Those of your own fonts, sounds and libraries go into a
+`licenses/` folder in the project, a file each, and are added to it.
 
 ### Release the engine
 

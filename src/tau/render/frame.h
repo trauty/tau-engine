@@ -208,6 +208,9 @@ namespace tau::renderer::frame
     // scene's camera: entity::teleport
     TAU_ENGINE_API void rebase_view(u32 view_name_hash, const mat4& carry);
     TAU_ENGINE_API void set_view_post_processing(u32 view_name_hash, bool enabled);
+    // ui::draw's lists over the view; on unless set
+    TAU_ENGINE_API void set_view_ui(u32 view_name_hash, bool shown);
+    bool view_ui(u32 view_name_hash);
 
     // the view's globals in set 1 (dynamic offset); false: no such view this frame
     TAU_ENGINE_API bool find_view_globals_offset(u32 view_name_hash, u32& out);

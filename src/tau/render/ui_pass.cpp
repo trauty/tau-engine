@@ -85,7 +85,9 @@ namespace tau::renderer::ui_pass
         }
 
         void build(graph::graph_t& g, const frame::world_targets_t&, const frame::view_targets_t& t, ecs::registry_t&)
-        { add(g, t.view.name_hash, t.view.output_extent, t.final_output); }
+        {
+            if (frame::view_ui(t.view.name_hash)) { add(g, t.view.name_hash, t.view.output_extent, t.final_output); }
+        }
     } // namespace
 
     void init()

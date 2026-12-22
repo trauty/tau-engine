@@ -83,6 +83,15 @@ namespace tau::editor::scene_view
              }
         };
 
+        constexpr std::array<gizmo_info_t, static_cast<size_t>(gizmo_level_e::COUNT)> GIZMO_LEVELS = {
+            {
+             {"none", "None", "No gizmos and no selection outline. The transform handles stay."},
+             {"selected", "Selected", "Only the selected entities' gizmos and their outline."},
+             {"kinds", "Selected and These",
+                 "The selected entities', and every one of the kinds switched on below."},
+             }
+        };
+
 #define TAU_DEBUG_VIEW_LABEL(name, value, label, key, kind, output) label,
         constexpr const char* DEBUG_VIEW_LABELS[] = {TAU_DEBUG_VIEW_LIST(TAU_DEBUG_VIEW_LABEL)};
 #undef TAU_DEBUG_VIEW_LABEL
@@ -112,6 +121,17 @@ namespace tau::editor::scene_view
         bool g_was_material_drag = false;
 
         u32 gizmo_bit(u32 gizmo) { return 1u << gizmo; }
+
+        constexpr std::array<const char*, static_cast<size_t>(tab_e::COUNT)> TABS = {"Scene Viewport", "Game Viewport"};
+        // frames ImGui may take to bring a tab to the front
+        constexpr u32 SHOW_FRAMES = 3;
+
+        tab_e g_tab = tab_e::SCENE;
+        // Edit's, for Stop
+        tab_e g_edit_tab = tab_e::SCENE;
+        u32 g_showing = 0;
+
+        gizmo_level_e& tab_level() { return g_tab == tab_e::SCENE ? g_options.scene_gizmos : g_options.game_gizmos; }
 
         // the widest label: the strip keeps its place when the view changes
         f32 debug_view_width()
@@ -221,7 +241,7 @@ namespace tau::editor::scene_view
             }
 
             const ImVec2 gizmos_at = ImGui::GetCursorScreenPos();
-            if (widgets::icon_button("##gizmos", "gizmos", "Gizmos: which show for every entity, not only the selected",
+            if (widgets::icon_button("##gizmos", "gizmos", "Gizmos: how much shows over the view, for each tab",
                                      widgets::button_e::NORMAL, ImGui::IsPopupOpen("##gizmo_menu")))
             {
                 ImGui::OpenPopup("##gizmo_menu");
@@ -231,11 +251,20 @@ namespace tau::editor::scene_view
             {
                 // several switches in one visit
                 ImGui::PushItemFlag(ImGuiItemFlags_AutoClosePopups, false);
+                ImGui::SeparatorText(g_tab == tab_e::SCENE ? "In the Scene Tab" : "In the Game Tab");
+                for (u32 i = 0; i < GIZMO_LEVELS.size(); i++)
+                {
+                    commands::menu_item(ctx, {.command = command_e::GIZMO_LEVEL, .value = i}, GIZMO_LEVELS[i].label);
+                    if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", GIZMO_LEVELS[i].tooltip); }
+                }
+                ImGui::Separator();
+                ImGui::BeginDisabled(gizmo_level() != gizmo_level_e::KINDS);
                 for (u32 i = 0; i < GIZMOS.size(); i++)
                 {
                     commands::menu_item(ctx, {.command = command_e::GIZMO, .value = i}, GIZMOS[i].label);
                     if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", GIZMOS[i].tooltip); }
                 }
+                ImGui::EndDisabled();
                 ImGui::PopItemFlag();
                 ImGui::EndPopup();
             }
@@ -326,7 +355,7 @@ namespace tau::editor::scene_view
         void accept_drops(world_t& world, editor_context_t& ctx)
         {
             bool material_drag = false;
-            if (ctx.mode == editor_mode_e::EDIT && ImGui::BeginDragDropTarget())
+            if (ctx.mode == editor_mode_e::EDIT && g_tab == tab_e::SCENE && ImGui::BeginDragDropTarget())
             {
                 const std::vector<std::string> paths = panels::payload_paths(ImGui::GetDragDropPayload());
                 // one material: onto the submesh under the cursor
@@ -459,6 +488,104 @@ namespace tau::editor::scene_view
         bool g_focus_view = false;
         // ImGui is kept off a held pointer
         bool g_mouse_off = false;
+
+        // over the image's middle, instead of it
+        void draw_note(const char* text)
+        {
+            const ImVec2 pos = ImGui::GetCursorScreenPos();
+            const ImVec2 room = ImGui::GetContentRegionAvail();
+            const ImVec2 size = ImGui::CalcTextSize(text);
+            ImGui::GetWindowDrawList()->AddText(
+                {std::round(pos.x + (room.x - size.x) * 0.5f), std::round(pos.y + (room.y - size.y) * 0.5f)},
+                theme::color(theme::color_e::TEXT_MUTED), text);
+        }
+
+        // the main view's image and what floats over it, into the current window
+        void draw_view(world_t& world, editor_context_t& ctx)
+        {
+            const bool scene_tab = g_tab == tab_e::SCENE;
+            g_view.hovered = ImGui::IsWindowHovered();
+            g_view.focused = ImGui::IsWindowFocused();
+
+            const ImVec2 size = ImGui::GetContentRegionAvail();
+            const ImVec2 pos = ImGui::GetCursorScreenPos();
+            if (size.x > 0.0f && size.y > 0.0f)
+            {
+                g_view.width = static_cast<u32>(size.x);
+                g_view.height = static_cast<u32>(size.y);
+            }
+            g_view.pos = {pos.x, pos.y};
+            g_view.size = {size.x, size.y};
+
+            // mouse events count from the hosting window's corner, ImGui from the desktop's
+            const ImVec2 host = ImGui::GetWindowViewport()->Pos;
+            input::detail::set_view_rect({pos.x - host.x, pos.y - host.y}, g_view.size);
+
+            const u32 tex_id = renderer::frame::get_target_texture_id("EditorViewport"_h);
+            if (!scene_tab && camera_system::active(world).id == ecs::NULL_ENTITY)
+            {
+                draw_note("No active camera in the scene");
+            }
+            else if (tex_id != renderer::BINDLESS_NONE)
+            {
+                ImGui::Image((ImTextureID)(intptr_t)(tex_id), size);
+                accept_drops(world, ctx);
+            }
+
+            // the islands over the view: the tools and the open prefab's way back on the left, the view's menus on
+            // the right (the debug view's box narrows first, then the right island goes under the left)
+            const f32 margin = theme::space(theme::space_e::M);
+            const f32 pad = theme::space(theme::space_e::XS);
+            ImRect left({pos.x, pos.y}, {pos.x, pos.y});
+            if (scene_tab)
+            {
+                left = island({pos.x + margin, pos.y + margin},
+                              [&]
+                              {
+                                  draw_tools(ctx);
+                                  if (prefab_stage::is_open())
+                                  {
+                                      widgets::group_separator();
+                                      prefab_stage::draw_bar(world, ctx);
+                                  }
+                              });
+            }
+            f32 top = left.Max.y;
+            bool over_island = scene_tab && left.Contains(ImGui::GetMousePos());
+            // a game that has the input shows as its players see it
+            if (!g_game_focus)
+            {
+                const f32 rest = menus_rest_width();
+                const f32 right_x = pos.x + size.x - margin;
+                const f32 room = right_x - pad * 2.0f - rest - (left.Max.x + margin);
+                const f32 min_view = ImGui::GetFrameHeight() * 4.0f;
+                const bool under = room < min_view;
+                const f32 view_w = under ? std::min(debug_view_width(), size.x - margin * 2.0f - pad * 2.0f - rest)
+                                         : std::min(room, debug_view_width());
+                const f32 right_w = rest + std::max(view_w, min_view) + pad * 2.0f;
+                const ImRect right =
+                    island({std::max(right_x - right_w, pos.x + margin), under ? left.Max.y + margin : pos.y + margin},
+                           [&] { draw_menus(ctx, std::max(view_w, min_view)); });
+                if (under) { top = right.Max.y; }
+                over_island |= right.Contains(ImGui::GetMousePos());
+            }
+
+            if (tex_id != renderer::BINDLESS_NONE)
+            {
+                if (g_options.stats) { draw_stats({pos.x, top}); }
+                if (g_options.debug_view == debug_view_e::PATH_TRACED) { draw_path_trace_label(pos, size); }
+            }
+
+            // the islands take the mouse
+            if (over_island) { g_view.hovered = false; }
+
+            // over the game tab the keys are the game's
+            if (scene_tab && !editor_camera::flying())
+            {
+                if (g_view.focused) { commands::set_focus(commands::scope_e::SCENE); }
+                if (g_view.hovered) { commands::set_hover(commands::scope_e::SCENE); }
+            }
+        }
     } // namespace
 
     bool game_focused() { return g_game_focus; }
@@ -477,8 +604,19 @@ namespace tau::editor::scene_view
         using commands::request_t;
 
         set_game_focus(false);
-        events::on(events::event_e::PLAY_STARTING, [](world_t&, editor_context_t&) { set_game_focus(true); });
-        events::on(events::event_e::PLAY_STOPPED, [](world_t&, editor_context_t&) { set_game_focus(false); });
+        events::on(events::event_e::PLAY_STARTING,
+                   [](world_t&, editor_context_t&)
+                   {
+                       g_edit_tab = g_tab;
+                       if (g_options.follow_play) { show(tab_e::GAME); }
+                       set_game_focus(g_tab == tab_e::GAME);
+                   });
+        events::on(events::event_e::PLAY_STOPPED,
+                   [](world_t&, editor_context_t&)
+                   {
+                       set_game_focus(false);
+                       if (g_options.follow_play) { show(g_edit_tab); }
+                   });
 
         commands::set(command_e::DEBUG_VIEW, {.label = "Debug View",
                                               .checked = [](const editor_context_t&, u32 value)
@@ -505,6 +643,18 @@ namespace tau::editor::scene_view
                                settings::save();
                            }
                        }});
+        commands::set(command_e::GIZMO_LEVEL, {.label = "Gizmo Level",
+                                               .checked = [](const editor_context_t&, u32 value)
+                                               { return static_cast<u32>(tab_level()) == value; },
+                                               .run =
+                                                   [](world_t&, editor_context_t&, const request_t& request)
+                                               {
+                                                   if (request.value < GIZMO_LEVELS.size())
+                                                   {
+                                                       tab_level() = static_cast<gizmo_level_e>(request.value);
+                                                       settings::save();
+                                                   }
+                                               }});
         commands::set(command_e::POST_PROCESSING,
                       {.id = "post_processing",
                        .label = "Post-Processing",
@@ -542,9 +692,22 @@ namespace tau::editor::scene_view
         g_options.gizmos &= gizmo_bit(static_cast<u32>(gizmo_e::COUNT)) - 1;
     }
 
+    tab_e tab() { return g_tab; }
+
+    void show(tab_e tab)
+    {
+        if (tab == g_tab) { return; }
+        g_tab = tab;
+        g_showing = SHOW_FRAMES;
+        g_focus_view = true;
+    }
+
+    gizmo_level_e gizmo_level() { return tab_level(); }
+
     bool shows(gizmo_e gizmo) { return (g_options.gizmos & gizmo_bit(static_cast<u32>(gizmo))) != 0; }
 
     const char* gizmo_id(gizmo_e gizmo) { return GIZMOS[static_cast<size_t>(gizmo)].id; }
+    const char* gizmo_level_id(gizmo_level_e level) { return GIZMO_LEVELS[static_cast<size_t>(level)].id; }
 
     ray_t ray_through(const view_t& view, vec2 pixel)
     { return camera_system::screen_ray({view.view, view.projection, view.view_proj}, pixel, view.size); }
@@ -569,82 +732,54 @@ namespace tau::editor::scene_view
         g_view.hovered = false;
         g_view.focused = false;
 
+        // the windows alone first: they say which tab is in front
+        std::array<bool, TABS.size()> open = {};
+        std::array<bool, TABS.size()> focused = {};
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{0, 0});
-        // its keys are the camera's and the game's, never the navigation's
-        const bool open = ImGui::Begin("Scene Viewport", nullptr, ImGuiWindowFlags_NoNavInputs);
-        // the window keeps its padding, its popups (gizmos, the debug view) take the theme's
-        ImGui::PopStyleVar();
-        if (open)
+        for (size_t i = 0; i < TABS.size(); i++)
         {
-            g_view.hovered = ImGui::IsWindowHovered();
-            g_view.focused = ImGui::IsWindowFocused();
-
-            const ImVec2 size = ImGui::GetContentRegionAvail();
-            const ImVec2 pos = ImGui::GetCursorScreenPos();
-            if (size.x > 0.0f && size.y > 0.0f)
+            // their keys are the camera's and the game's, never the navigation's
+            ImGuiWindowFlags flags = ImGuiWindowFlags_NoNavInputs;
+            if (i != 0)
             {
-                g_view.width = static_cast<u32>(size.x);
-                g_view.height = static_cast<u32>(size.y);
+                // a layout without it: behind the scene's
+                if (const ImGuiWindow* scene = ImGui::FindWindowByName(TABS[0]); scene && scene->DockId != 0)
+                {
+                    ImGui::SetNextWindowDockID(scene->DockId, ImGuiCond_FirstUseEver);
+                }
+                flags |= ImGuiWindowFlags_NoFocusOnAppearing;
             }
-            g_view.pos = {pos.x, pos.y};
-            g_view.size = {size.x, size.y};
-
-            // mouse events count from the hosting window's corner, ImGui from the desktop's
-            const ImVec2 host = ImGui::GetWindowViewport()->Pos;
-            input::detail::set_view_rect({pos.x - host.x, pos.y - host.y}, g_view.size);
-
-            const u32 tex_id = renderer::frame::get_target_texture_id("EditorViewport"_h);
-            if (tex_id != renderer::BINDLESS_NONE)
-            {
-                ImGui::Image((ImTextureID)(intptr_t)(tex_id), size);
-                accept_drops(world, ctx);
-            }
-
-            // the islands over the view: the tools and the open prefab's way back on the left, the view's menus on
-            // the right (the debug view's box narrows first, then the right island goes under the left)
-            const f32 margin = theme::space(theme::space_e::M);
-            const f32 pad = theme::space(theme::space_e::XS);
-            const ImRect left = island({pos.x + margin, pos.y + margin},
-                                       [&]
-                                       {
-                                           draw_tools(ctx);
-                                           if (prefab_stage::is_open())
-                                           {
-                                               widgets::group_separator();
-                                               prefab_stage::draw_bar(world, ctx);
-                                           }
-                                       });
-            const f32 rest = menus_rest_width();
-            const f32 right_x = pos.x + size.x - margin;
-            const f32 room = right_x - pad * 2.0f - rest - (left.Max.x + margin);
-            const f32 min_view = ImGui::GetFrameHeight() * 4.0f;
-            const bool under = room < min_view;
-            const f32 view_w = under ? std::min(debug_view_width(), size.x - margin * 2.0f - pad * 2.0f - rest)
-                                     : std::min(room, debug_view_width());
-            const f32 right_w = rest + std::max(view_w, min_view) + pad * 2.0f;
-            const ImRect right =
-                island({std::max(right_x - right_w, pos.x + margin), under ? left.Max.y + margin : pos.y + margin},
-                       [&] { draw_menus(ctx, std::max(view_w, min_view)); });
-
-            if (tex_id != renderer::BINDLESS_NONE)
-            {
-                if (g_options.stats) { draw_stats({pos.x, std::max(left.Max.y, under ? right.Max.y : 0.0f)}); }
-                if (g_options.debug_view == debug_view_e::PATH_TRACED) { draw_path_trace_label(pos, size); }
-            }
-
-            // the islands take the mouse
-            const ImVec2 mouse = ImGui::GetMousePos();
-            if (left.Contains(mouse) || right.Contains(mouse)) { g_view.hovered = false; }
-
-            // in Play the keys over the view are the game's
-            if (ctx.mode == editor_mode_e::EDIT && !editor_camera::flying())
-            {
-                if (g_view.focused) { commands::set_focus(commands::scope_e::SCENE); }
-                if (g_view.hovered) { commands::set_hover(commands::scope_e::SCENE); }
-            }
+            open[i] = ImGui::Begin(TABS[i], nullptr, flags);
+            focused[i] = ImGui::IsWindowFocused();
+            ImGui::End();
         }
+        // the windows keep their padding, their popups (gizmos, the debug view) take the theme's
+        ImGui::PopStyleVar();
 
-        ImGui::End();
+        const size_t shown = static_cast<size_t>(g_tab);
+        const size_t other = 1 - shown;
+        g_showing = open[shown] || g_showing == 0 ? 0 : g_showing - 1;
+        if (g_showing == 0 && !g_focus_view && open[other] && (!open[shown] || focused[other]))
+        {
+            g_tab = static_cast<tab_e>(other);
+        }
+        if (g_tab == tab_e::SCENE && g_game_focus) { set_game_focus(false); }
+
+        // a tab on its way to the front: where the last one was
+        const size_t at =
+            open[static_cast<size_t>(g_tab)] ? static_cast<size_t>(g_tab) : 1 - static_cast<size_t>(g_tab);
+        if (open[at])
+        {
+            ImGui::Begin(TABS[at]);
+            draw_view(world, ctx);
+            ImGui::End();
+        }
+        if (open[0] && open[1])
+        {
+            ImGui::Begin(TABS[1 - at]);
+            draw_note("Click to show this view");
+            ImGui::End();
+        }
     }
 
     void update(const editor_context_t& ctx)
@@ -662,7 +797,7 @@ namespace tau::editor::scene_view
         }
         if (g_focus_view)
         {
-            ImGui::SetWindowFocus("Scene Viewport");
+            ImGui::SetWindowFocus(TABS[static_cast<size_t>(g_tab)]);
             g_focus_view = false;
         }
         const bool held = input::detail::locked();
@@ -677,7 +812,11 @@ namespace tau::editor::scene_view
             g_mouse_off = held;
         }
 
-        if (ctx.mode != editor_mode_e::EDIT) { return; }
+        if (g_tab != tab_e::SCENE)
+        {
+            g_pressed = false;
+            return;
+        }
 
         const vec2 pixel = mouse_pixel(g_view);
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && g_view.hovered && !editor_camera::flying() &&
@@ -700,7 +839,7 @@ namespace tau::editor::scene_view
         }
     }
 
-    void submit(const editor_context_t& ctx)
+    void submit()
     {
         // {0, 0}: the swapchain's
         renderer::frame::submit_output_target("EditorViewport"_h, {g_view.width, g_view.height});
@@ -708,8 +847,10 @@ namespace tau::editor::scene_view
         renderer::frame::set_view_debug_view(renderer::frame::MAIN_VIEW, g_options.debug_view);
         renderer::frame::set_view_post_processing(renderer::frame::MAIN_VIEW, g_options.post_processing);
 
-        // in Play the game's camera is the main view
-        if (ctx.mode != editor_mode_e::EDIT) { return; }
+        renderer::frame::set_view_ui(renderer::frame::MAIN_VIEW, g_tab == tab_e::GAME);
+
+        // without another the scene's camera is the main view's
+        if (g_tab == tab_e::GAME) { return; }
 
         // no view size yet: the output's last
         VkExtent2D extent = {g_view.width, g_view.height};

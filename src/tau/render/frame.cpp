@@ -158,6 +158,7 @@ namespace tau::renderer::frame
         flat_map_t<mat4> g_rebase_requests;
         flat_map_t<mat4> g_rebases;
         flat_map_t<bool> view_post_processing;
+        flat_map_t<bool> view_uis;
 
         VkExtent2D g_logical_extent = {0, 0};
 
@@ -1974,6 +1975,14 @@ namespace tau::renderer::frame
     void rebase_view(u32 view_name_hash, const mat4& carry) { g_rebase_requests[view_name_hash] = carry; }
 
     void set_view_post_processing(u32 view_name_hash, bool enabled) { view_post_processing[view_name_hash] = enabled; }
+
+    void set_view_ui(u32 view_name_hash, bool shown) { view_uis[view_name_hash] = shown; }
+
+    bool view_ui(u32 view_name_hash)
+    {
+        const bool* shown = view_uis.find(view_name_hash);
+        return !shown || *shown;
+    }
 
     void submit_view(u32 name_hash, const view_desc_t& desc) { submitted_views.push_back({name_hash, desc, 0}); }
 

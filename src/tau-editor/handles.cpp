@@ -665,11 +665,14 @@ namespace tau::editor::handles
             drag.reset();
         }
 
+        bool editing(const editor_context_t& ctx)
+        { return ctx.mode == editor_mode_e::EDIT && scene_view::tab() == scene_view::tab_e::SCENE; }
+
         // drawn at render, after the transform update, in the main view
         void build_handles(renderer::graph::graph_t&, const renderer::frame::world_targets_t&,
                            const renderer::frame::view_targets_t& v, ecs::registry_t& reg)
         {
-            if (!v.main || !g_ctx || g_ctx->mode != editor_mode_e::EDIT) { return; }
+            if (!v.main || !g_ctx || !editing(*g_ctx)) { return; }
 
             // after the transform update: its own list
             static std::vector<points::point_t> dots;
@@ -766,23 +769,23 @@ namespace tau::editor::handles
         g_dragging = false;
         g_hovered_dot.reset();
 
-        const bool editing = ctx.mode == editor_mode_e::EDIT;
+        const bool active = editing(ctx);
         // the clicked point goes with its entity's selection, its component or its field
         if (g_point &&
-            (!editing || g_point->entity != ctx.selection.primary() || !points::find(world.registry, *g_point)))
+            (!active || g_point->entity != ctx.selection.primary() || !points::find(world.registry, *g_point)))
         {
             if (drag) { end_drag(world); }
             g_point.reset();
         }
 
         g_dots.clear();
-        if (editing) { collect_dots(world.registry, ctx, g_dots); }
+        if (active) { collect_dots(world.registry, ctx, g_dots); }
 
         frame_t frame;
-        const bool shown = editing && shown_tool() != tool_e::SELECT && build_frame(world.registry, ctx, frame);
+        const bool shown = active && shown_tool() != tool_e::SELECT && build_frame(world.registry, ctx, frame);
         if (!shown && drag) { end_drag(world); }
         hovered_part = part_e::NONE;
-        if (!editing) { return; }
+        if (!active) { return; }
 
         const scene_view::view_t& view = scene_view::get();
         const vec2 mouse = scene_view::mouse_pixel(view);

@@ -10,10 +10,13 @@
 #include "tau/input.h"
 #include "tau/systems/transform.h"
 #include "tau/time.h"
+#include "tau/window.h"
 #include "tau/world.h"
 
+#include <SDL3/SDL_events.h>
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace tau::editor::editor_camera
 {
@@ -27,6 +30,32 @@ namespace tau::editor::editor_camera
         f32 g_fly_speed = 10.0f;
         bool g_flying = false;
         bool g_speed_changed = false;
+
+        enum held_e : u32
+        {
+            FORWARD = 1u << 0u,
+            BACK = 1u << 1u,
+            LEFT = 1u << 2u,
+            RIGHT = 1u << 3u,
+            FAST = 1u << 4u,
+            LOOK = 1u << 5u,
+        };
+
+        constexpr std::pair<SDL_Scancode, held_e> KEYS[] = {
+            {SDL_SCANCODE_W,      FORWARD},
+            {SDL_SCANCODE_S,      BACK   },
+            {SDL_SCANCODE_A,      LEFT   },
+            {SDL_SCANCODE_D,      RIGHT  },
+            {SDL_SCANCODE_LSHIFT, FAST   },
+        };
+
+        u32 g_held = 0;
+        // since the last update
+        bool g_look_pressed = false;
+        vec2 g_motion;
+        f32 g_scroll = 0.0f;
+
+        void hold(held_e what, bool down) { g_held = down ? g_held | what : g_held & ~static_cast<u32>(what); }
 
         // the mouse goes to the camera, not the UI (scene_view keeps ImGui off a held pointer)
         void set_flying(bool flying)
@@ -59,16 +88,42 @@ namespace tau::editor::editor_camera
 
     void set_fly_speed(f32 speed) { g_fly_speed = std::clamp(speed, MIN_SPEED, MAX_SPEED); }
 
+    void process(const SDL_Event& event)
+    {
+        switch (event.type)
+        {
+        case SDL_EVENT_KEY_DOWN:
+        case SDL_EVENT_KEY_UP:
+            for (const auto& [key, what] : KEYS)
+            {
+                if (event.key.scancode == key) { hold(what, event.key.down); }
+            }
+            break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+            if (event.button.button != SDL_BUTTON_RIGHT) { break; }
+            hold(LOOK, event.button.down);
+            g_look_pressed |= event.button.down;
+            break;
+        case SDL_EVENT_MOUSE_MOTION: g_motion += vec2{event.motion.xrel, event.motion.yrel}; break;
+        case SDL_EVENT_MOUSE_WHEEL: g_scroll += event.wheel.y; break;
+        case SDL_EVENT_WINDOW_FOCUS_LOST:
+            if (SDL_GetWindowFromEvent(&event) == window::handle()) { g_held = 0; }
+            break;
+        }
+    }
+
     void update(editor_camera_t& cam, bool view_hovered)
     {
-        using input::mouse_button_e;
+        const bool pressed = std::exchange(g_look_pressed, false);
+        const vec2 mouse_delta = std::exchange(g_motion, {});
+        const f32 scroll = std::exchange(g_scroll, 0.0f);
 
-        const bool held = input::mouse_held(mouse_button_e::RIGHT);
-        if (!g_flying && held && view_hovered && input::mouse_pressed(mouse_button_e::RIGHT)) { set_flying(true); }
+        const bool held = (g_held & LOOK) != 0;
+        if (!g_flying && held && view_hovered && pressed) { set_flying(true); }
         if (!held) { land(); }
         if (!g_flying) { return; }
 
-        const f32 scroll = input::scroll_delta();
         if (scroll != 0.0f)
         {
             set_fly_speed(g_fly_speed * std::pow(SPEED_STEP, scroll));
@@ -79,14 +134,13 @@ namespace tau::editor::editor_camera
         const vec3 right = tau::right(cam.rotation);
 
         f32 step = g_fly_speed * time::get_dt();
-        if (input::key_held(input::key_e::LEFT_SHIFT)) { step *= 2.0f; }
+        if (g_held & FAST) { step *= 2.0f; }
 
-        if (input::key_held(input::key_e::W)) { cam.position += forward * step; }
-        if (input::key_held(input::key_e::S)) { cam.position -= forward * step; }
-        if (input::key_held(input::key_e::D)) { cam.position += right * step; }
-        if (input::key_held(input::key_e::A)) { cam.position -= right * step; }
+        if (g_held & FORWARD) { cam.position += forward * step; }
+        if (g_held & BACK) { cam.position -= forward * step; }
+        if (g_held & RIGHT) { cam.position += right * step; }
+        if (g_held & LEFT) { cam.position -= right * step; }
 
-        const vec2 mouse_delta = input::mouse_delta();
         if (mouse_delta.x != 0.0f || mouse_delta.y != 0.0f)
         {
             cam.yaw -= mouse_delta.x * MOUSE_SENSITIVITY;
