@@ -274,11 +274,6 @@ public float3 sample_irradiance(GiData* gi, float3 pos, float3 n, float3 v)
 public float3 sample_irradiance_clipped(GiData* gi, float3 pos, float3 n, float3 v, float bias_max)
 { return sample_world1(gi, pos, n, n, v, bias_max, true); }
 
-// sample_irradiance for the world data's own bounce: no fade-in ambient (black until traced, as the world data
-// starts): a closed room's bounce converges over hundreds of frames and would keep the ambient that long
-public float3 sample_irradiance_bounce(GiData* gi, float3 pos, float3 n, float3 v)
-{ return sample_world1(gi, pos, n, n, v, 1e9f, false); }
-
 // at a surface with normal n seen from v, read towards dir
 public float3 sample_irradiance_towards(GiData* gi, float3 pos, float3 n, float3 dir, float3 v)
 { return sample_world1(gi, pos, n, dir, v, 1e9f, true); }
@@ -287,7 +282,9 @@ public float3 sample_irradiance_towards(GiData* gi, float3 pos, float3 n, float3
 public float3 sample_irradiance_towards_clipped(GiData* gi, float3 pos, float3 n, float3 dir, float3 v, float bias_max)
 { return sample_world1(gi, pos, n, dir, v, bias_max, true); }
 
-// sample_irradiance_bounce read towards dir (a cache cell's ambient for a shaded class)
+// sample_irradiance_towards for the world data's own bounce (a cache cell's ambient): no fade-in ambient (black until
+// traced, as the world data starts): a closed room's bounce converges over hundreds of frames and would keep the
+// ambient that long
 public float3 sample_irradiance_bounce_towards(GiData* gi, float3 pos, float3 n, float3 dir, float3 v)
 { return sample_world1(gi, pos, n, dir, v, 1e9f, false); }
 
@@ -317,11 +314,25 @@ public void sample_irradiance_axes(GiData* gi, float3 pos, float3 v, out float3 
     }
 }
 
+// none of cascade c's 8 probes around pos was traced yet
+bool untraced(GiData* gi, uint c, float3 pos)
+{
+    const int3 base = int3(floor(pos / gi.cascades[c].spacing - 0.5f));
+    uint* state = (uint*)gi.probe_state;
+    for (uint i = 0; i < 8; ++i)
+    {
+        const int3 off = int3(i & 1, (i >> 1) & 1, i >> 2);
+        if (state[probe_global(c, probe_slot_index(probe_slot_from_world(base + off)))] != 0u) { return false; }
+    }
+    return true;
+}
+
 // the far field's cascade: the finest whose window holds pos (the next coarser one at the window's outer edge);
 // trilinear over its 8 probes (never-traced and buried ones skipped), no back-face term, no offset; a hard Chebyshev
 // visibility in the TAU_GI_FAR_VIS_CASCADES finest; read towards dir, x the world exposure. Outside every cascade the
-// sky's E / pi, black where no probe counts
-float3 far_cascades(GiData* gi, float3 pos, float3 dir)
+// sky's E / pi, black where no probe counts. fade_in: where none of the 8 was traced yet (a start, a cut) the next
+// coarser cascade, the GI-off ambient where none was
+float3 far_cascades(GiData* gi, float3 pos, float3 dir, bool fade_in)
 {
     const uint count = min(gi.cascade_count, TAU_GI_CASCADES);
     int c = -1;
@@ -337,6 +348,11 @@ float3 far_cascades(GiData* gi, float3 pos, float3 dir)
         const float3 u = saturate((pos / cc.spacing - float3(cc.origin)) / float(TAU_GI_PROBE_DIM));
         const float3 e = abs(u * (1.0f + 1.0f / float(TAU_GI_PROBE_DIM)) * 2.0f - 1.0f);
         if (saturate(pow(max(e.x, max(e.y, e.z)), 4.0f)) >= 1.0f && uint(c) + 1u < count) { c += 1; }
+    }
+    if (fade_in)
+    {
+        while (uint(c) < count && untraced(gi, uint(c), pos)) { c += 1; }
+        if (uint(c) >= count) { return sky_irradiance_over_pi(dir) * globals.ambient_scale * gi_world_exposure(gi); }
     }
     const GiCascade cc = gi.cascades[c];
     const float3 g = pos / cc.spacing - 0.5f;
@@ -387,10 +403,14 @@ public float probe_handoff(GiData* gi, float3 pos)
     return TAU_GI_HANDOFF_SPACINGS * spacing;
 }
 
-// the far field at a point in free space (where the gather's rays end): the winning local volume where it holds
-// traced probes (no back-face term, no offset), blended into the cascades over its band as sample_world does, else
-// far_cascades
-public float3 sample_irradiance_far(GiData* gi, float3 pos, float3 dir)
+// how far in front of its hit a ray reads the probes for a surface without a cache cell (handoff: probe_handoff at its
+// origin): half a spacing, at most half the ray, so in the free space it crossed
+public float hit_backoff(float handoff, float t) { return 0.5f * min(handoff / TAU_GI_HANDOFF_SPACINGS, t); }
+
+// the far field at a point in free space (where the gather's rays end, or hit_backoff in front of a hit): the winning
+// local volume where it holds traced probes (no back-face term, no offset), blended into the cascades over its band as
+// sample_world does, else far_cascades (fade_in there)
+public float3 sample_irradiance_far(GiData* gi, float3 pos, float3 dir, bool fade_in)
 {
     float t = 0.0f;
     float3 r[1] = { 0.0f };
@@ -403,6 +423,6 @@ public float3 sample_irradiance_far(GiData* gi, float3 pos, float3 dir)
         if (w <= 0.0f) { t = 0.0f; }
     }
     if (t >= 1.0f) { return r[0]; }
-    const float3 c = far_cascades(gi, pos, dir);
+    const float3 c = far_cascades(gi, pos, dir, fade_in);
     return t > 0.0f ? lerp(c, r[0], t) : c;
 }

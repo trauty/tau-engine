@@ -297,33 +297,40 @@ void cs_gi_cache_shade_plain(uint3 tid: SV_DispatchThreadID)
 }
 
 // one ray of a job's bounce from origin: the cache at a hit inside the handoff (a miss: the gather's fallback, the
-// albedo x the probes at the hit), past it the far field at the handoff, no hit that far field blended into the sky (as
-// the gather); x the world exposure. t: how far the fog along it reaches
+// albedo x the probes in front of the hit), past it the far field at the handoff, no hit that far field blended into
+// the sky (as the gather); x the world exposure. t: how far the fog along it reaches
 float3 bounce_ray(GiData* gi, float3 origin, float3 dir, float handoff, out float t)
 {
     const float world_exposure = gi_world_exposure(gi);
     TraceHit hit;
     const bool found = trace_closest(origin, dir, TAU_GI_PROBE_RAY_DIST, TAU_RAY_MASK_GI, hit);
     t = found ? min(hit.t, handoff) : TAU_FOG_FAR;
-    if (!found || hit.t > handoff)
+    // the probes, read once: the far field at the handoff, at a cache miss the light on the hit's surface
+    float3 at = origin + dir * handoff;
+    float3 towards = dir;
+    float3 emission = 0.0f;
+    float3 albedo = 1.0f;
+    if (found && hit.t <= handoff)
     {
-        const float3 far = sample_irradiance_far(gi, origin + dir * handoff, dir);
-        if (found) { return far; }
-        const float ratio = luminance(far) / max(luminance(sky_irradiance_over_pi(dir) * world_exposure), 1e-4f);
-        return lerp(far, sky_radiance(dir, TAU_GI_GATHER_SKY_ANGLE) * world_exposure,
-                    smoothstep(TAU_GI_GATHER_SKY_LO, TAU_GI_GATHER_SKY_HI, ratio));
+        // inside geometry
+        if (!hit_from_outside(hit)) { return 0.0f; }
+        float3 hit_ng = hit_geo_normal(hit);
+        if (dot(hit_ng, dir) > 0.0f) { hit_ng = -hit_ng; }
+        float3 cached;
+        uint slot;
+        if (cache_lookup(gi, origin + dir * hit.t, hit_ng, cached, slot)) { return cached; }
+        const SurfaceInput s = hit_surface(hit, dir, false);
+        const MaterialSample m = hit_material(hit.instance, s, FixedLod(TAU_GI_GATHER_FALLBACK_LOD));
+        emission = m.emission * world_exposure;
+        albedo = m.albedo * (1.0f - m.metallic);
+        at = origin + dir * (hit.t - hit_backoff(handoff, hit.t));
+        towards = hit_ng;
     }
-    // inside geometry
-    if (!hit_from_outside(hit)) { return 0.0f; }
-    float3 hit_ng = hit_geo_normal(hit);
-    if (dot(hit_ng, dir) > 0.0f) { hit_ng = -hit_ng; }
-    float3 cached;
-    uint slot;
-    if (cache_lookup(gi, origin + dir * hit.t, hit_ng, cached, slot)) { return cached; }
-    const SurfaceInput s = hit_surface(hit, dir, false);
-    const MaterialSample m = hit_material(hit.instance, s, FixedLod(TAU_GI_GATHER_FALLBACK_LOD));
-    return m.emission * world_exposure +
-           m.albedo * (1.0f - m.metallic) * sample_irradiance_bounce(gi, s.position, s.geo_normal, -dir);
+    const float3 far = emission + albedo * sample_irradiance_far(gi, at, towards, false);
+    if (found) { return far; }
+    const float ratio = luminance(far) / max(luminance(sky_irradiance_over_pi(dir) * world_exposure), 1e-4f);
+    return lerp(far, sky_radiance(dir, TAU_GI_GATHER_SKY_ANGLE) * world_exposure,
+                smoothstep(TAU_GI_GATHER_SKY_LO, TAU_GI_GATHER_SKY_HI, ratio));
 }
 
 // a thread per job: its bounce, E / pi x the world exposure, from gi.bounce_rays cosine rays around the hit's vertex
