@@ -25,20 +25,25 @@ namespace tau::vfs
 
     void init(std::string_view game_name)
     {
-        // a tool that keeps its own user data, like the editor, mounts user:// before init
-        bool have_user = false;
+        // a tool that keeps its own data, like the editor, mounts host:// before init
+        std::string host;
         {
             std::shared_lock lock(mounts_mutex);
-            have_user = mounts.contains("user://");
+            if (const auto it = mounts.find("host://"); it != mounts.end()) { host = it->second; }
         }
-        if (!have_user)
+        if (host.empty())
         {
             char* pref_path = SDL_GetPrefPath("tau-engine", std::string(game_name).c_str());
             if (pref_path)
             {
-                mount("user://", pref_path);
+                host = pref_path;
                 SDL_free(pref_path);
             }
+        }
+        if (!host.empty())
+        {
+            mount("host://", host);
+            mount("user://", host);
         }
 
         // the engine's build dir or a standalone game's: the cooked trees are beside the binary

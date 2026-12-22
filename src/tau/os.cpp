@@ -8,12 +8,17 @@
 #include <array>
 #include <cerrno>
 #include <cstdint>
+#include <cstdio>
 #include <fmt/format.h>
 #include <fstream>
 #include <system_error>
 #if TAU_PLATFORM_WIN
     #include <chrono>
+    #include <io.h>
     #include <thread>
+#else
+    #include <fcntl.h>
+    #include <unistd.h>
 #endif
 
 namespace tau::os
@@ -96,7 +101,74 @@ namespace tau::os
         return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
     }
 
-    bool write_file_atomic(const std::filesystem::path& path, std::string_view bytes)
+    std::filesystem::path backup_of(const std::filesystem::path& path)
+    {
+        std::filesystem::path out = path;
+        out += ".bak";
+        return out;
+    }
+
+    namespace
+    {
+        // empty: written
+        std::string write_whole(const std::filesystem::path& path, std::string_view bytes, bool flush)
+        {
+            errno = 0;
+#if TAU_PLATFORM_WIN
+            std::FILE* file = _wfopen(path.c_str(), L"wb");
+#else
+            std::FILE* file = std::fopen(path.c_str(), "wb");
+#endif
+            bool ok = file != nullptr;
+            if (file)
+            {
+                ok = bytes.empty() || std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
+                ok = ok && std::fflush(file) == 0;
+#if TAU_PLATFORM_WIN
+                if (ok && flush) { ok = _commit(_fileno(file)) == 0; }
+#else
+                if (ok && flush) { ok = fsync(fileno(file)) == 0; }
+#endif
+                const i32 error = errno;
+                // a full disk may only show here
+                if (std::fclose(file) != 0) { ok = false; }
+                else
+                {
+                    errno = error;
+                }
+            }
+            if (ok) { return {}; }
+            return errno != 0 ? std::error_code(errno, std::generic_category()).message() : "write failed";
+        }
+
+        std::error_code rename_over(const std::filesystem::path& from, const std::filesystem::path& to)
+        {
+            std::error_code ec;
+            std::filesystem::rename(from, to, ec);
+#if TAU_PLATFORM_WIN
+            // a reader or a scanner holding the target refuses the replace for a moment
+            for (u32 attempt = 0; ec && attempt < 5; attempt++)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                std::filesystem::rename(from, to, ec);
+            }
+#endif
+            return ec;
+        }
+
+        // the renames reach the disk (Windows: NTFS journals them)
+        void flush_folder([[maybe_unused]] const std::filesystem::path& folder)
+        {
+#if TAU_PLATFORM_LINUX
+            const int fd = open(folder.empty() ? "." : folder.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+            if (fd < 0) { return; }
+            fsync(fd);
+            close(fd);
+#endif
+        }
+    } // namespace
+
+    bool write_file_atomic(const std::filesystem::path& path, std::string_view bytes, const file_write_t& options)
     {
         namespace fs = std::filesystem;
         static std::atomic<u32> counter = 0;
@@ -119,37 +191,29 @@ namespace tau::os
         fs::path temp = target;
         temp += fmt::format(".{}-{}.tmp", process_id(), counter++);
 
-        if (reason.empty())
-        {
-            errno = 0;
-            std::ofstream file(temp, std::ios::binary | std::ios::trunc);
-            if (file.is_open())
-            {
-                file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-                file.close();
-            }
-            if (!file)
-            {
-                reason = errno != 0 ? std::error_code(errno, std::generic_category()).message() : "write failed";
-            }
-        }
+        if (reason.empty()) { reason = write_whole(temp, bytes, options.flush); }
 
         if (reason.empty())
         {
             // the old file's mode carries over
             if (existed) { fs::permissions(temp, fs::status(target, ec).permissions(), ec); }
-            fs::rename(temp, target, ec);
-#if TAU_PLATFORM_WIN
-            // a reader or a scanner holding the target refuses the replace for a moment
-            for (u32 attempt = 0; ec && attempt < 5; attempt++)
+
+            const fs::path backup = backup_of(target);
+            const bool moved = options.backup && existed;
+            ec = moved ? rename_over(target, backup) : std::error_code{};
+            if (!ec)
             {
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-                fs::rename(temp, target, ec);
+                ec = rename_over(temp, target);
+                std::error_code undo;
+                if (ec && moved) { fs::rename(backup, target, undo); }
             }
-#endif
             if (ec) { reason = ec.message(); }
         }
-        if (reason.empty()) { return true; }
+        if (reason.empty())
+        {
+            if (options.flush) { flush_folder(target.parent_path()); }
+            return true;
+        }
 
         fs::remove(temp, ec);
         g_failed_writes++;

@@ -10,7 +10,9 @@
 
 namespace tau::vfs
 {
-    // game_name: the user:// folder
+    // host://: what the running program keeps (pipeline cache, logs, captures), a folder named game_name in the user's
+    // home unless one is mounted already. user://: the game's saves and options, the same folder in a shipped game; a
+    // project file puts it into the project's (project::mount)
     TAU_ENGINE_API void init(std::string_view game_name);
     TAU_ENGINE_API void shutdown();
 

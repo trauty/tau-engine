@@ -83,11 +83,22 @@ namespace tau::os
     // the whole file; nullopt when it cannot be opened
     TAU_ENGINE_API std::optional<std::string> read_file(const std::filesystem::path& path);
 
+    struct file_write_t
+    {
+        // on the disk when it returns (a power cut keeps the old file or the new one, never neither): 1-50 ms
+        bool flush = false;
+        // the file before stays as backup_of(path); a crash between the two renames leaves only that
+        bool backup = false;
+    };
+
     // temp file beside the target, renamed over it: a crash, kill or full disk keeps the old file
     // makes missing parent folders; false: logged, the target untouched
-    TAU_ENGINE_API bool write_file_atomic(const std::filesystem::path& path, std::string_view bytes);
+    TAU_ENGINE_API bool write_file_atomic(const std::filesystem::path& path, std::string_view bytes,
+                                          const file_write_t& options = {});
     inline bool write_file_atomic(const std::filesystem::path& path, std::span<const u8> bytes)
     { return write_file_atomic(path, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size())); }
+    // <path>.bak
+    TAU_ENGINE_API std::filesystem::path backup_of(const std::filesystem::path& path);
     // failed writes since the start: a tool fails its run on any
     TAU_ENGINE_API u32 failed_writes();
 

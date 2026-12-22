@@ -1,6 +1,7 @@
 #include "tau/asset.h"
 #include "tau/engine.h"
 #include "tau/log.h"
+#include "tau/options.h"
 #include "tau/os.h"
 #include "tau/project.h"
 #include "tau/reflection.h"
@@ -35,7 +36,7 @@ int main(int argc, char* argv[])
     const i32 first_arg = have_project ? 2 : 1;
 #endif
 
-    // names the window and the user:// folder
+    // names the window and the host:// folder
     tau::engine::engine_config_t config{.name = have_project ? project.project_name : "tau"};
     for (i32 i = first_arg; i < argc; i++)
     {
@@ -99,6 +100,8 @@ int main(int argc, char* argv[])
 
     // game types first, else its components are dropped
     tau::reflection::build();
+    // the game's types and actions are there, no frame yet
+    tau::options::load();
 
     const std::string scene_path = tau::project::asset_path(project.settings.startup_scene);
 

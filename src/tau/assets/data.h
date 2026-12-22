@@ -138,41 +138,9 @@ namespace tau::reflection
         static std::string key() { return "data_ref_t<" + std::string(type_key<T>()) + ">"; }
     };
 
-    // a struct that data assets hold: fields as for structure<T>, no entity fields (a data asset lives in no world)
-    template <typename T>
-    class data_type_builder_t
-    {
-      public:
-        data_type_builder_t(types_t& types, type_t* type) : m_types(&types), m_type(type) {}
-
-        template <auto M, typename... A>
-        data_type_builder_t& field(const A&... attrs)
-        {
-            if (m_type) { detail::add_member<M, true>(*m_types, m_type, attrs...); }
-            return *this;
-        }
-
-        // data assets saved as old_key before: load as this type, save as its own key
-        data_type_builder_t& renamed_from(const char* old_key)
-        {
-            if (m_type) { detail::add_alias(*m_types, old_key, type_key<T>()); }
-            return *this;
-        }
-
-        data_type_builder_t& moved_fields(std::span<const field_move_t> moves)
-        {
-            if (m_type) { detail::add_field_moves(*m_types, type_hash<T>(), moves); }
-            return *this;
-        }
-
-      private:
-        types_t* m_types;
-        type_t* m_type;
-    };
-
-    // label, tooltip, partial (assets set only some fields)
+    // a struct that data assets hold; label, tooltip, partial (assets set only some fields)
     template <typename T, typename... A>
-    data_type_builder_t<T> data_type(types_t& types, const A&... attrs)
+    record_t<T> data_type(types_t& types, const A&... attrs)
     {
         type_t* type = detail::define_struct<T>(types, attrs...);
         if (type) { detail::set_data_asset(type); }

@@ -69,6 +69,9 @@ namespace tau::runner
         std::string shader_stats_filter;
         // GPU allocations by group at the end of the run
         bool memory_table = false;
+        // --user-dir=PATH: the game's user:// folder; empty: one of the runner's in the project, emptied at the start
+        // (a run never depends on the last one's saves and options)
+        std::string user_dir;
         // wall seconds after loading
         f64 quit_after = 0.0;
         // every clip player held at this time (seconds), negative: they play

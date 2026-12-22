@@ -686,6 +686,12 @@ namespace tau::runner
                  o.memory_table = true;
                  return true;
              }},
+            {"--user-dir", value_e::REQUIRED, "PATH",
+             [](std::string_view v, options_t& o)
+             {
+                 o.user_dir = v;
+                 return !v.empty();
+             }},
             {"--quit-after", value_e::REQUIRED, "SECONDS",
              [](std::string_view v, options_t& o) { return parse_number(v, o.quit_after) && o.quit_after > 0.0; }},
             {"--anim-time", value_e::REQUIRED, "SECONDS",

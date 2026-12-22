@@ -315,18 +315,22 @@ namespace tau::input
         bool operator==(const stick_shape_t&) const = default;
     };
 
-    // the player's; kept through Plays
-    struct settings_t
+    // the player's, in the options (options.h)
+    struct input_settings_t
     {
         // times the mouse's and the sticks' part of MOTION actions
         f32 mouse_sensitivity = 1.0f;
         f32 stick_sensitivity = 1.0f;
         stick_shape_t left_stick;
         stick_shape_t right_stick;
-        bool operator==(const settings_t&) const = default;
+        bool operator==(const input_settings_t&) const = default;
     };
-    TAU_ENGINE_API const settings_t& settings();
-    TAU_ENGINE_API void set_settings(const settings_t& settings);
+    TAU_ENGINE_API const input_settings_t& settings();
+    TAU_ENGINE_API void set_settings(const input_settings_t& settings);
+    // the game's own defaults, from TAU_ON_PLAY: what the player left alone follows them (every Play starts with the
+    // engine's)
+    TAU_ENGINE_API void set_default_settings(const input_settings_t& defaults);
+    TAU_ENGINE_API const input_settings_t& default_settings();
 
     // what the player used last, for prompts; other pads count as XBOX
     enum class device_e : u8
@@ -363,8 +367,10 @@ namespace tau::input
     // at most MAX_BINDINGS, those that fit its kind; an unknown action: ignored
     TAU_ENGINE_API void set_bindings(action_t action, std::span<const binding_t> bindings);
     TAU_ENGINE_API void reset_bindings(action_t action);
+    // every action's
+    TAU_ENGINE_API void reset_bindings();
     // the changed bindings as JSON, by action and binding names ("key:space", "mouse:left", "key:w*0,1", "pad:south",
-    // "pad:left_stick"); where it is kept is the game's
+    // "pad:left_stick"); options::save keeps them, a game with its own file may too
     TAU_ENGINE_API std::string save_bindings();
     // replaces what it names; unknown actions or bindings warn and are skipped (an action with none left keeps its
     // own; an empty list unbinds); false: not readable at all

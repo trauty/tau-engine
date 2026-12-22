@@ -293,7 +293,7 @@ int main(int argc, char** argv)
 
     // the editor keeps its state in its own engine folder
     const std::string user_dir = tau::editor::project_manager::user_dir();
-    tau::vfs::mount("user://", user_dir);
+    tau::vfs::mount("host://", user_dir);
 
     if (!tau::engine::init({.name = "tau-editor",
                             .custom_title_bar = !tau::editor::settings::system_title_bar(),

@@ -3,15 +3,34 @@
 #include "tau/engine.h"
 #include "tau/game_library.h"
 #include "tau/log.h"
+#include "tau/options.h"
 #include "tau/project.h"
 #include "tau/reflection.h"
 #include "tau/render/classes.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/scene_internal.h"
+#include "tau/vfs.h"
 #include "tau/world.h"
 
 #include <SDL3/SDL_main.h>
 #include <chrono>
+#include <filesystem>
+
+namespace
+{
+    void mount_user_folder(const tau::project_t& project, const std::string& given)
+    {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        fs::path dir = fs::absolute(given, ec);
+        if (given.empty())
+        {
+            dir = project.cooked_assets_dir / "runner-user";
+            fs::remove_all(dir, ec);
+        }
+        tau::vfs::mount("user://", dir.generic_string() + "/");
+    }
+} // namespace
 
 // tau-runtime's sequence for a project with a game library, plus the runner's hooks
 int main(int argc, char* argv[])
@@ -41,6 +60,7 @@ int main(int argc, char* argv[])
     }
     // engine:// stays on the engine's own tree, mounted by engine::init()
     tau::project::mount(project);
+    mount_user_folder(project, options.user_dir);
     // the project's class passes, then every kernel built once
     tau::renderer::classes::load();
     tau::renderer::pipelines::freeze();
@@ -56,6 +76,7 @@ int main(int argc, char* argv[])
 
     // game types first, else its components are dropped
     tau::reflection::build();
+    tau::options::load();
 
     const std::string scene_path =
         tau::project::asset_path(options.scene.empty() ? project.settings.startup_scene : options.scene);

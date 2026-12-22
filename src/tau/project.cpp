@@ -323,6 +323,7 @@ namespace tau
         {
             const std::filesystem::path game = project.cooked_assets_dir / vfs::GAME_NS;
             vfs::mount(vfs::asset_prefix(vfs::GAME_NS), game.generic_string() + "/");
+            vfs::mount("user://", (project.cooked_assets_dir / USER_FOLDER).generic_string() + "/");
 
             // stale game:// entries from another project
             for (const auto& [path, guid] : assets::locations(vfs::asset_prefix(vfs::GAME_NS)))

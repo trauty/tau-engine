@@ -1,8 +1,11 @@
 #include "input.h"
 
+#include "tau/components/reflect.h"
 #include "tau/log.h"
 #include "tau/modules.h"
 #include "tau/os.h"
+#include "tau/reflection.h"
+#include "tau/reflection_json.h"
 #include "tau/render/frame.h"
 #include "tau/window.h"
 #include "tau/world.h"
@@ -108,7 +111,8 @@ namespace tau::input
         };
 
         pads_t g_pads;
-        settings_t g_settings;
+        input_settings_t g_settings;
+        input_settings_t g_default_settings;
         device_e g_device = device_e::KEYBOARD_MOUSE;
 
         // the game's wish against who has the input
@@ -844,13 +848,26 @@ namespace tau::input
 
     bool is_enabled(action_set_t set) { return registry().sets[set_slot(set)].on; }
 
-    const settings_t& settings() { return g_settings; }
+    const input_settings_t& settings() { return g_settings; }
 
-    void set_settings(const settings_t& settings)
+    void set_settings(const input_settings_t& settings)
     {
         if (settings == g_settings) { return; }
         g_settings = settings;
         g_pads.stale = true;
+    }
+
+    const input_settings_t& default_settings() { return g_default_settings; }
+
+    void set_default_settings(const input_settings_t& defaults)
+    {
+        if (defaults == g_default_settings) { return; }
+        input_settings_t next = defaults;
+        const nlohmann::json changed =
+            reflection_json::diff(reflection::cref_of(g_settings), reflection::cref_of(g_default_settings));
+        reflection_json::apply(reflection::ref_of(next), changed);
+        g_default_settings = defaults;
+        set_settings(next);
     }
 
     device_e last_device() { return g_device; }
@@ -908,6 +925,13 @@ namespace tau::input
         actions_t& a = registry();
         std::erase_if(a.overrides, [action](const override_t& o) { return o.id == action.id; });
         if (action_entry_t* e = find_id(a.entries, action.id)) { e->bindings = e->defaults; }
+    }
+
+    void reset_bindings()
+    {
+        actions_t& a = registry();
+        a.overrides.clear();
+        for (action_entry_t& e : a.entries) { e.bindings = e.defaults; }
     }
 
     std::string save_bindings()
@@ -1333,3 +1357,21 @@ namespace tau::input
         bool locked() { return g_cursor.relative; }
     } // namespace detail
 } // namespace tau::input
+
+namespace tau::reflection
+{
+    void reflect_input(types_t& types)
+    {
+        using shape_t = input::stick_shape_t;
+        structure<shape_t>(types, label("Stick"))
+            .field<&shape_t::dead_zone>(range(0.0, 0.9), tooltip("How far a stick moves before it counts"))
+            .field<&shape_t::full>(range(0.1, 1.0), tooltip("Where it counts as pushed all the way"))
+            .field<&shape_t::curve>(range(0.25, 4.0), tooltip("Above 1: finer around the middle"));
+        using input_t = input::input_settings_t;
+        structure<input_t>(types, label("Input"))
+            .field<&input_t::mouse_sensitivity>(min(0.0))
+            .field<&input_t::stick_sensitivity>(min(0.0))
+            .field<&input_t::left_stick>()
+            .field<&input_t::right_stick>();
+    }
+} // namespace tau::reflection

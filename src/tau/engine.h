@@ -40,7 +40,7 @@ namespace tau::engine
 
     struct engine_config_t
     {
-        // window title, user:// folder
+        // window title, host:// folder (vfs.h)
         std::string name = "tau";
         i32 window_width = 1280;
         i32 window_height = 720;

@@ -72,12 +72,16 @@ namespace tau
     {
         // in the cooked game tree, beside its guid map
         inline constexpr std::string_view RUNTIME_FILE = "project.json";
+        // beside the cooked game tree: the saves and options of runs from the project file, apart from the shipped
+        // game's
+        inline constexpr std::string_view USER_FOLDER = "user";
 
         // the physics layers and the preset table now, the fixed update rate from the next Play
         TAU_ENGINE_API void apply(const project_t& project);
         // what apply last took; the defaults without a project
         TAU_ENGINE_API const project_settings_t& settings();
-        // game:// on the project's cooked tree and its guid map, then apply; engine:// stays on the engine's own tree
+        // game:// on the project's cooked tree and its guid map, user:// on USER_FOLDER, then apply; engine:// stays on
+        // the engine's own tree
         TAU_ENGINE_API void mount(const project_t& project);
         // an asset by guid or path under game://assets/ (a scene, the preset table) -> vfs path
         TAU_ENGINE_API std::string asset_path(std::string_view ref);

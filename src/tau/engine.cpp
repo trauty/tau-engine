@@ -7,6 +7,7 @@
 #include "tau/input.h"
 #include "tau/jobs.h"
 #include "tau/log.h"
+#include "tau/options.h"
 #include "tau/profiling.h"
 #include "tau/reflection.h"
 #include "tau/render/classes.h"
@@ -16,6 +17,7 @@
 #include "tau/rhi/context.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/rhi/renderdoc.h"
+#include "tau/save.h"
 #include "tau/time.h"
 #include "tau/vfs.h"
 #include "tau/window.h"
@@ -80,7 +82,7 @@ namespace tau::engine
 
         // a release build has no console to print to, so without this a crash leaves nothing behind
         // named after the process, as the editor and a game can share a bin directory
-        // read-only bin dir (installed game): user://logs
+        // read-only bin dir (installed game): host://logs
         std::string bin_log_path;
         if (const char* base = SDL_GetBasePath())
         {
@@ -88,14 +90,14 @@ namespace tau::engine
         }
         if (bin_log_path.empty() || !tau::log::to_file(bin_log_path))
         {
-            const std::string user_log_path = tau::vfs::resolve("user://logs/" + config.name + ".log");
-            if (user_log_path.empty() || !tau::log::to_file(user_log_path))
+            const std::string host_log_path = tau::vfs::resolve("host://logs/" + config.name + ".log");
+            if (host_log_path.empty() || !tau::log::to_file(host_log_path))
             {
-                TAU_LOG_WARN("ENGINE", "Could not open a log file at {} or {}", bin_log_path, user_log_path);
+                TAU_LOG_WARN("ENGINE", "Could not open a log file at {} or {}", bin_log_path, host_log_path);
             }
             else if (!bin_log_path.empty())
             {
-                TAU_LOG_INFO("ENGINE", "{} is not writable, logging to {}", bin_log_path, user_log_path);
+                TAU_LOG_INFO("ENGINE", "{} is not writable, logging to {}", bin_log_path, host_log_path);
             }
         }
 
@@ -121,7 +123,7 @@ namespace tau::engine
 
         // before SDL video and the Vulkan instance
         // RenderDoc's layer has no Wayland surface: X11 (XWayland), SDL_VIDEODRIVER still wins
-        if (renderer::renderdoc::init(config.renderdoc, vfs::resolve("user://captures/" + config.name)))
+        if (renderer::renderdoc::init(config.renderdoc, vfs::resolve("host://captures/" + config.name)))
         {
 #ifdef __linux__
             if (!config.headless) { SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11"); }
@@ -272,6 +274,7 @@ namespace tau::engine
         {
             TAU_LOG_INFO("ENGINE", "Waiting for {} running job(s) to finish", tau::jobs::in_flight());
         }
+        tau::save::flush();
         tau::jobs::shutdown();
     }
 
@@ -284,6 +287,7 @@ namespace tau::engine
         vkDeviceWaitIdle(renderer::ctx.device);
 
         active_world.reset();
+        tau::options::detail::shutdown();
         tau::reflection::shutdown();
 
         tau::renderer::frame::reset_assets();

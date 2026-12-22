@@ -89,7 +89,7 @@ namespace tau::renderer
     namespace
     {
         // one for every build: Debug and Release cookers write the same shaders
-        constexpr const char* PIPELINE_CACHE_FILE = "user://pipeline_cache.bin";
+        constexpr const char* PIPELINE_CACHE_FILE = "host://pipeline_cache.bin";
 
         // only save once pipeline creation has gone quiet: a scene load creates dozens in a row
         constexpr std::chrono::seconds PIPELINE_CACHE_SETTLE{2};
@@ -125,7 +125,7 @@ namespace tau::renderer
                    std::memcmp(header.pipelineCacheUUID, props.pipelineCacheUUID, VK_UUID_SIZE) == 0;
         }
 
-        // the physical file behind user://, or empty when there is no per user folder to use
+        // the physical file behind host://, or empty when there is no per user folder to use
         std::filesystem::path pipeline_cache_path()
         {
             const std::string resolved = vfs::resolve(PIPELINE_CACHE_FILE);

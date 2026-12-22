@@ -1257,7 +1257,7 @@ namespace tau::reflection
                           "these");
             static_assert(!NoEntities ||
                               (!std::is_same_v<F, ecs::entity_t> && !std::is_same_v<F, std::vector<ecs::entity_t>>),
-                          "a data asset lives in no world, it cannot name an entity");
+                          "a data asset, a save and options live in no world, they cannot name an entity");
             static_assert((attr_fits<A, F>() && ...),
                           "an attribute the field's type has no use for: a range, min, step, log scale or unit needs a "
                           "number or a vector, a colour a vec3 or vec4, a point a vec3; partial and icon are a type's");
@@ -1427,6 +1427,38 @@ namespace tau::reflection
         }
 
         structure_t& moved_fields(std::span<const field_move_t> moves)
+        {
+            if (m_type) { detail::add_field_moves(*m_types, type_hash<T>(), moves); }
+            return *this;
+        }
+
+      private:
+        types_t* m_types;
+        type_t* m_type;
+    };
+
+    // a struct that lives in no world (a data asset, a save, options): fields as for structure<T>, none names an entity
+    template <typename T>
+    class record_t
+    {
+      public:
+        record_t(types_t& types, type_t* type) : m_types(&types), m_type(type) {}
+
+        template <auto M, typename... A>
+        record_t& field(const A&... attrs)
+        {
+            if (m_type) { detail::add_member<M, true>(*m_types, m_type, attrs...); }
+            return *this;
+        }
+
+        // saved as old_key before: loads as this type, saves as its own key
+        record_t& renamed_from(const char* old_key)
+        {
+            if (m_type) { detail::add_alias(*m_types, old_key, type_key<T>()); }
+            return *this;
+        }
+
+        record_t& moved_fields(std::span<const field_move_t> moves)
         {
             if (m_type) { detail::add_field_moves(*m_types, type_hash<T>(), moves); }
             return *this;

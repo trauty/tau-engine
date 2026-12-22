@@ -233,10 +233,9 @@ and `pad_count()` tells when one was unplugged.
 Rebinding is yours to build; the engine gives the parts:
 `input::actions()` lists every action with its bindings and defaults,
 `first_pressed(world)` captures the next key, button, stick or scroll notch,
-`set_bindings` / `reset_bindings` change them, `save_bindings()` /
-`load_bindings()` turn the changes into text you store where you like, and
-`display_name(binding)` labels a key in the player's keyboard layout and a pad
-button as the player's pad does.
+`set_bindings` / `reset_bindings` change them, and `display_name(binding)`
+labels a key in the player's keyboard layout and a pad button as the player's
+pad does. `options::save()` keeps the changes ("Options" below).
 
 Mouse look holds the pointer: `input::set_cursor(cursor_e::LOCKED)` (or
 `HIDDEN`, `NORMAL`) states what the game wants, and the host applies it while
@@ -291,6 +290,81 @@ goes on there in the frame its wait ends.
 * What a `job` captures is copied and must not point into the world: a cancelled
   coroutine's job still runs to its end. An asset only a coroutine holds needs an
   `assets::pin` to stay loaded across a scene change.
+
+### Save data
+
+A save is a struct of your own. Register it with a version, then store and load
+it under a slot name:
+
+```cpp
+#include "tau/save.h"
+
+struct progress_t { std::string level; float best = 0.0f; std::vector<std::string> items; };
+
+TAU_REFLECT()
+{
+    save_type<progress_t>(types, version(1))
+        .field<&progress_t::level>().field<&progress_t::best>().field<&progress_t::items>();
+}
+
+tau::save::store("slot-1", progress);                // returns at once, a worker writes the file
+if (ok(tau::save::load("slot-1", progress))) { /* ... */ }
+for (const tau::save::slot_t& slot : tau::save::slots()) { /* name, time, size: a load menu */ }
+```
+
+* **A crash or power cut never costs a save**: the new file is on the disk before
+  it replaces the old one, which stays beside it as `.bak`. `load` falls back to
+  that and says `BACKUP`; its other answers are `LOADED`, `MISSING`, `DAMAGED` and
+  `NEWER` (a later version of the game wrote it). Unless it loaded, your value is
+  untouched.
+* **Changing the struct**: a new field gets its default from an old save, a dropped
+  one is ignored, a renamed one keeps loading with `id("old_name")`. For anything
+  else raise the version and add `migration<&fn>`: `void fn(nlohmann::json&
+  fields, u32 from)` changes the saved fields before they are read.
+* **Knowing when it is written**: `store` returns a `write_t`, and `state(write)`
+  is `PENDING`, `DONE` or `FAILED` (a full disk). `busy()` drives a "saving" icon.
+  A load right after a store already sees it.
+* No entity fields: a save lives in no world. Keep an entity's guid instead.
+* **Your own format**: `write_file("user://my.dat", bytes)`, `read_file` and
+  `read_backup` give any bytes the same safety; `encode` / `decode` turn a
+  `save_type` into text and back.
+
+`user://` is the game's own folder: in the player's home for a shipped game, in the
+project's `.tau/user` when it runs from the project (the editor, `tau-runtime`), so
+testing never touches your own saves of the shipped game. A `tau-runner` run
+starts with an empty one; `--user-dir=PATH` names a folder to keep.
+
+### Options
+
+What the player sets goes into one file, `user://options.json`: the graphics
+settings, the changed bindings, the input settings and structs of your own.
+
+```cpp
+#include "tau/options.h"
+
+struct view_options_t { float fov = 65.0f; bool head_bob = true; };
+
+TAU_REFLECT()
+{
+    options_type<view_options_t>(types)
+        .field<&view_options_t::fov>(range(40.0, 110.0)).field<&view_options_t::head_bob>();
+}
+
+camera.fov_deg = tau::options::get<view_options_t>().fov;   // a few ns, read it where you need it
+
+view_options_t o = tau::options::get<view_options_t>();     // your menu
+o.fov = 90.0f;
+tau::options::set(o);                                       // at once, held to the field's range
+tau::options::save();                                       // when the menu closes: writes only a change
+```
+
+The file is loaded before the first frame. It holds only what differs from the
+defaults, so a default you change later reaches every player who never touched
+it. Defaults of your own for the engine's input settings go in through
+`input::set_default_settings` in `TAU_ON_PLAY`.
+
+In the editor every Play starts from the file, as the game does: what was not
+saved is gone. The graphics stay the editor's own there.
 
 ### Cameras
 
@@ -521,9 +595,10 @@ settings::select_preset("medium");             // drops the user's values of fie
 auto value = settings::get();
 value.renderer.vsync = false;
 settings::set(value);                           // the user layer: the minimal difference from the preset
-std::string text = settings::save_user();       // {"preset": ..., "values": {...}}: the game picks the file
-settings::load_user(text);
+tau::options::save();                           // keeps them ("Options" above)
 ```
+
+`settings::save_user()` / `load_user(text)` give the same layer as text, for a game with a file of its own.
 
 A switch at runtime compiles nothing (every kernel is built before the first frame); what the old settings
 needed is freed 8 frames after the settings stop changing, so memory matches a start with the new ones.

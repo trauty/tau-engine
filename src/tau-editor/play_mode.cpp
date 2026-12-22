@@ -5,6 +5,7 @@
 #include "tau-editor/events.h"
 #include "tau-editor/prefab_stage.h"
 #include "tau/asset.h"
+#include "tau/options.h"
 #include "tau/scene_internal.h"
 #include "tau/snapshot.h"
 #include "tau/systems/guid.h"
@@ -26,6 +27,8 @@ namespace tau::editor::play_mode
 
             g_backup = snapshot::capture(world);
             g_backup_path = scene::path(world, scene::active(world));
+            // as the game starts; the graphics stay the editor's
+            options::load(options::graphics_e::HOST);
             world.begin_play();
             ctx.mode = editor_mode_e::PLAY;
         }
