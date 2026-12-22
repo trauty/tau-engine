@@ -251,6 +251,7 @@ namespace tau::engine
             tau::assets::update();
 
             tau::cpu_timers::set(stage_e::FIXED);
+            tau::ui::detail::take_input(*active_world, static_cast<f32>(tau::time::get_dt()));
             active_world->advance(tau::time::get_dt());
 
             tau::cpu_timers::set(stage_e::UI);

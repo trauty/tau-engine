@@ -77,6 +77,11 @@ namespace tau::input
             std::array<u64, DOWN_COUNT> released_at{};
             // how many hold it (one per pad)
             std::array<u8, DOWN_COUNT> held{};
+            // the press the UI took
+            std::array<u64, MOUSE_COUNT> taken{};
+            // a modal document has the input, up to here before it had
+            bool modal = false;
+            mark_t modal_end;
             vec2 raw_mouse;
             vec2 view_offset;
             vec2 view_size;
@@ -122,6 +127,9 @@ namespace tau::input
             bool window_focus = true;
             bool view_focus = true;
             bool host_capture = false;
+            // a modal document's, over the game's wish
+            bool ui_free = false;
+            bool ui_hidden = false;
             // what the window has now
             bool relative = false;
             bool hidden = false;
@@ -134,8 +142,11 @@ namespace tau::input
             SDL_Window* window = window::handle();
             if (!window) { return; }
             const bool focus = g_cursor.window_focus && g_cursor.view_focus;
-            const bool relative = g_cursor.host_capture || (focus && g_cursor.wish == cursor_e::LOCKED);
-            const bool hidden = !relative && focus && g_cursor.wish == cursor_e::HIDDEN;
+            const cursor_e wish = !g_cursor.ui_free    ? g_cursor.wish
+                                  : g_cursor.ui_hidden ? cursor_e::HIDDEN
+                                                       : cursor_e::NORMAL;
+            const bool relative = g_cursor.host_capture || (focus && wish == cursor_e::LOCKED);
+            const bool hidden = !relative && focus && wish == cursor_e::HIDDEN;
             if (relative != g_cursor.relative)
             {
                 SDL_SetWindowRelativeMouseMode(window, relative);
@@ -614,9 +625,19 @@ namespace tau::input
             const action_entry_t* e = find_action(action);
             if (!e) { return {}; }
             const set_entry_t& set = registry().sets[e->set_slot];
-            if (!set.on) { return {}; }
+            const bool ui = set.id == UI_ACTIONS.id;
+            if (!set.on || (g_state.modal && !ui)) { return {}; }
             const mark_t& window = world_access_t::in_fixed_step(world) ? g_state.step.start : g_state.frame.start;
-            return {e, set.since.event > window.event ? &set.since : &window, set.since.event};
+            const mark_t& since = !ui && g_state.modal_end.event > set.since.event ? g_state.modal_end : set.since;
+            return {e, since.event > window.event ? &since : &window, since.event};
+        }
+
+        // the UI has not taken its press
+        bool counts(u32 index)
+        {
+            const u32 button = index - MOUSE_BASE;
+            return button >= MOUSE_COUNT || g_state.taken[button] == 0 ||
+                   g_state.taken[button] != g_state.pressed_at[index];
         }
 
         // since the mark, + right / + up
@@ -655,7 +676,8 @@ namespace tau::input
                 return {b.scale.x * axis(b.code * 2u), b.scale.y * axis(b.code * 2u + 1u)};
             }
             if (b.source == source_e::PAD_AXIS) { return b.scale * axis(b.code); }
-            return g_state.held[down_range(action_kind_e::AXIS, b).first] > 0 ? b.scale : vec2{};
+            const u32 index = down_range(action_kind_e::AXIS, b).first;
+            return g_state.held[index] > 0 && counts(index) ? b.scale : vec2{};
         }
 
         bool on_stick(const binding_t& b)
@@ -787,7 +809,7 @@ namespace tau::input
             const down_range_t r = down_range(p.action->kind, b);
             for (u32 i = r.first; i < r.first + r.count; i++)
             {
-                if (g_state.pressed_at[i] > p.start->event) { return true; }
+                if (g_state.pressed_at[i] > p.start->event && counts(i)) { return true; }
             }
         }
         return false;
@@ -808,7 +830,7 @@ namespace tau::input
             const down_range_t r = down_range(p.action->kind, b);
             for (u32 i = r.first; i < r.first + r.count; i++)
             {
-                if (g_state.held[i] > 0 && g_state.pressed_at[i] > since) { return true; }
+                if (g_state.held[i] > 0 && g_state.pressed_at[i] > since && counts(i)) { return true; }
             }
         }
         return false;
@@ -829,7 +851,10 @@ namespace tau::input
             const down_range_t r = down_range(p.action->kind, b);
             for (u32 i = r.first; i < r.first + r.count; i++)
             {
-                if (g_state.released_at[i] > p.start->event && g_state.pressed_at[i] > since) { return true; }
+                if (g_state.released_at[i] > p.start->event && g_state.pressed_at[i] > since && counts(i))
+                {
+                    return true;
+                }
             }
         }
         return false;
@@ -1309,6 +1334,33 @@ namespace tau::input
             }
         }
 
+        void set_ui(bool modal, bool hidden)
+        {
+            if (g_state.modal && !modal) { g_state.modal_end = g_state.frame.start; }
+            g_state.modal = modal;
+            if (g_cursor.ui_free == modal && g_cursor.ui_hidden == hidden) { return; }
+            g_cursor.ui_free = modal;
+            g_cursor.ui_hidden = hidden;
+            apply_cursor();
+        }
+
+        bool ui_modal() { return g_state.modal; }
+
+        void take_buttons()
+        {
+            for (u32 i = 0; i < MOUSE_COUNT; i++)
+            {
+                const u64 at = g_state.pressed_at[MOUSE_BASE + i];
+                if (at > g_state.frame.start.event) { g_state.taken[i] = at; }
+            }
+        }
+
+        void take_scroll()
+        {
+            g_state.frame.start.scroll = g_state.now.scroll;
+            g_state.step.start.scroll = g_state.now.scroll;
+        }
+
         void end_step() { g_state.step = {g_state.now, std::nullopt}; }
 
         void begin_play()
@@ -1325,12 +1377,15 @@ namespace tau::input
                 g_cursor.window_focus = (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
             }
             g_cursor.wish = cursor_e::NORMAL;
+            set_ui(false, false);
+            g_state.modal_end = {};
             apply_cursor();
         }
 
         void end_play()
         {
             g_cursor.wish = cursor_e::NORMAL;
+            set_ui(false, false);
             apply_cursor();
             stop_rumble();
         }

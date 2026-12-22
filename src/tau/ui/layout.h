@@ -17,6 +17,8 @@ namespace tau::ui::detail
         bool hidden = false;
         // its own content's height comes from its width
         bool wraps = false;
+        // its children keep their sizes along the stack
+        bool scrolls = false;
         stack_e stack = stack_e::COLUMN;
         justify_e justify = justify_e::START;
         align_e align = align_e::START;
@@ -38,11 +40,13 @@ namespace tau::ui::detail
         vec2 extent;
         // as large as its content asks for
         vec2 fit;
+        // of its children along the stack, with their gaps
+        f32 length = 0.0f;
     };
 
     // the content's height at a width
     using height_fn = f32 (*)(void* user, u32 item, f32 width);
 
-    // the first item gets the whole extent as its room
-    void layout(std::span<layout_item_t> items, vec2 extent, height_fn height, void* user);
+    // the root and what is below it, in a room at 0, 0
+    void layout(std::span<layout_item_t> items, u32 root, vec2 extent, height_fn height, void* user);
 } // namespace tau::ui::detail

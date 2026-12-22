@@ -93,7 +93,7 @@ namespace tau::ui::detail
                            });
 
                 // too narrow a row: its AUTO widths give way, their texts wrap
-                if (a == 0 && taken > room && yielding > 0.0f)
+                if (a == 0 && taken > room && yielding > 0.0f && !items[index].scrolls)
                 {
                     const f32 keep = std::max(1.0f - (taken - room) / yielding, 0.0f);
                     each_child(index,
@@ -174,7 +174,8 @@ namespace tau::ui::detail
                 f32 used = gaps;
                 each_child(index, [&](const layout_item_t& child) { used += child.extent[a]; });
 
-                const f32 left = room - used;
+                items[index].length = used;
+                const f32 left = it.scrolls ? std::max(room - used, 0.0f) : room - used;
                 f32 pen = start;
                 f32 gap = it.gap;
                 switch (it.justify)
@@ -196,11 +197,11 @@ namespace tau::ui::detail
         };
     } // namespace
 
-    void layout(std::span<layout_item_t> items, vec2 extent, height_fn height, void* user)
+    void layout(std::span<layout_item_t> items, u32 first, vec2 extent, height_fn height, void* user)
     {
-        if (items.empty()) { return; }
-        const u32 count = static_cast<u32>(items.size());
-        for (u32 i = 0; i < count; i++)
+        if (first >= items.size()) { return; }
+        const u32 end = items[first].end;
+        for (u32 i = first; i < end; i++)
         {
             if (!items[i].hidden) { continue; }
             // skipped as a whole: nothing below it is looked at
@@ -210,14 +211,14 @@ namespace tau::ui::detail
         for (i32 a = 0; a < 2; a++)
         {
             const axis_t axis{items, a};
-            for (u32 i = count; i-- > 0;)
+            for (u32 i = end; i-- > first;)
             {
                 if (!items[i].hidden) { axis.fit(i, height, user); }
             }
-            layout_item_t& root = items[0];
+            layout_item_t& root = items[first];
             root.extent[a] = axis.size_in(root, extent[a], false);
             root.at[a] = (extent[a] - root.extent[a]) * root.anchor[a] + root.offset[a];
-            for (u32 i = 0; i < count; i++)
+            for (u32 i = first; i < end; i++)
             {
                 if (!items[i].hidden) { axis.place(i); }
             }

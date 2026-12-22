@@ -12,6 +12,7 @@ namespace tau::reflection
         using namespace ui;
 
         bool sized(const length_t& l) { return l.unit != unit_e::AUTO; }
+        bool slides(const content_t& c) { return c.control == control_e::SLIDER; }
     } // namespace
 
     void reflect_ui(types_t& types)
@@ -48,6 +49,17 @@ namespace tau::reflection
             .value<text_side_e::CENTER>(label("Center"))
             .value<text_side_e::BOTTOM>(label("Bottom"));
 
+        enumeration<control_e>(types)
+            .value<control_e::NONE>(label("None"))
+            .value<control_e::BUTTON>(label("Button"))
+            .value<control_e::TOGGLE>(label("Toggle"), tooltip("A click takes its value to the other end of its range"))
+            .value<control_e::SLIDER>(label("Slider"), tooltip("Its value by dragging, or by left and right"))
+            .value<control_e::CHOICE>(label("Choice"), tooltip("One of its items; a click opens its list, without one "
+                                                               "it takes the next"))
+            .value<control_e::HANDLE>(label("Handle"), tooltip("In a slider: lies at the value"))
+            .value<control_e::LIST>(label("List"), tooltip("In a choice: over everything while it is open, its first "
+                                                           "child once for each item"));
+
         structure<length_t>(types).field<&length_t::unit>().field<&length_t::value>(
             visible_if<&sized>, tooltip("Pixels, percent, or the share of what is left"));
 
@@ -65,7 +77,9 @@ namespace tau::reflection
             .field<&layout_style_t::anchor>(tooltip("In an overlay: 0, 0 is the left top corner, 1, 1 the right bottom "
                                                     "one, 0.5, 0.5 the middle"))
             .field<&layout_style_t::offset>(units::PIXELS, step(0.5), tooltip("In an overlay: from its anchor"))
-            .field<&layout_style_t::clip>(tooltip("What is below it ends at its inside"));
+            .field<&layout_style_t::clip>(tooltip("What is below it ends at its inside"))
+            .field<&layout_style_t::scroll>(tooltip("What is longer than its inside along the stack is moved by the "
+                                                    "wheel, the bar and the focus"));
 
         structure<box_style_t>(types)
             .partial<&box_style_t::set>()
@@ -80,7 +94,10 @@ namespace tau::reflection
             .field<&box_style_t::image_color>(color, range(0.0, 1.0), tooltip("Multiplies the image"))
             .field<&box_style_t::image_fit>()
             .field<&box_style_t::fill_color>(color, range(0.0, 1.0),
-                                             tooltip("Over the box from the left as far as the value: a progress bar"));
+                                             tooltip("Over the box from the left as far as the value: a progress bar"))
+            .field<&box_style_t::bar_color>(color, range(0.0, 1.0),
+                                            tooltip("The scroll bar, seen while not all of it is"))
+            .field<&box_style_t::bar_width>(min(0.0), units::PIXELS, step(0.25));
 
         structure<text_style_t>(types)
             .partial<&text_style_t::set>()
@@ -117,8 +134,14 @@ namespace tau::reflection
             .partial<&content_t::set>()
             .field<&content_t::text>()
             .field<&content_t::image>()
-            .field<&content_t::value>(range(0.0, 1.0), tooltip("How far the fill reaches"))
-            .field<&content_t::visible>(tooltip("Off: it takes no room either"));
+            .field<&content_t::value>(tooltip("Within its range: how far the fill reaches, what a control changes"))
+            .field<&content_t::visible>(tooltip("Off: it takes no room either"))
+            .field<&content_t::control>(tooltip("What the player can do with it"))
+            .field<&content_t::enabled>(tooltip("Off: it and all below it do nothing"))
+            .field<&content_t::range>(tooltip("What the value goes from and to"))
+            .field<&content_t::step>(visible_if<&slides>, min(0.0), tooltip("Its values lie this far apart; 0: any"))
+            .field<&content_t::items>(tooltip("Its first child once for each, as that one's text; a choice's options"))
+            .field<&content_t::pointer>(tooltip("Off: the pointer goes through it and all below it"));
 
         structure<override_t>(types)
             .field<&override_t::element>(tooltip("Its name in the document, \"row/label\" for one within another "
@@ -138,11 +161,18 @@ namespace tau::reflection
 
         data_type<ui_style_t>(types, icon("ui_style"), tooltip("Values UI elements share"))
             .field<&ui_style_t::base>(tooltip("What this one does not set comes from there"))
-            .field<&ui_style_t::style>(label("Values"));
+            .field<&ui_style_t::style>(label("Values"))
+            .field<&ui_style_t::on>(tooltip("Over the values while the control is on: a toggle, an open choice, the "
+                                            "picked item. An element takes the states of the control it lies in"))
+            .field<&ui_style_t::focused>(tooltip("Under the pointer, or where the keys or the pad are"))
+            .field<&ui_style_t::pressed>()
+            .field<&ui_style_t::disabled>();
         data_type<ui_document_t>(types, icon("ui_document"), tooltip("Text, boxes and images over the view"))
             .field<&ui_document_t::reference>(min(1.0), units::PIXELS, step(1.0),
                                               tooltip("Its lengths are pixels of an output this large, others scale "
                                                       "them"))
+            .field<&ui_document_t::modal>(tooltip("While it is shown it alone has the input: the pointer is free, the "
+                                                  "game's actions and documents below it see nothing"))
             .field<&ui_document_t::root>(tooltip("Fills the output where its size is auto"));
 
         component<ui_screen_t>(types, icon("ui_screen"), tooltip("Shows a UI document over the view in Play"))

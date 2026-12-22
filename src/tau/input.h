@@ -243,6 +243,9 @@ namespace tau::input
         constexpr explicit action_set_t(std::string_view name) : id(hash_string(name)) {}
         bool operator==(const action_set_t&) const = default;
     };
+    // the engine's own for UI documents: ui_confirm, ui_back, ui_left, ui_right, ui_up, ui_down, rebound like any. The
+    // only set a modal document leaves on: a game's own menu actions belong in it too
+    inline constexpr action_set_t UI_ACTIONS{"ui"};
 
     // TAU_ACTION's options, in this order: TAU_ACTION(move, AXIS_2D, .bindings = {{key_e::W, {0, 1}}, ...,
     // stick_e::LEFT})
@@ -438,6 +441,14 @@ namespace tau::input
         void end_step();
         void begin_play();
         void end_play();
+
+        // before a frame's systems. modal: a document has the input, the pointer is free (hidden: the keys or the pad
+        // move through it), only UI_ACTIONS are polled; off again: from now, as a set
+        void set_ui(bool modal, bool hidden);
+        TAU_ENGINE_API bool ui_modal();
+        // the UI took the mouse buttons' presses / the wheel's motion of this frame, actions do not see them
+        void take_buttons();
+        void take_scroll();
 
         // the editor: where the game view sits in the window; size 0: the whole window
         TAU_ENGINE_API void set_view_rect(vec2 offset, vec2 size);

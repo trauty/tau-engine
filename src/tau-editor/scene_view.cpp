@@ -642,7 +642,9 @@ namespace tau::editor::scene_view
 
     void update(const editor_context_t& ctx)
     {
-        if (ctx.mode == editor_mode_e::PLAY && g_game_focus && input::key_pressed(input::key_e::ESCAPE))
+        // a menu's own back; the pointer is free then, a click outside takes the input
+        if (ctx.mode == editor_mode_e::PLAY && g_game_focus && input::key_pressed(input::key_e::ESCAPE) &&
+            !input::detail::ui_modal())
         {
             set_game_focus(false);
         }

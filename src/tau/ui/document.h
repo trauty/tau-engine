@@ -11,6 +11,8 @@
 #include "tau/ui/text.h"
 
 #include <fmt/format.h>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -96,6 +98,25 @@ namespace tau::ui
         BOTTOM,
     };
 
+    // what the player can do with an element
+    enum class control_e : u8
+    {
+        NONE,
+        // clicked()
+        BUTTON,
+        // a click takes its value to the other end of its range
+        TOGGLE,
+        // its value by dragging, or by left and right
+        SLIDER,
+        // its value is the place of one of its items, that one's text its own. A click opens its LIST, without one it
+        // takes the next
+        CHOICE,
+        // in a SLIDER: lies at the value
+        HANDLE,
+        // in a CHOICE: over everything while it is open, its first child once for each item
+        LIST,
+    };
+
     // a style's four groups: each knows which of its values are set (reflection's partial structs), the others come
     // from the style below it. Lengths are pixels at the document's reference size, colours sRGB with straight alpha
 
@@ -118,6 +139,8 @@ namespace tau::ui
         vec2 offset;
         // what is below it ends at its inside
         bool clip = false;
+        // what is longer than its inside along the stack is moved by the wheel, the bar and the focus; clips too
+        bool scroll = false;
     };
 
     struct box_style_t
@@ -136,6 +159,9 @@ namespace tau::ui
         fit_e image_fit = fit_e::STRETCH;
         // over the box from the left as far as the content's value: a progress bar
         vec4 fill_color;
+        // where a scrolling element is, along its far edge while not all of it is seen
+        vec4 bar_color;
+        f32 bar_width = 6.0f;
     };
 
     // what an element does not set it takes from its parent
@@ -183,10 +209,20 @@ namespace tau::ui
         reflection::set_fields_t set;
         std::string text;
         asset_t<texture_t> image;
-        // 0 .. 1
         f32 value = 0.0f;
         // off: it takes no room either
         bool visible = true;
+        control_e control = control_e::NONE;
+        // off: it and all below it do nothing and take their styles' disabled values
+        bool enabled = true;
+        // what value goes from and to
+        vec2 range = {0.0f, 1.0f};
+        // a slider's values lie this far apart; 0: any
+        f32 step = 0.0f;
+        // its first child once for each, as that one's text: a list
+        std::vector<std::string> items;
+        // off: the pointer goes through it and all below it
+        bool pointer = true;
     };
 
     // changes to an element of a document used in another one
@@ -221,12 +257,23 @@ namespace tau
     {
         data_ref_t<ui_style_t> base;
         ui::style_t style;
+        // over it by what the control is, later ones over earlier ones; an element takes those of the control it is or
+        // lies in
+        // a toggle's value is, a choice is open, an item is the picked one
+        ui::style_t on;
+        // under the pointer, or where the keys or the pad are
+        ui::style_t focused;
+        ui::style_t pressed;
+        ui::style_t disabled;
     };
 
     struct ui_document_t
     {
         // its lengths are pixels of an output this large; another output scales them all, by the side that fits less
         vec2 reference = {1920.0f, 1080.0f};
+        // while it is shown it alone has the input: the pointer is free, the keys and the pad move its focus, the
+        // game's actions see nothing (except those of input::UI_ACTIONS) and documents below it do not either
+        bool modal = false;
         // fills the output where its size is AUTO
         ui::element_t root;
     };
@@ -251,7 +298,26 @@ namespace tau::ui
         constexpr name_t(const char* name) : name_t(std::string_view(name)) {}
         constexpr name_t(std::string_view name) : text(name), hash(hash_string(name)) {}
         constexpr name_t(const std::string& name) : name_t(std::string_view(name)) {}
+        constexpr name_t(std::string_view name, u32 path) : text(name), hash(path) {}
     };
+
+    // in a list's item, as in a document of its own: item("levels", 3) is "levels/3", item("levels", 3, "time") is
+    // "levels/3/time"
+    constexpr name_t item(const name_t& list, u32 index, std::string_view element = {})
+    {
+        u32 hash = list.hash;
+        const auto add = [&hash](char c) { hash = (hash ^ static_cast<u8>(c)) * 16777619u; };
+        add('/');
+        u32 unit = 1;
+        while (index / unit >= 10) { unit *= 10; }
+        for (; unit > 0; unit /= 10) { add(static_cast<char>('0' + index / unit % 10)); }
+        if (!element.empty())
+        {
+            add('/');
+            for (const char c : element) { add(c); }
+        }
+        return {list.text, hash};
+    }
 
     // shown until close() or the end of Play, higher layers over lower ones. Seen once all it needs has loaded
     TAU_ENGINE_API instance_t open(data_ref_t<ui_document_t> document, i32 layer = 0);
@@ -274,7 +340,53 @@ namespace tau::ui
     TAU_ENGINE_API void set_visible(instance_t instance, const name_t& element, bool visible);
     // over its own style; none: without one again
     TAU_ENGINE_API void set_style(instance_t instance, const name_t& element, data_ref_t<ui_style_t> style);
+    TAU_ENGINE_API void set_enabled(instance_t instance, const name_t& element, bool enabled);
+    // a list's or a CHOICE's
+    TAU_ENGINE_API void set_items(instance_t instance, const name_t& element, std::span<const std::string_view> items);
+    TAU_ENGINE_API void set_items(instance_t instance, const name_t& element, std::span<const std::string> items);
     TAU_ENGINE_API void reset(instance_t instance, const name_t& element);
+
+    // what the player did this frame, polled in UPDATE or LATE (a paused world has no FIXED steps)
+
+    // let go over it, or confirmed by a key or the pad; a TOGGLE and a CHOICE too
+    TAU_ENGINE_API bool clicked(instance_t instance, const name_t& element);
+    // which item of a list was clicked
+    TAU_ENGINE_API std::optional<u32> clicked_item(instance_t instance, const name_t& list);
+    // its value, by the player: set_value() does not count
+    TAU_ENGINE_API bool changed(instance_t instance, const name_t& element);
+    TAU_ENGINE_API f32 value(instance_t instance, const name_t& element);
+    // back was pressed (Escape, B) and nothing in the document took it; what it does is the game's
+    TAU_ENGINE_API bool back(instance_t instance);
+    // where the keys and the pad are; the first control until one had it
+    TAU_ENGINE_API void focus(instance_t instance, const name_t& element);
+    // seen on it: by the keys, the pad or the pointer
+    TAU_ENGINE_API bool focused(instance_t instance, const name_t& element);
+    // over a document's box or control: its clicks and scrolls do not reach the game's actions
+    TAU_ENGINE_API bool pointer_over();
+
+    // a setting's control: shows value, takes the player's; true: value changed. A bool, a number, or an enum or index
+    // for a CHOICE
+    template <typename T>
+        requires(std::is_arithmetic_v<T> || std::is_enum_v<T>)
+    bool edit(instance_t instance, const name_t& element, T& value)
+    {
+        if (!changed(instance, element))
+        {
+            set_value(instance, element, static_cast<f32>(value));
+            return false;
+        }
+        const f32 now = ui::value(instance, element);
+        T next;
+        if constexpr (std::is_same_v<T, bool>) { next = now != 0.0f; }
+        else if constexpr (std::is_floating_point_v<T>) { next = static_cast<T>(now); }
+        else
+        {
+            next = static_cast<T>(static_cast<i64>(now + (now < 0.0f ? -0.5f : 0.5f)));
+        }
+        const bool differs = next != value;
+        value = next;
+        return differs;
+    }
 
     // set_text(hud, "speed", "{:.1f} m/s", speed), without an allocation
     template <typename... A>

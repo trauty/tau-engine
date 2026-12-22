@@ -530,6 +530,47 @@ ui::reset(hud, "timer");                                             // the docu
   or a size lays the document out again, about 10 us for 100 elements.
 * `ui::rect_of(hud, "timer")` is where it was last drawn, in the output's pixels.
 
+#### Menus
+
+An element's **Control** says what the player can do with it, by mouse, keyboard and pad:
+
+| Control | |
+|---|---|
+| `BUTTON` | `ui::clicked` |
+| `TOGGLE` | a click takes its value to the other end of its `range` |
+| `SLIDER` | dragged, or moved by left and right; a child with the control `HANDLE` lies at the value |
+| `CHOICE` | one of its `items`. A child with the control `LIST` opens over everything, its first child once for each item; without one a click takes the next |
+
+A document that is **Modal** has the input to itself while it is shown: the pointer is
+free, the keys and the pad move its focus, and the game's actions see nothing, so a pause
+menu needs no code for that. Others (a HUD) are for a free pointer only; a click on one of
+their boxes does not reach the game.
+
+```cpp
+// in UPDATE or LATE: a paused world has no FIXED steps
+if (ui::clicked(menu, "play") || ui::back(menu)) { ui::close(menu); }  // back: Escape, B
+
+changed |= ui::edit(menu, "fov", options.fov);                         // shows the value, takes the player's
+changed |= ui::edit(menu, "invert_y", options.invert_y);
+changed |= ui::edit(menu, "quality", options.quality);                 // an enum or an index: a CHOICE
+
+ui::set_items(menu, "levels", names);                                  // the first child once for each
+for (u32 i = 0; i < names.size(); i++) { ui::set_text(menu, ui::item("levels", i, "time"), "{:.2f}", best[i]); }
+if (const auto level = ui::clicked_item(menu, "levels")) { load(*level); }
+```
+
+* **States**: a style has values for a control that is `on`, `focused`, `pressed` or
+  `disabled`, over its others. Elements in a control take its states too: the mark in a
+  toggle, the text of a button.
+* **One focus** for all devices: the control under the pointer, or the one the keys or the
+  pad are on. They go to the nearest one that way, and around at the end.
+* **Scrolling**: `layout.scroll` in a column or row, by the wheel, its bar (`bar_color`)
+  and the focus. A list of 1000 rows costs what is seen of it.
+* **Its actions** are `ui_confirm`, `ui_back`, `ui_left`, `ui_right`, `ui_up` and `ui_down`
+  in the set `input::UI_ACTIONS`, rebound like any other. A game's own menu actions belong
+  in that set too; switch it off while a menu waits for a key to bind.
+* An element with `pointer` off lets the pointer through: a frame or a vignette over a menu.
+
 ### Cameras
 
 The main view shows the camera with the highest `priority` (a tie warns and
