@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tau/defines.h"
+#include "tau/hash.h"
 #include "tau/math.h"
 
 #include <optional>
@@ -14,6 +15,7 @@ union SDL_Event;
 namespace tau { struct world_t; }
 
 // input: actions a game declares with TAU_ACTION and polls in its systems; raw keys and mouse for the engine and editor
+// every pad drives the same actions
 namespace tau::input
 {
     // physical keys (positions): W stays in place on any layout, display_name gives the layout's label
@@ -103,13 +105,65 @@ namespace tau::input
         COUNT
     };
 
-    // what a binding reads
+    // positions: SOUTH is A on an Xbox pad, Cross on a PlayStation one, B on a Nintendo one (display_name)
+    enum class pad_button_e : u8
+    {
+        SOUTH = 0,
+        EAST,
+        WEST,
+        NORTH,
+        BACK,
+        START,
+        LEFT_STICK_CLICK,
+        RIGHT_STICK_CLICK,
+        LEFT_SHOULDER,
+        RIGHT_SHOULDER,
+        DPAD_UP,
+        DPAD_DOWN,
+        DPAD_LEFT,
+        DPAD_RIGHT,
+        // share / microphone / capture
+        MISC,
+        LEFT_PADDLE_1,
+        LEFT_PADDLE_2,
+        RIGHT_PADDLE_1,
+        RIGHT_PADDLE_2,
+        TOUCHPAD,
+        COUNT
+    };
+
+    enum class stick_e : u8
+    {
+        LEFT = 0,
+        RIGHT,
+        COUNT
+    };
+
+    // sticks + right / + up, -1 to 1; triggers 0 to 1
+    enum class pad_axis_e : u8
+    {
+        LEFT_X = 0,
+        LEFT_Y,
+        RIGHT_X,
+        RIGHT_Y,
+        LEFT_TRIGGER,
+        RIGHT_TRIGGER,
+        COUNT
+    };
+
+    // what a binding reads: all + right / + up
     enum class source_e : u8
     {
         NONE,
+        // held: 1 while down, an axis or stick as far as it is pushed
         KEY,
         MOUSE_BUTTON,
-        // the mouse's motion in pixels, scroll in notches (+ up)
+        PAD_BUTTON,
+        PAD_AXIS,
+        // both axes of a stick
+        PAD_STICK,
+        // motion: the mouse in pixels (MOUSE both axes), scroll in notches
+        MOUSE,
         MOUSE_X,
         MOUSE_Y,
         SCROLL,
@@ -118,9 +172,10 @@ namespace tau::input
     struct binding_t
     {
         source_e source = source_e::NONE;
-        // key_e / mouse_button_e
+        // key_e / mouse_button_e / pad_button_e / pad_axis_e / stick_e
         u8 code = 0;
-        // what the binding adds to the action's value: keys and buttons while held, motion and scroll per unit
+        // what one unit of the source adds to the action's value; PAD_STICK and MOUSE: per component
+        // a BUTTON on an axis or scroll: scale.x's sign is the way that counts
         vec2 scale = {1.0f, 0.0f};
 
         constexpr binding_t() = default;
@@ -132,39 +187,98 @@ namespace tau::input
             : source(source_e::MOUSE_BUTTON), code(static_cast<u8>(button)), scale(scale_)
         {
         }
+        constexpr binding_t(pad_button_e button, vec2 scale_ = {1.0f, 0.0f})
+            : source(source_e::PAD_BUTTON), code(static_cast<u8>(button)), scale(scale_)
+        {
+        }
+        constexpr binding_t(pad_axis_e axis, vec2 scale_ = {1.0f, 0.0f})
+            : source(source_e::PAD_AXIS), code(static_cast<u8>(axis)), scale(scale_)
+        {
+        }
+        constexpr binding_t(stick_e stick, vec2 scale_ = {1.0f, 1.0f})
+            : source(source_e::PAD_STICK), code(static_cast<u8>(stick)), scale(scale_)
+        {
+        }
         constexpr binding_t(source_e source_, vec2 scale_) : source(source_), scale(scale_) {}
 
+        static constexpr binding_t mouse(vec2 scale = {1.0f, 1.0f}) { return {source_e::MOUSE, scale}; }
         static constexpr binding_t mouse_x(vec2 scale = {1.0f, 0.0f}) { return {source_e::MOUSE_X, scale}; }
         static constexpr binding_t mouse_y(vec2 scale = {1.0f, 0.0f}) { return {source_e::MOUSE_Y, scale}; }
         static constexpr binding_t scroll(vec2 scale = {1.0f, 0.0f}) { return {source_e::SCROLL, scale}; }
 
-        // a key or a mouse button
-        constexpr bool is_button() const { return source == source_e::KEY || source == source_e::MOUSE_BUTTON; }
+        // a key, a mouse or a pad button
+        constexpr bool is_button() const
+        { return source == source_e::KEY || source == source_e::MOUSE_BUTTON || source == source_e::PAD_BUTTON; }
+        constexpr bool is_motion() const
+        {
+            return source == source_e::MOUSE || source == source_e::MOUSE_X || source == source_e::MOUSE_Y ||
+                   source == source_e::SCROLL;
+        }
         bool operator==(const binding_t& o) const
         { return source == o.source && code == o.code && scale.x == o.scale.x && scale.y == o.scale.y; }
     };
 
     enum class action_kind_e : u8
     {
-        // pressed / held / released
+        // pressed / held / released: buttons, an axis past half its way, a scroll notch
         BUTTON,
-        // value(): held keys and buttons add their scale.x, clamped to [-1, 1]; motion and scroll add unclamped
+        // value(): what the held sources add up to, in [-1, 1]
         AXIS,
-        // value_2d(): the same per component, the keys' and buttons' part at most length 1 (WASD: four bindings)
+        // value_2d(): the same per component, at most length 1 (WASD: four bindings; a stick: one)
         AXIS_2D,
+        // value(): how far since the last poll's window (the frame, in FIXED the step), unclamped: mouse and scroll add
+        // their motion, held sources scale units per second of wall clock (a camera turned by mouse or stick)
+        MOTION,
+        // value_2d(): the same per component
+        MOTION_2D,
     };
 
-    constexpr u32 MAX_BINDINGS = 8;
+    constexpr u32 MAX_BINDINGS = 16;
 
-    // TAU_ACTION's options, in this order: TAU_ACTION(move, AXIS_2D, .bindings = {{key_e::W, {0, 1}}, ...})
+    // actions switched on and off together: inline constexpr action_set_t GAMEPLAY{"gameplay"}; the default one: {}
+    struct action_set_t
+    {
+        u32 id = 0;
+        constexpr action_set_t() = default;
+        constexpr explicit action_set_t(std::string_view name) : id(hash_string(name)) {}
+        bool operator==(const action_set_t&) const = default;
+    };
+
+    // TAU_ACTION's options, in this order: TAU_ACTION(move, AXIS_2D, .bindings = {{key_e::W, {0, 1}}, ...,
+    // stick_e::LEFT})
     struct action_desc_t
     {
         // the action's identity: its handle is the name's hash, saved bindings name it
         const char* name = "";
         action_kind_e kind = action_kind_e::BUTTON;
+        action_set_t set;
         // the defaults; unused slots NONE
         binding_t bindings[MAX_BINDINGS] = {};
     };
+
+    // motion only moves MOTION kinds (scroll also taps a BUTTON), a whole stick or mouse needs a 2D kind
+    constexpr bool fits(action_kind_e kind, const binding_t& binding)
+    {
+        const bool two = kind == action_kind_e::AXIS_2D || kind == action_kind_e::MOTION_2D;
+        const bool motion = kind == action_kind_e::MOTION || kind == action_kind_e::MOTION_2D;
+        switch (binding.source)
+        {
+        case source_e::PAD_STICK: return two;
+        case source_e::MOUSE: return kind == action_kind_e::MOTION_2D;
+        case source_e::MOUSE_X:
+        case source_e::MOUSE_Y: return motion;
+        case source_e::SCROLL: return motion || kind == action_kind_e::BUTTON;
+        default: return true;
+        }
+    }
+    constexpr bool fits(const action_desc_t& desc)
+    {
+        for (const binding_t& b : desc.bindings)
+        {
+            if (!fits(desc.kind, b)) { return false; }
+        }
+        return true;
+    }
 
     struct action_t
     {
@@ -176,13 +290,59 @@ namespace tau::input
     // a game library's actions go at its unload, a binding set_bindings / load_bindings changed stays
     TAU_ENGINE_API action_t add_action(const action_desc_t& desc);
 
-    // a world's polls: false / 0 while it is not simulating; FIXED sees what happened since the last fixed step (a
-    // press reaches one step), the other stages this frame's; Play start forgets presses before it
+    // a world's polls: false / 0 while it is not simulating or the action's set is off; FIXED sees what happened since
+    // the last fixed step (a press reaches one step; none from while the time scale was 0), the other stages this
+    // frame's
+    // a BUTTON's press before Play or before its set came on never counts, not as held either
     TAU_ENGINE_API bool pressed(const world_t& world, action_t action);
     TAU_ENGINE_API bool held(const world_t& world, action_t action);
     TAU_ENGINE_API bool released(const world_t& world, action_t action);
     TAU_ENGINE_API f32 value(const world_t& world, action_t action);
     TAU_ENGINE_API vec2 value_2d(const world_t& world, action_t action);
+
+    // on at every Play; on again: from now, nothing that happened before reaches its actions (the key that closed a
+    // menu)
+    TAU_ENGINE_API void set_enabled(action_set_t set, bool enabled);
+    TAU_ENGINE_API bool is_enabled(action_set_t set);
+
+    // a stick's way from the middle, as one length: 0 up to dead_zone, 1 from full on, between them to the power curve
+    // (above 1: finer around the middle)
+    struct stick_shape_t
+    {
+        f32 dead_zone = 0.15f;
+        f32 full = 0.95f;
+        f32 curve = 1.0f;
+        bool operator==(const stick_shape_t&) const = default;
+    };
+
+    // the player's; kept through Plays
+    struct settings_t
+    {
+        // times the mouse's and the sticks' part of MOTION actions
+        f32 mouse_sensitivity = 1.0f;
+        f32 stick_sensitivity = 1.0f;
+        stick_shape_t left_stick;
+        stick_shape_t right_stick;
+        bool operator==(const settings_t&) const = default;
+    };
+    TAU_ENGINE_API const settings_t& settings();
+    TAU_ENGINE_API void set_settings(const settings_t& settings);
+
+    // what the player used last, for prompts; other pads count as XBOX
+    enum class device_e : u8
+    {
+        KEYBOARD_MOUSE,
+        PAD_XBOX,
+        PAD_PLAYSTATION,
+        PAD_NINTENDO,
+    };
+    // its pad unplugged: KEYBOARD_MOUSE
+    TAU_ENGINE_API device_e last_device();
+    // connected (a game may pause when one goes)
+    TAU_ENGINE_API u32 pad_count();
+    // the pad used last, low / high frequency motor 0 to 1, over what it still ran; nothing while the keyboard or
+    // mouse was used last; stops with Play and with the input's focus
+    TAU_ENGINE_API void rumble(const world_t& world, f32 low, f32 high, f32 seconds);
 
     // rebinding: the game's own menu lists, captures, changes and saves
     struct action_info_t
@@ -190,27 +350,32 @@ namespace tau::input
         action_t action;
         std::string_view name;
         action_kind_e kind = action_kind_e::BUTTON;
+        action_set_t set;
         std::span<const binding_t> bindings;
         std::span<const binding_t> defaults;
     };
     // in name order; valid until an action or binding changes
     TAU_ENGINE_API std::vector<action_info_t> actions();
-    // the first key, mouse button or scroll notch pressed in the poll's window (a menu waiting for a binding);
-    // motion is never captured
+    // the first key, button, scroll notch or axis pushed in the poll's window (a menu waiting for a binding), any
+    // set's; mouse motion is never captured; scale.x: the way it went (1 or -1), a direction's binding is its own scale
+    // times that
     TAU_ENGINE_API std::optional<binding_t> first_pressed(const world_t& world);
-    // at most MAX_BINDINGS; an unknown action: ignored
+    // at most MAX_BINDINGS, those that fit its kind; an unknown action: ignored
     TAU_ENGINE_API void set_bindings(action_t action, std::span<const binding_t> bindings);
     TAU_ENGINE_API void reset_bindings(action_t action);
-    // the changed bindings as JSON, by action and binding names ("key:space", "mouse:left", "key:w*0,1"); where it
-    // is kept is the game's
+    // the changed bindings as JSON, by action and binding names ("key:space", "mouse:left", "key:w*0,1", "pad:south",
+    // "pad:left_stick"); where it is kept is the game's
     TAU_ENGINE_API std::string save_bindings();
-    // replaces what it names; unknown actions or bindings warn and are skipped; false: not readable at all
+    // replaces what it names; unknown actions or bindings warn and are skipped (an action with none left keeps its
+    // own; an empty list unbinds); false: not readable at all
     TAU_ENGINE_API bool load_bindings(std::string_view text);
     // the binding's stable name as save_bindings writes it, and back
     TAU_ENGINE_API std::string binding_name(const binding_t& binding);
     TAU_ENGINE_API std::optional<binding_t> parse_binding(std::string_view name);
-    // a label for a menu: the keyboard layout's key name ("Z" for W on AZERTY), "Left Mouse", "Mouse X"
-    TAU_ENGINE_API std::string display_name(const binding_t& binding);
+    // a label for a menu: the keyboard layout's key name ("Z" for W on AZERTY), "Left Mouse", the last used pad's
+    // "A" / "Cross", "Left Stick Up"
+    // kind: its action's, a BUTTON's axis or scroll says which way
+    TAU_ENGINE_API std::string display_name(const binding_t& binding, action_kind_e kind = action_kind_e::BUTTON);
 
     // raw, this frame's, for the engine and editor: game code polls actions
     TAU_ENGINE_API bool key_held(key_e key);
@@ -227,6 +392,7 @@ namespace tau::input
     // the game view's size in mouse_position's units
     TAU_ENGINE_API vec2 view_size();
     TAU_ENGINE_API bool mouse_in_view();
+    // pixels, + down as the position
     TAU_ENGINE_API vec2 mouse_delta();
     // notches, + up
     TAU_ENGINE_API f32 scroll_delta();
@@ -251,23 +417,26 @@ namespace tau::input
     namespace detail
     {
         void init();
+        // closes the pads, before SDL goes
+        void shutdown();
 
         // a frame's start: this frame's window opens
         void prepare_update();
 
-        // filtered: UI took it; presses, motion and scroll dropped, releases and the mouse position still apply (no
-        // stuck keys)
+        // filtered: UI took it; presses, motion and scroll dropped, releases, the mouse position, the sticks' and the
+        // pads' coming and going still apply (no stuck keys)
         void process(const SDL_Event& event, bool filtered);
 
-        // the simulating world: a fixed step consumed the step's window / Play started (both windows forget, the
-        // cursor NORMAL) / Play stopped (the cursor NORMAL)
+        // the simulating world: a fixed step consumed the step's window (or time stands still) / Play started (both
+        // windows forget, every set on, the cursor NORMAL) / Play stopped (the cursor NORMAL, no rumble)
         void end_step();
         void begin_play();
         void end_play();
 
         // the editor: where the game view sits in the window; size 0: the whole window
         TAU_ENGINE_API void set_view_rect(vec2 offset, vec2 size);
-        // the host hands the game the input (the editor: its view's focus); the window's focus is tracked here
+        // the host hands the game the input (the editor: its view's focus), taking it back releases what is held; the
+        // window's focus is tracked here
         TAU_ENGINE_API void set_view_focus(bool focused);
         // the host holds the pointer itself (the editor's fly camera), over the game's wish
         TAU_ENGINE_API void set_host_capture(bool capture);
@@ -276,9 +445,13 @@ namespace tau::input
     } // namespace detail
 } // namespace tau::input
 
-// at namespace scope, also in a header: TAU_ACTION(jump, BUTTON, .bindings = {tau::input::key_e::SPACE}) defines
-// `jump`, polled with tau::input::pressed(world, jump)
+// at namespace scope, also in a header: TAU_ACTION(jump, BUTTON, .set = GAMEPLAY, .bindings =
+// {tau::input::key_e::SPACE, tau::input::pad_button_e::SOUTH}) defines `jump`, polled with tau::input::pressed(world,
+// jump)
 #define TAU_ACTION(action, kind_name, ...)                                                                             \
     inline constexpr tau::input::action_desc_t TAU_CAT(tau_action_desc_, action){                                      \
         .name = #action, .kind = tau::input::action_kind_e::kind_name __VA_OPT__(, ) __VA_ARGS__};                     \
+    static_assert(tau::input::fits(TAU_CAT(tau_action_desc_, action)),                                                 \
+                  "a binding doesn't fit the action's kind: mouse motion moves MOTION / MOTION_2D actions, a whole "   \
+                  "stick needs AXIS_2D / MOTION_2D");                                                                  \
     inline const tau::input::action_t action = tau::input::add_action(TAU_CAT(tau_action_desc_, action))

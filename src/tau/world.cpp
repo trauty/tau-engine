@@ -122,6 +122,9 @@ namespace tau
         const f64 dt = std::min(real_dt, MAX_FRAME_DT) * static_cast<f64>(clock_scale);
         accumulator += dt;
 
+        // no step will see what happens while time stands still
+        if (clock_scale == 0.0f) { input::detail::end_step(); }
+
         // FIXED: the step's time from its index, repeatable
         step_tick.dt = static_cast<f32>(fixed_step);
         step_tick.real_dt = static_cast<f32>(fixed_step / static_cast<f64>(clock_scale));

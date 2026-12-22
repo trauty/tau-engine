@@ -178,36 +178,65 @@ TAU_ON_PLAY() { score = 0; }
 
 Actions are declared once, with their default bindings, and polled in
 systems. Bindings are physical keys (W stays in place on any keyboard layout),
-mouse buttons, mouse motion and scroll; each adds its scale to the action's
-value, so WASD is four bindings of one `AXIS_2D` action.
+mouse buttons, mouse motion and scroll, and a gamepad's buttons, sticks and
+triggers (by position: `SOUTH` is A or Cross); each adds its scale to the
+action's value, so WASD is four bindings of one `AXIS_2D` action.
 
 ```cpp
 #include "tau/input.h"
 
-using tau::input::key_e;
-TAU_ACTION(jump, BUTTON, .bindings = {key_e::SPACE, tau::input::mouse_button_e::RIGHT});
-TAU_ACTION(move, AXIS_2D, .bindings = {{key_e::W, {0, 1}}, {key_e::S, {0, -1}}, {key_e::A, {-1, 0}}, {key_e::D, {1, 0}}});
-TAU_ACTION(look, AXIS_2D, .bindings = {tau::input::binding_t::mouse_x({0.002f, 0}), tau::input::binding_t::mouse_y({0, 0.002f})});
+using namespace tau::input;
+TAU_ACTION(jump, BUTTON, .bindings = {key_e::SPACE, pad_button_e::SOUTH});
+TAU_ACTION(move, AXIS_2D, .bindings = {{key_e::W, {0, 1}}, {key_e::S, {0, -1}}, {key_e::A, {-1, 0}}, {key_e::D, {1, 0}}, stick_e::LEFT});
+TAU_ACTION(look, MOTION_2D, .bindings = {binding_t::mouse({0.1f, 0.1f}), {stick_e::RIGHT, {200, 120}}}); // degrees
 
 static void move_player(tau::world_t& world, const tau::tick_t& tick)
 {
-    const tau::vec2 m = tau::input::value_2d(world, move); // length at most 1
-    if (tau::input::pressed(world, jump)) { /* ... */ }
+    const tau::vec2 m = value_2d(world, move); // length at most 1
+    if (pressed(world, jump)) { /* ... */ }
 }
 TAU_SYSTEM(move_player, FIXED);
 ```
 
+The kind says what the value means:
+
+* `BUTTON`: `pressed` / `held` / `released`. A trigger or a stick's way works
+  too (`{pad_axis_e::LEFT_Y, {-1, 0}}`: the left stick down).
+* `AXIS` / `AXIS_2D`: how far keys, sticks and triggers are pushed, at most 1.
+* `MOTION` / `MOTION_2D`: how far to move since the last poll. The mouse adds
+  the pixels it moved, a stick or key its scale per second, so a camera turns
+  the same at any frame rate and with either device. Every source is + right
+  and + up.
+
 Polls answer only while the world simulates, never in Edit mode. In `FIXED`
 a press reaches exactly one fixed step, whether the frame ran none or two;
 the other stages see the frame's. A press and release within one frame count
-as both.
+as both. While the time scale is 0 no step runs, and what is pressed in that
+time never reaches `FIXED`.
+
+Actions that go together share a set, switched on and off as one:
+
+```cpp
+inline constexpr action_set_t GAMEPLAY{"gameplay"}, MENU{"menu"};
+TAU_ACTION(open_menu, BUTTON, .set = GAMEPLAY, .bindings = {key_e::ESCAPE, pad_button_e::START});
+TAU_ACTION(close_menu, BUTTON, .set = MENU, .bindings = {key_e::ESCAPE, pad_button_e::START});
+
+set_enabled(GAMEPLAY, false);
+set_enabled(MENU, true); // sees only what happens from now on: the same Escape does not close it again
+```
+
+All pads drive the same actions. `input::settings()` holds the player's
+sensitivities and each stick's dead zone and curve, `last_device()` says which
+prompts to show, `rumble(world, low, high, seconds)` shakes the pad used last,
+and `pad_count()` tells when one was unplugged.
 
 Rebinding is yours to build; the engine gives the parts:
 `input::actions()` lists every action with its bindings and defaults,
-`first_pressed(world)` captures the next key, button or scroll notch,
+`first_pressed(world)` captures the next key, button, stick or scroll notch,
 `set_bindings` / `reset_bindings` change them, `save_bindings()` /
 `load_bindings()` turn the changes into text you store where you like, and
-`display_name(binding)` labels a key in the player's keyboard layout.
+`display_name(binding)` labels a key in the player's keyboard layout and a pad
+button as the player's pad does.
 
 Mouse look holds the pointer: `input::set_cursor(cursor_e::LOCKED)` (or
 `HIDDEN`, `NORMAL`) states what the game wants, and the host applies it while

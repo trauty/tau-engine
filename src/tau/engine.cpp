@@ -134,6 +134,11 @@ namespace tau::engine
             TAU_LOG_FATAL("ENGINE", "SDL could not start: {}", SDL_GetError());
             return init_failed(nullptr);
         }
+        // headless runs take no pads: a stick at rest still drifts
+        if (!config.headless && !SDL_InitSubSystem(SDL_INIT_GAMEPAD))
+        {
+            TAU_LOG_WARN("ENGINE", "No gamepads: {}", SDL_GetError());
+        }
 
         tau::input::detail::init();
 
@@ -285,6 +290,7 @@ namespace tau::engine
         tau::assets::shutdown();
         tau::renderer::frame::shutdown();
         tau::renderer::shutdown_context();
+        tau::input::detail::shutdown();
         tau::window::detail::shutdown();
         tau::renderer::classes::shutdown();
         tau::log::shutdown();

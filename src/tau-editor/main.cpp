@@ -80,6 +80,7 @@ static bool process_editor_event(const SDL_Event& event, tau::editor_context_t& 
                        event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_MOUSE_WHEEL;
     const bool keyboard =
         event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP || event.type == SDL_EVENT_TEXT_INPUT;
+    const bool pad = event.type >= SDL_EVENT_GAMEPAD_AXIS_MOTION && event.type <= SDL_EVENT_GAMEPAD_BUTTON_UP;
 
     if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && SDL_GetWindowFromEvent(&event) == tau::window::handle())
     {
@@ -95,7 +96,7 @@ static bool process_editor_event(const SDL_Event& event, tau::editor_context_t& 
             return true;
         }
     }
-    if (!scene_view::game_focused()) { return mouse || keyboard; }
+    if (!scene_view::game_focused()) { return mouse || keyboard || pad; }
     // a held pointer is the game's alone (ImGui is kept off it)
     if (mouse && tau::input::detail::locked()) { return false; }
 
@@ -322,6 +323,8 @@ int main(int argc, char** argv)
     tau::editor::icons::init();
     tau::editor::logo::init();
     ImGui_ImplSDL3_InitForVulkan(tau::window::handle());
+    // pads are the game's
+    ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, nullptr, 0);
     tau::editor::imgui::init();
 
     static tau::editor_context_t editor_ctx;
