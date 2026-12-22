@@ -2,6 +2,7 @@
 
 #include "tau-runner/alloc_count.h"
 #include "tau/asset.h"
+#include "tau/audio/audio.h"
 #include "tau/components/camera.h"
 #include "tau/components/skinning.h"
 #include "tau/components/tag.h"
@@ -561,6 +562,38 @@ namespace tau::runner
             }
         }
 
+        bool write_wav(const std::string& path, const std::vector<f32>& samples)
+        {
+            constexpr u32 CHANNELS = 2;
+            constexpr u32 RATE = 48000;
+            constexpr u32 FRAME_BYTES = CHANNELS * sizeof(f32);
+            const u32 bytes = static_cast<u32>(samples.size() * sizeof(f32));
+            struct header_t
+            {
+                char riff[4] = {'R', 'I', 'F', 'F'};
+                u32 riff_size = 0;
+                char wave[8] = {'W', 'A', 'V', 'E', 'f', 'm', 't', ' '};
+                u32 format_size = 16;
+                // IEEE float
+                u16 format = 3;
+                u16 channels = CHANNELS;
+                u32 rate = RATE;
+                u32 byte_rate = RATE * FRAME_BYTES;
+                u16 frame_bytes = FRAME_BYTES;
+                u16 bits = 32;
+                char data[4] = {'d', 'a', 't', 'a'};
+                u32 data_size = 0;
+            };
+            static_assert(sizeof(header_t) == 44);
+            header_t header;
+            header.riff_size = sizeof(header_t) - 8 + bytes;
+            header.data_size = bytes;
+            std::ofstream file(path, std::ios::binary);
+            file.write(reinterpret_cast<const char*>(&header), sizeof(header));
+            file.write(reinterpret_cast<const char*>(samples.data()), bytes);
+            return static_cast<bool>(file);
+        }
+
         // a flag's value: none (a switch), required (--flag=VALUE) or optional (--flag or --flag=VALUE)
         enum class value_e : u8
         {
@@ -690,6 +723,12 @@ namespace tau::runner
              [](std::string_view v, options_t& o)
              {
                  o.user_dir = v;
+                 return !v.empty();
+             }},
+            {"--audio", value_e::REQUIRED, "PATH",
+             [](std::string_view v, options_t& o)
+             {
+                 o.audio = v;
                  return !v.empty();
              }},
             {"--quit-after", value_e::REQUIRED, "SECONDS",
@@ -870,6 +909,7 @@ namespace tau::runner
             ok = false;
         }
         renderer::measure::set(opts.measure);
+        if (!opts.audio.empty()) { audio::begin_capture(); }
         std::printf("runner: GPU %s%s%s%s\n", renderer::ctx.properties.deviceName,
                     renderer::ctx.caps.ray_query ? "" : " (software rays)",
                     renderer::ctx.caps.mesh_shader ? "" : " (vertex raster)",
@@ -879,7 +919,15 @@ namespace tau::runner
         engine::set_post_render_callback(&after_frame);
     }
 
-    void stop() { renderer::measure::set({}); }
+    void stop()
+    {
+        renderer::measure::set({});
+        if (!opts.audio.empty() && !write_wav(opts.audio, audio::end_capture()))
+        {
+            TAU_LOG_ERROR("RUNNER", "Could not write {}", opts.audio);
+            ok = false;
+        }
+    }
 
     bool succeeded() { return ok && phase == phase_e::DONE; }
 } // namespace tau::runner

@@ -79,6 +79,7 @@ target(is_static and "tau-engine-static" or "tau-engine")
 
     add_sysincludedirs("lib/JoltPhysics")
     add_sysincludedirs("lib/tinybvh")
+    add_sysincludedirs("lib/dr_libs", "lib/stb")
     add_defines("JPH_OBJECT_LAYER_BITS=16", "JPH_PROFILE_ENABLED", "JPH_DEBUG_RENDERER", "JPH_OBJECT_STREAM")
     if not is_mode("debug") then
         add_defines("JPH_NO_DEBUG")
@@ -103,6 +104,10 @@ target(is_static and "tau-engine-static" or "tau-engine")
     add_files("lib/vma/vk_mem_alloc.cpp", {warnings = "none"})
     add_files("lib/volk/volk.c", {warnings = "none"})
     add_files("lib/fmt/format.cc", "lib/fmt/os.cc", {warnings = "none"})
+    -- mp3 and ogg music, decoded from memory
+    add_files("lib/dr_libs/dr_mp3.c", {warnings = "none", defines = {"DR_MP3_NO_STDIO", "DR_MP3_FLOAT_OUTPUT"}})
+    add_files("lib/stb/stb_vorbis.c",
+              {warnings = "none", defines = {"STB_VORBIS_NO_STDIO", "STB_VORBIS_NO_PUSHDATA_API"}})
     add_files("lib/JoltPhysics/Jolt/**.cpp", {warnings = "none"})
 
     add_linkdirs(path.join("lib", "ktx", vendor_platdir()), {public = true})
@@ -202,6 +207,8 @@ target("tau-cooker")
     end
 
     add_files("lib/cgltf/cgltf.cpp", {warnings = "none"})
+    add_files("lib/dr_libs/dr_wav.c", {warnings = "none", defines = "DR_WAV_NO_STDIO"})
+    add_sysincludedirs("lib/dr_libs")
     add_files("lib/stb/*.cpp", {warnings = "none"})
     add_files("lib/meshoptimizer/*.cpp", {warnings = "none"})
 

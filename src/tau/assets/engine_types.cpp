@@ -10,6 +10,7 @@
 #include "tau/assets/scene.h"
 #include "tau/assets/shader.h"
 #include "tau/assets/skeleton.h"
+#include "tau/assets/sound.h"
 #include "tau/assets/texture.h"
 #include "tau/physics/collision_mesh.h"
 
@@ -45,6 +46,13 @@ namespace tau::assets
             .async = true,
         });
         reg<lut_t>({.display_name = "LUT", .cooked_extension = ".ktx2", .source_extensions = {".cube"}, .async = true});
+        reg<sound_t>({
+            .display_name = "Sound",
+            .cooked_extension = ".tausound",
+            .source_extensions = {".wav", ".mp3", ".ogg"},
+            .import_type = hash_string(type_key<sound_import_t>()),
+            .async = true
+        });
         reg<shader_t>({.display_name = "Shader", .cooked_extension = ".taushader", .source_extensions = {".slang"}});
         reg<scene_t>({.display_name = "Scene",
                       .cooked_extension = ".tauscene",

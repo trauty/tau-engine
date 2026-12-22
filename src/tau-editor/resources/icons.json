@@ -37,6 +37,7 @@
         "asset.scene": "mountains",
         "asset.data": "file-text",
         "asset.lut": "palette",
+        "asset.sound": "speaker-high",
         "asset.skeleton": "bone",
         "asset.clip": "film-strip",
         "asset.collision_mesh": "polygon",

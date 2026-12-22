@@ -5,6 +5,7 @@
 #include "tau-cooker/model_cooker.h"
 #include "tau-cooker/scene_cooker.h"
 #include "tau-cooker/shader_cooker.h"
+#include "tau-cooker/sound_cooker.h"
 #include "tau-cooker/texture_cooker.h"
 #include "tau/asset_sources.h"
 #include "tau/assets/animation_format.h"
@@ -16,6 +17,8 @@
 #include "tau/assets/prefab_format.h"
 #include "tau/assets/scene_format.h"
 #include "tau/assets/shader_format.h"
+#include "tau/assets/sound.h"
+#include "tau/assets/sound_format.h"
 #include "tau/assets/texture.h"
 #include "tau/log.h"
 #include "tau/os.h"
@@ -155,6 +158,17 @@ namespace tau::cooker
 
         std::string texture_identity() { return "texture" + std::to_string(texture::COOK_VERSION); }
 
+        cook_result_t sound_asset(const cook_env_t& env, const std::string& in, const std::string& out)
+        {
+            return {
+                sound::cook_sound(in, out, settings_of<sound_t, sound_import_t>(env, in)), true, {fs::path(in)}, {}};
+        }
+
+        u64 sound_working_set(const cook_env_t&, const std::string& in) { return sound::working_set(in); }
+
+        std::string sound_identity()
+        { return "sound" + std::to_string(TAU_SOUND_VERSION) + "." + std::to_string(sound::COOK_VERSION); }
+
         std::string lut_identity() { return "lut" + std::to_string(texture::LUT_COOK_VERSION); }
 
         // meshes, skeletons, clips, materials, collision meshes (Jolt's own format), the prefab and embedded textures
@@ -187,24 +201,26 @@ namespace tau::cooker
 
         constexpr entry_t COOKERS[] = {
             // cooked in one batch per run, see cook_shaders in main.cpp
-            {"shader",   {.identity = &shader::identity}                                            },
+            {"shader",   {.identity = &shader::identity}                                                             },
             {"model",
              {.cook = &model_asset,
               .prepare = &model_prepare,
               .list = &model_list,
               .other_settings = &model_other_settings,
-              .identity = &model_identity}                                                          },
-            {"material", {.cook = &simple<&material::cook_material>, .identity = &material_identity}},
-            {"scene",    {.cook = &scene_asset, .identity = &scene_identity}                        },
-            {"prefab",   {.cook = &prefab_asset, .identity = &prefab_identity}                      },
-            {"data",     {.cook = &simple<&cook_data>, .identity = &values_identity}                },
-            {"lut",      {.cook = &simple<&texture::cook_lut>, .identity = &lut_identity}           },
+              .identity = &model_identity}                                                                           },
+            {"material", {.cook = &simple<&material::cook_material>, .identity = &material_identity}                 },
+            {"scene",    {.cook = &scene_asset, .identity = &scene_identity}                                         },
+            {"prefab",   {.cook = &prefab_asset, .identity = &prefab_identity}                                       },
+            {"data",     {.cook = &simple<&cook_data>, .identity = &values_identity}                                 },
+            {"lut",      {.cook = &simple<&texture::cook_lut>, .identity = &lut_identity}                            },
+            {"sound",
+             {.cook = &sound_asset, .identity = &sound_identity, .parallel = true, .working_set = &sound_working_set}},
             {"texture",
              {.cook = &texture_asset,
               .prepare = &texture_prepare,
               .identity = &texture_identity,
               .parallel = true,
-              .working_set = &texture_working_set}                                                  },
+              .working_set = &texture_working_set}                                                                   },
         };
     } // namespace
 

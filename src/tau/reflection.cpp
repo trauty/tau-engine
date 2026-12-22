@@ -253,6 +253,7 @@ namespace tau::reflection
             reflect_graphics_settings(types);
             reflect_project(types);
             reflect_input(types);
+            reflect_audio(types);
         }
     } // namespace
 

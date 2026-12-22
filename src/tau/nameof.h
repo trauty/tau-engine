@@ -79,7 +79,7 @@ namespace tau
         { return bracketed(type_sig<T>()); }
 
         constexpr std::string_view ACRONYMS[] = {"aa",  "ev",  "fov",  "gi",  "hdri", "id",
-                                                 "lod", "lut", "pcss", "ssr", "uv"};
+                                                 "lod", "lut", "pcss", "ssr", "ui",   "uv"};
 
         // a snake_case name as a label, written to out (null: counted): words capitalised, acronyms upper case; a
         // type's scopes, template arguments and _t / _e dropped

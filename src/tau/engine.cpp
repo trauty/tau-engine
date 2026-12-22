@@ -2,6 +2,7 @@
 
 #include "tau/asset.h"
 #include "tau/asset_types.h"
+#include "tau/audio/audio_internal.h"
 #include "tau/cpu_timers.h"
 #include "tau/defines.h"
 #include "tau/input.h"
@@ -196,6 +197,9 @@ namespace tau::engine
 
         active_world = std::make_unique<world_t>();
 
+        // last: a failed start never leaves its thread behind
+        tau::audio::detail::init(config.audio && !config.headless);
+
         return true;
     }
 
@@ -254,6 +258,10 @@ namespace tau::engine
             // world and render time their own stages
             tau::cpu_timers::set(stage_e::NONE);
             active_world->update();
+            {
+                const tau::cpu_timers::scope_t stage(stage_e::SYSTEMS);
+                tau::audio::detail::update(*active_world, tau::time::get_dt());
+            }
 
             tau::renderer::frame::render(*active_world);
 
@@ -287,6 +295,7 @@ namespace tau::engine
         vkDeviceWaitIdle(renderer::ctx.device);
 
         active_world.reset();
+        tau::audio::detail::shutdown();
         tau::options::detail::shutdown();
         tau::reflection::shutdown();
 

@@ -86,6 +86,11 @@ namespace tau::reflection
             tooltip("An equirect HDR image cooked into an RGBA16F cube, a sky"));
         enumeration<texture_compression_e>(types).value<texture_compression_e::NONE>(tooltip("Uncompressed RGBA8"));
         enumeration<mesh_collision_e>(types);
+        enumeration<sound_storage_e>(types)
+            .value<sound_storage_e::AUTO>(tooltip("Decoded up to 10 seconds, longer ones as they are"))
+            .value<sound_storage_e::DECODED>(tooltip("Samples: no work to play, 96 KB per second and channel"))
+            .value<sound_storage_e::COMPRESSED>(
+                tooltip("The mp3 or ogg itself, decoded while it plays (a wav is always decoded)"));
 
         structure<texture_import_t>(types)
             .field<&texture_import_t::kind>()
@@ -121,5 +126,12 @@ namespace tau::reflection
                 min(0.0), units::NITS, tooltip("Nits of emissive 1 x emission strength (glTF emission has no unit)"))
             .field<&model_import_t::skipped_clips>()
             .field<&model_import_t::material_remaps>();
+
+        structure<sound_import_t>(types)
+            .field<&sound_import_t::storage>()
+            .field<&sound_import_t::mono>(tooltip(
+                "Both channels as one: half the memory. A sound at a place in the world is heard as one anyway"))
+            .field<&sound_import_t::gain>(units::DECIBELS, range(-60.0, 24.0),
+                                          tooltip("How much louder it plays, kept beside the samples: nothing clips"));
     }
 } // namespace tau::reflection

@@ -47,6 +47,7 @@ int main(int argc, char* argv[])
         .name = project.project_name,
         .validation = options.validation || tau::engine::DEBUG_BUILD,
         .headless = options.headless,
+        .audio = false,
         .renderdoc = options.renderdoc,
         .shader_stats = options.shader_stats,
         .args = options.args,

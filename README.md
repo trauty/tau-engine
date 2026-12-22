@@ -11,6 +11,9 @@
 * stb_image v2.30
 * stb_image_resize2 v2.18
 * stb_image_write v1.16
+* stb_vorbis v1.25
+* dr_mp3 v0.7.5
+* dr_wav v0.14.7
 * nlohmann::json v3.12.0
 * entt v3.16.0
 * volk 1.4.335
@@ -337,7 +340,8 @@ starts with an empty one; `--user-dir=PATH` names a folder to keep.
 ### Options
 
 What the player sets goes into one file, `user://options.json`: the graphics
-settings, the changed bindings, the input settings and structs of your own.
+settings, the changed bindings, the input settings, the volumes and structs of your
+own.
 
 ```cpp
 #include "tau/options.h"
@@ -362,6 +366,49 @@ The file is loaded before the first frame. It holds only what differs from the
 defaults, so a default you change later reaches every player who never touched
 it. Defaults of your own for the engine's input settings go in through
 `input::set_default_settings` in `TAU_ON_PLAY`.
+
+### Sound
+
+A `.wav`, `.mp3` or `.ogg` (Vorbis) in `assets/` is a sound asset, with one or two
+channels at any rate:
+
+```cpp
+#include "tau/assets/sound.h"
+#include "tau/audio/audio.h"
+namespace audio = tau::audio;
+
+audio::play(jump);                                                  // an asset_t<sound_t>, once
+audio::play(jump, {.volume = 0.6f, .pitch = 1.1f});
+music = audio::play(calm, {.bus = audio::bus_e::MUSIC, .loop = true, .fade_in = 2.0f});
+music = audio::crossfade(music, chase, 1.5f, {.bus = audio::bus_e::MUSIC, .loop = true});
+audio::stop(music, 0.5f);                                           // fades out
+
+co_await tau::co::until([&] { return !audio::is_playing(line); });  // a coroutine waits for a line's end
+```
+
+* **A thread of its own mixes**, so a long frame or a loading level never cuts a
+  sound. What one frame starts is heard together. Every call is for the game's
+  thread.
+* **Handles go stale by themselves**: once a sound ended, calls on its `voice_t` do
+  nothing. A sound still loading starts when it is there, and one that plays keeps
+  its samples through an unload or a reload. Sounds go on across scene loads, until
+  they end or Play stops.
+* **Buses**: `MASTER` over `MUSIC`, `EFFECTS`, `AMBIENT`, `VOICE` and `UI`. A time
+  scale of 0 holds `EFFECTS`, `AMBIENT` and `VOICE`; music and the menu's sounds go
+  on. The player's volumes are the options struct `audio_settings_t` (squared, as
+  sliders should feel); the game's own mix is `set_volume(bus, ...)`, `set_pitch` and
+  `set_paused`, as new at every Play.
+* **128 sounds at once**: past that the quietest one-shot on `EFFECTS` or `AMBIENT`
+  gives way to a louder one. Too many loud ones are held under the limit instead of
+  clipping.
+* **Import settings** (the `.meta`): `storage` keeps an mp3 or ogg as it is or
+  decodes it at the cook. The default decodes up to 10 seconds (no work to play,
+  96 KB per second and channel) and keeps longer ones compressed in memory, decoded
+  while they play. A wav is always decoded, so ship music as ogg or mp3. `mono` makes one channel
+  of two, `gain` levels a file in dB.
+* **Without a device** (headless, `tau-runner`) the engine mixes by the frame clock
+  and nothing is heard. `tau-runner --audio=out.wav` writes what a run would have
+  played, the same on every run.
 
 In the editor every Play starts from the file, as the game does: what was not
 saved is gone. The graphics stay the editor's own there.

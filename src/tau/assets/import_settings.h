@@ -68,6 +68,24 @@ namespace tau
         std::vector<std::string> skipped_clips;
         std::vector<material_remap_t> material_remaps;
     };
+
+    enum class sound_storage_e : u8
+    {
+        // decoded up to 10 s, the file as it is above
+        AUTO,
+        // samples: no work to play, 96 KB per second and channel
+        DECODED,
+        // the mp3 or ogg itself, decoded while it plays; a wav has no smaller form and is always DECODED
+        COMPRESSED,
+    };
+
+    struct sound_import_t
+    {
+        sound_storage_e storage = sound_storage_e::AUTO;
+        bool mono = false;
+        // dB
+        f32 gain = 0.0f;
+    };
 } // namespace tau
 
 namespace tau::import_settings

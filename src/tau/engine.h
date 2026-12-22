@@ -48,6 +48,8 @@ namespace tau::engine
         bool validation = DEBUG_BUILD;
         // no window / SDL video
         bool headless = false;
+        // play through the default sound device (never headless); off: mixed by the frame clock, not heard
+        bool audio = true;
         // no OS decorations: the app draws its title bar and publishes it (window::set_title_bar); games keep the OS's
         bool custom_title_bar = false;
         // load librenderdoc (an injected one is always used)
