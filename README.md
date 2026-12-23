@@ -466,9 +466,10 @@ comes back (they hit nothing and raise no events). Two things make them:
   hold other effects too.
 * **A Particle Source** (`particle_source_t`) plays an effect from its entity in Play, +Y its up.
 
-In Edit the selected sources play, and those below a selected entity: whatever their `playing`,
-as their fields and the effect are edited, one that ends over and over. The Inspector has
-**Restart** and pause; nothing of it is saved.
+In Edit the selected sources play, and those below a selected entity, and every source of an effect
+that is selected in Assets or open as a graph: whatever their `playing`, as their fields and the
+effect are edited, one that ends over and over. The Inspector has **Restart** and pause; nothing of
+it is saved.
 
 A source's fields may change while it plays: `playing` starts and stops it (what lives plays
 out), `amount` scales its rates and bursts. One that comes to its end sets `playing` to false.
@@ -553,6 +554,13 @@ nodes around it, and every number is edited where it stands.
 * **Groups**: Ctrl+G frames the selected nodes, with a name, a comment and a colour. The frame's title
   drags all of them, a node let go over a frame joins it, Ctrl+Shift+G takes them out or the frame
   away. A group changes nothing in how the effect plays.
+
+The **preview** in the corner plays the open effect alone, over a floor of 1 m squares, in Play too.
+A drag orbits, the wheel zooms, the middle or right button pans, a double click is back at the start;
+each effect keeps its camera while the project is open. Its own corner makes it larger, P hides it.
+The buttons restart and pause the effect, move its source in a circle, lift it 1 m off the floor and
+change the light: emission is in nits, so sparks that glow indoors (500 lux) are pale in daylight
+(100,000 lux). It has no GI and no fog, and uses the effect's own exposed values.
 
 The Inspector shows the selected node with all its values: curves and gradients with their keys, a
 button back to each default, and for a linked input a button to the node it comes from. With nothing

@@ -83,6 +83,8 @@ namespace tau::editor::node_canvas
         vec2 corner;
         // each a quarter of a doubling
         i32 zoom_step = 0;
+        // so much of the view's right bottom corner lies under something, in pixels: nodes are shown beside it
+        vec2 covered;
 
         // whether a link may be at all: the pins it may not go to are faded while it is dragged
         std::function<bool(const link_t&)> fits;

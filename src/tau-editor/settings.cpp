@@ -5,6 +5,7 @@
 #include "tau-editor/commands.h"
 #include "tau-editor/editor_camera.h"
 #include "tau-editor/editor_context.h"
+#include "tau-editor/effect_preview.h"
 #include "tau-editor/events.h"
 #include "tau-editor/handles.h"
 #include "tau-editor/profiler.h"
@@ -186,6 +187,34 @@ namespace tau::editor::settings
                 options.filter = data.value("filter", options.filter);
             }
             profiler::set_options(options);
+        }
+
+        nlohmann::json save_effect_preview()
+        {
+            const effect_preview::options_t& options = effect_preview::options();
+            return {
+                {"shown",  options.shown                          },
+                {"width",  tidy(options.size.x)                   },
+                {"height", tidy(options.size.y)                   },
+                {"light",  effect_preview::light_id(options.light)},
+            };
+        }
+
+        void load_effect_preview(const nlohmann::json& data)
+        {
+            effect_preview::options_t options;
+            if (data.is_object())
+            {
+                options.shown = data.value("shown", options.shown);
+                options.size = {data.value("width", options.size.x), data.value("height", options.size.y)};
+                const std::string light = data.value("light", std::string());
+                for (u32 i = 0; i < static_cast<u32>(effect_preview::light_e::COUNT); i++)
+                {
+                    const auto l = static_cast<effect_preview::light_e>(i);
+                    if (light == effect_preview::light_id(l)) { options.light = l; }
+                }
+            }
+            effect_preview::set_options(options);
         }
 
         nlohmann::json save_watch()
@@ -506,6 +535,7 @@ namespace tau::editor::settings
             sound_edit::set_muted(data.value("muted", false));
             load_scene_view(data.value("scene_view", nlohmann::json::object()));
             load_profiler(data.value("profiler", nlohmann::json::object()));
+            load_effect_preview(data.value("effect_preview", nlohmann::json::object()));
             load_watch(data.value("watch", nlohmann::json::object()));
             const nlohmann::json watches = data.value("watches", nlohmann::json::object());
             g_watches = watches.is_object() ? watches : nlohmann::json::object();
@@ -560,6 +590,7 @@ namespace tau::editor::settings
             {"muted",            sound_edit::muted()                           },
             {"scene_view",       save_scene_view()                             },
             {"profiler",         save_profiler()                               },
+            {"effect_preview",   save_effect_preview()                         },
             {"watch",            save_watch()                                  },
             {"watches",          g_watches                                     },
             {"debug",            parse_object(renderer::settings::save_debug())},

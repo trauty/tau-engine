@@ -12,9 +12,20 @@
 namespace tau { struct texture_t; } // namespace tau
 
 // a world showing one asset at a time under a fixed rig: a constant sky, a key directional light fixed in the world,
-// a camera at the top priority with manual exposure. The inspector's live preview and the thumbnails each own one
+// a camera at the top priority with manual exposure. The inspector's live preview and the thumbnails each own one, the
+// particle graph's (effect_preview.h) has the rig in a world of its own
 namespace tau::editor::preview
 {
+    // the exposure follows the light: 18 % grey facing it is at 0.18
+    struct rig_t
+    {
+        f32 key_lux = 20000.0f;
+        // of the light's
+        f32 sky_nits_per_lux = 0.06f;
+    };
+    std::unique_ptr<world_t> make_world(const rig_t& rig = {});
+    void set_rig(world_t& world, const rig_t& rig);
+
     enum class state_e : u8
     {
         EMPTY,
@@ -63,6 +74,9 @@ namespace tau::editor::preview
     };
     // thumbnails and the live preview's start
     orbit_t default_orbit();
+    // the last item's mouse: a drag orbits, the wheel zooms (the window does not scroll under it), a double click is
+    // back at the start
+    void drag_orbit(orbit_t& orbit);
 
     // after asset_editors: the sphere pinned
     void init();
@@ -78,7 +92,10 @@ namespace tau::editor::preview
     // BLASes are; a reload of the subject or a dep of it spawns it again
     void update(stage_t& stage);
 
-    // a view of the READY subject in the stage's world (the output's aspect); label: its row in the profiler
+    // a sphere in a world as an output of this aspect shows it; label: its row in the profiler
+    renderer::frame::view_desc_t view(world_t& world, const vec3& center, f32 radius, const orbit_t& orbit, f32 aspect,
+                                      const char* label);
+    // the READY subject
     renderer::frame::view_desc_t view(const stage_t& stage, const orbit_t& orbit, f32 aspect, const char* label);
 
     // world subjects: the type's entries in asset_editors

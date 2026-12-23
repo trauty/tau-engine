@@ -33,12 +33,10 @@ namespace tau::editor::preview
         // the subject's sphere: material previews
         constexpr std::string_view SPHERE_MESH = "engine://assets/models/sphere.glb/sphere.mesh";
 
-        // the rig: lux, nits, degrees; exposure puts a lit 18 % grey at 0.18
-        constexpr f32 KEY_LUX = 20000.0f;
+        // degrees
         constexpr vec3 KEY_COLOR = {1.0f, 0.96f, 0.9f};
         constexpr f32 KEY_YAW = 35.0f;
         constexpr f32 KEY_PITCH = -50.0f;
-        constexpr f32 SKY_NITS = 1200.0f;
         constexpr f32 FOV_DEG = 30.0f;
         // the bounds fill this much of the narrower side
         constexpr f32 FRAME_MARGIN = 1.15f;
@@ -63,32 +61,6 @@ namespace tau::editor::preview
 
         quat orbit_rotation(f32 yaw, f32 pitch)
         { return angle_axis(yaw, vec3{0.0f, 1.0f, 0.0f}) * angle_axis(pitch, vec3{1.0f, 0.0f, 0.0f}); }
-
-        void make_rig(stage_t& stage)
-        {
-            stage.world = std::make_unique<world_t>();
-            world_t& world = *stage.world;
-
-            const entity_ref_t light = entity::create(world, "Preview Key");
-            light.get<transform_t>().local_rotation = orbit_rotation(radians(KEY_YAW), radians(KEY_PITCH));
-            light_t& l = light.add<light_t>();
-            l.type = light_type_e::DIRECTIONAL;
-            l.color = KEY_COLOR;
-            l.intensity = KEY_LUX;
-
-            const entity_ref_t env = entity::create(world, "Preview Environment");
-            environment_t& e = env.add<environment_t>();
-            e.sky_color = {1.0f, 1.0f, 1.0f};
-            e.sky_intensity = SKY_NITS;
-            e.dir_light = light.id;
-
-            const entity_ref_t camera = entity::create(world, "Preview Camera");
-            camera_t& c = camera.add<camera_t>();
-            c.priority = INT_MAX;
-            c.fov_deg = FOV_DEG;
-            c.profile.exposure.mode = exposure_mode_e::MANUAL;
-            c.profile.exposure.ev100 = std::log2(KEY_LUX / (std::numbers::pi_v<f32> * 1.2f));
-        }
 
         void drop_subject(stage_t& stage)
         {
@@ -168,7 +140,60 @@ namespace tau::editor::preview
         }
     } // namespace
 
+    std::unique_ptr<world_t> make_world(const rig_t& rig)
+    {
+        auto world = std::make_unique<world_t>();
+
+        const entity_ref_t light = entity::create(*world, "Preview Key");
+        light.get<transform_t>().local_rotation = orbit_rotation(radians(KEY_YAW), radians(KEY_PITCH));
+        light_t& l = light.add<light_t>();
+        l.type = light_type_e::DIRECTIONAL;
+        l.color = KEY_COLOR;
+
+        const entity_ref_t env = entity::create(*world, "Preview Environment");
+        environment_t& e = env.add<environment_t>();
+        e.sky_color = {1.0f, 1.0f, 1.0f};
+        e.dir_light = light.id;
+
+        const entity_ref_t camera = entity::create(*world, "Preview Camera");
+        camera_t& c = camera.add<camera_t>();
+        c.priority = INT_MAX;
+        c.fov_deg = FOV_DEG;
+        c.profile.exposure.mode = exposure_mode_e::MANUAL;
+
+        set_rig(*world, rig);
+        return world;
+    }
+
+    void set_rig(world_t& world, const rig_t& rig)
+    {
+        for (const auto [entity, light] : world.registry.view<light_t>().each()) { light.intensity = rig.key_lux; }
+        for (const auto [entity, env] : world.registry.view<environment_t>().each())
+        {
+            env.sky_intensity = rig.key_lux * rig.sky_nits_per_lux;
+        }
+        for (const auto [entity, camera] : world.registry.view<camera_t>().each())
+        {
+            camera.profile.exposure.ev100 = std::log2(rig.key_lux / (std::numbers::pi_v<f32> * 1.2f));
+        }
+    }
+
     orbit_t default_orbit() { return {radians(30.0f), radians(-20.0f), 1.0f}; }
+
+    void drag_orbit(orbit_t& orbit)
+    {
+        if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f))
+        {
+            const ImVec2 delta = ImGui::GetIO().MouseDelta;
+            orbit.yaw -= delta.x * 0.01f;
+            orbit.pitch = std::clamp(orbit.pitch - delta.y * 0.01f, radians(-89.0f), radians(89.0f));
+        }
+        if (!ImGui::IsItemHovered()) { return; }
+        ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
+        const f32 wheel = ImGui::GetIO().MouseWheel;
+        if (wheel != 0.0f) { orbit.zoom = std::clamp(orbit.zoom * std::pow(0.9f, wheel), 0.1f, 10.0f); }
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) { orbit = default_orbit(); }
+    }
 
     void init()
     {
@@ -252,7 +277,7 @@ namespace tau::editor::preview
                 }
                 else if (stage.subject.spawn)
                 {
-                    if (!stage.world) { make_rig(stage); }
+                    if (!stage.world) { stage.world = make_world(); }
                     stage.root = entity::create(*stage.world, "Preview Subject").id;
                     if (stage.subject.spawn(*stage.world, stage.root, asset))
                     {
@@ -294,19 +319,23 @@ namespace tau::editor::preview
     }
 
     renderer::frame::view_desc_t view(const stage_t& stage, const orbit_t& orbit, f32 aspect, const char* label)
+    { return view(*stage.world, stage.center, stage.radius, orbit, aspect, label); }
+
+    renderer::frame::view_desc_t view(world_t& world, const vec3& center, f32 sphere, const orbit_t& orbit, f32 aspect,
+                                      const char* label)
     {
         const quat rotation = orbit_rotation(orbit.yaw, orbit.pitch);
         const vec3 forward = tau::forward(rotation);
         const f32 half_v = radians(FOV_DEG) * 0.5f;
         const f32 half_h = std::atan(std::tan(half_v) * std::max(aspect, 0.01f));
-        const f32 radius = std::max(stage.radius, 0.001f);
+        const f32 radius = std::max(sphere, 0.001f);
         const f32 distance = radius / std::sin(std::min(half_v, half_h)) * FRAME_MARGIN * orbit.zoom;
-        return {.position = stage.center - forward * distance,
+        return {.position = center - forward * distance,
                 .forward = forward,
                 .up = tau::up(rotation),
                 .fov_deg = FOV_DEG,
                 .z_near = std::max((distance - radius) * 0.5f, distance * 0.001f),
-                .world = stage.world.get(),
+                .world = &world,
                 .label = label};
     }
 
@@ -351,21 +380,7 @@ namespace tau::editor::preview
         g_live.width = static_cast<u32>(width);
         g_live.height = static_cast<u32>(height);
 
-        orbit_t& orbit = g_live.orbit;
-        if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f))
-        {
-            const ImVec2 delta = ImGui::GetIO().MouseDelta;
-            orbit.yaw -= delta.x * 0.01f;
-            orbit.pitch = std::clamp(orbit.pitch - delta.y * 0.01f, radians(-89.0f), radians(89.0f));
-        }
-        if (ImGui::IsItemHovered())
-        {
-            // the inspector does not scroll under it
-            ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
-            const f32 wheel = ImGui::GetIO().MouseWheel;
-            if (wheel != 0.0f) { orbit.zoom = std::clamp(orbit.zoom * std::pow(0.9f, wheel), 0.1f, 10.0f); }
-            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) { orbit = default_orbit(); }
-        }
+        drag_orbit(g_live.orbit);
 
         ImDrawList* draw = ImGui::GetWindowDrawList();
         const ImVec2 max(pos.x + width, pos.y + height);

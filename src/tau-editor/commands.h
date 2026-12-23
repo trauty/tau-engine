@@ -101,6 +101,8 @@ namespace tau::editor::commands
         // a frame around them
         GROUP_NODES,
         UNGROUP_NODES,
+        // the open effect playing in a corner of its graph
+        EFFECT_PREVIEW,
 
         // value: the debug view
         DEBUG_VIEW,

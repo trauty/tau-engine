@@ -251,21 +251,30 @@ namespace tau::editor::node_canvas
             if (min.x > max.x) { return; }
 
             const f32 margin = theme::space(theme::space_e::XXL);
-            const vec2 room = {std::max(f.max.x - f.origin.x - 2.0f * margin, 16.0f),
-                               std::max(f.max.y - f.origin.y - 2.0f * margin, 16.0f)};
-            const auto fits = [&](i32 step)
+            const auto step_in = [&](vec2 size)
             {
-                const f32 scale = at_one * zoom_of(step);
-                return (max.x - min.x) * scale <= room.x && (max.y - min.y) * scale <= room.y;
+                const auto fits = [&](i32 step)
+                {
+                    const f32 scale = at_one * zoom_of(step);
+                    return (max.x - min.x) * scale <= std::max(size.x - 2.0f * margin, 16.0f) &&
+                           (max.y - min.y) * scale <= std::max(size.y - 2.0f * margin, 16.0f);
+                };
+                i32 step = 0;
+                while (step > MIN_STEP && !fits(step) && (what != show_e::START || readable(step - 1))) { step--; }
+                return step;
             };
-            c.zoom_step = 0;
-            while (c.zoom_step > MIN_STEP && !fits(c.zoom_step) && (what != show_e::START || readable(c.zoom_step - 1)))
+            // left of what covers the corner or above it, where they are larger
+            vec2 room = {f.max.x - f.origin.x, f.max.y - f.origin.y};
+            if (c.covered.x > 0.0f && c.covered.y > 0.0f)
             {
-                c.zoom_step--;
+                const vec2 left = {room.x - c.covered.x, room.y};
+                const vec2 above = {room.x, room.y - c.covered.y};
+                room = step_in(above) > step_in(left) ? above : left;
             }
+            c.zoom_step = step_in(room);
             f.scale = at_one * zoom_of(c.zoom_step);
             // its middle, or from its left top corner what is larger than the view
-            const vec2 view = {(f.max.x - f.origin.x) / f.scale, (f.max.y - f.origin.y) / f.scale};
+            const vec2 view = {room.x / f.scale, room.y / f.scale};
             const auto from = [&](f32 low, f32 high, f32 size)
             { return high - low <= size ? (low + high - size) * 0.5f : low - margin / f.scale; };
             c.corner = {from(min.x, max.x, view.x), from(min.y, max.y, view.y)};

@@ -16,8 +16,9 @@ namespace tau
     struct particle_effect_t;
 } // namespace tau
 
-// particle effects in Edit: the selected sources, those below selected entities and those of the open graph play, on
-// repeat; what is wrong with an effect's graphs; a changed graph's code is built while the effect is not saved yet
+// particle effects in Edit: the selected sources, those below selected entities and those of the open graph or the
+// inspected effect play, on repeat; what is wrong with an effect's graphs; a changed graph's code is built while the
+// effect is not saved yet
 namespace tau::editor::particle_edit
 {
     void init(editor_context_t& ctx);

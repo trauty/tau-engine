@@ -298,7 +298,8 @@ namespace tau::editor::particle_edit
         build_changed();
         g_playing.clear();
         const asset_handle_t open = effect_edit::effect();
-        if (ctx.mode != editor_mode_e::EDIT || (ctx.selection.empty() && !open.is_valid()))
+        const asset_handle_t inspected = ctx.selection.empty() ? assets::find(ctx.inspected_asset) : asset_handle_t{};
+        if (ctx.mode != editor_mode_e::EDIT || (ctx.selection.empty() && !open.is_valid() && !inspected.is_valid()))
         {
             g_paused = false;
             return;
@@ -308,7 +309,8 @@ namespace tau::editor::particle_edit
         {
             if (ctx.selection.contains(guid_system::of(reg, entity)) ||
                 scene_edit::selected_above(world, ctx, entity) ||
-                (open.is_valid() && plays(source.effect.handle, open)))
+                (open.is_valid() && plays(source.effect.handle, open)) ||
+                (inspected.is_valid() && plays(source.effect.handle, inspected)))
             {
                 g_playing.push_back(entity);
             }

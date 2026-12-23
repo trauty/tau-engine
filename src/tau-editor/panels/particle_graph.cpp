@@ -5,12 +5,14 @@
 #include "tau-editor/commands.h"
 #include "tau-editor/editor_context.h"
 #include "tau-editor/effect_edit.h"
+#include "tau-editor/effect_preview.h"
 #include "tau-editor/history.h"
 #include "tau-editor/icons.h"
 #include "tau-editor/node_canvas.h"
 #include "tau-editor/node_edit.h"
 #include "tau-editor/panels/inspector.h"
 #include "tau-editor/particle_edit.h"
+#include "tau-editor/settings.h"
 #include "tau-editor/theme.h"
 #include "tau-editor/widgets.h"
 #include "tau/assets/data.h"
@@ -645,6 +647,8 @@ namespace tau::editor::panels
             ImGui::SameLine();
             commands::icon_button(ctx, command_e::ARRANGE_NODES);
             ImGui::SameLine();
+            commands::icon_button(ctx, command_e::EFFECT_PREVIEW);
+            ImGui::SameLine();
             const std::string percent =
                 std::to_string(static_cast<i32>(std::lround(canvas::zoom_of(g.view.zoom_step) * 100.0f))) + "%";
             ImGui::AlignTextToFramePadding();
@@ -683,12 +687,14 @@ namespace tau::editor::panels
             }
             effect_edit::watch(world);
             draw_bar(ctx);
+            g.view.covered = effect_preview::covered();
             canvas::begin(g.view, "##canvas");
             g.pointer.reset();
             if (ImGui::IsWindowHovered()) { g.pointer = canvas::to_graph(ImGui::GetMousePos()); }
             draw_groups();
             draw_nodes(world);
             take_events(canvas::end());
+            effect_preview::draw(g.effect, ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
             draw_menu(ctx);
             if (const std::optional<size_t> picked = g.search.draw("##search", g.entries))
             {
@@ -816,6 +822,22 @@ namespace tau::editor::panels
             {
                 if (effect_edit::sync()) { effect_edit::ungroup(world, g.view.selected); }
             });
+        commands::set(command_e::EFFECT_PREVIEW,
+                      {.id = "effect_preview",
+                       .label = "Preview",
+                       .icon = "preview",
+                       .keys = {ImGuiKey_P},
+                       .scope = commands::scope_e::NODE_GRAPH,
+                       .enabled = OPEN,
+                       .checked = [](const editor_context_t&, u32) { return effect_preview::options().shown; },
+                       .run =
+                           [](world_t&, editor_context_t&, const request_t&)
+                       {
+                           effect_preview::options_t options = effect_preview::options();
+                           options.shown = !options.shown;
+                           effect_preview::set_options(options);
+                           settings::save();
+                       }});
         set_command(command_e::DESELECT_NODES, "deselect_nodes", "Deselect", nullptr, {ImGuiKey_Escape}, OPEN,
                     [](world_t&, editor_context_t&, const request_t&)
                     {
