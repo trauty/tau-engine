@@ -306,6 +306,13 @@ namespace tau::editor::widgets
 
     f32 value_column_x() { return g_value_x; }
 
+    void warning(const std::string& text)
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, theme::color_vec(theme::color_e::WARNING_TEXT));
+        ImGui::TextWrapped("%s", icons::label("console.warning", text).c_str());
+        ImGui::PopStyleColor();
+    }
+
     void field_tooltip(const char* text)
     {
         if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) { return; }

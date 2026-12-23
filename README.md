@@ -514,11 +514,12 @@ stops, the particles still alive keep the values they had.
 
 #### Steps and values
 
-An emitter has three lists of steps, each run from top to bottom:
+An emitter has four lists of steps, each run from top to bottom:
 
 * **Spawn**, once at a particle's birth: where it is, which way it leaves, how large it is.
 * **Update**, every frame: gravity, drag, turbulence, what changes its speed. The engine then moves it.
 * **Look**, every frame: size, colour, emission, texture, how it is stretched. Nothing it sets is kept.
+* **Pixel**, for every pixel of its sprites, where a texture is not enough; most emitters have none.
 
 A step is a node, and each of its inputs a number of its own or a link from a **value**: a node
 that gives something instead of doing it, such as a random number per particle, its age, a fade
@@ -527,8 +528,31 @@ values. For now the Inspector shows the nodes and links as plain lists.
 
 A changed number is seen the next frame. A changed step or link needs shaders, which the cook
 builds when the effect is saved, a fraction of a second for each emitter; until they are there the
-effect goes on as it was. Emitters whose graphs differ in numbers only share their shaders. What is
-wrong with a graph (a missing node, a link in a circle) is logged with its emitter and node.
+effect goes on as it was. Emitters whose graphs differ in numbers only share their shaders.
+
+What is wrong with a graph stands above its fields in the Inspector and in the log, by emitter, list
+and node (`Smoke > Pixel > Dissolve`): a missing node or a link in a circle at once, what Slang says
+about a node's code after the cook. While the project is open an emitter with such a mistake plays as
+it last worked; the others are not held up by it.
+
+#### Pixels
+
+A step of Pixel gets the sprite's texture (or the soft dot) and changes its colour, opacity, emission
+and shape before it is lit and fogged:
+
+* **Disc**, **Ring** and **Square** put a shape in the texture's place, sharp at any size.
+* **Texture Layer** multiplies by another texture, repeated and scrolling. **Dissolve** eats the sprite
+  away in patches whose edges may glow.
+* **Normal Map** gives `Round` light something else than a ball to fall on.
+* **Set Colour**, **Fade** and **Glow** take values, such as a **Sprite Position**, **Sprite Texture**
+  or **Sprite Noise**, a curve over any of these, or anything that is the particle's own.
+
+What is put on later keeps to the shape before it: a Glow after a Ring glows in the ring only.
+
+All sprites are drawn in one go, far to near, so one shader has the pixel steps of all the project's
+effects. While an emitter with such steps plays, that shader draws every particle: 10,000 small ones
+take 0.03 to 0.06 ms instead of 0.014 on an RTX 4070. Saving a changed step builds it anew, 0.8 s
+with one such emitter in the project and 1.6 s with 32 different ones.
 
 #### Values that are the same for all particles
 
@@ -581,20 +605,13 @@ public float blink(ParticleFrame f, float per_second = 2.0f)
 ```
 
 What it takes says where it belongs: `inout Particle` makes a step of Update, or of Spawn with an
-`inout ParticleRandom`; `inout ParticleLook` a step of Look; one that changes neither and returns
-something, or has `out` parameters, is a value. All other parameters are its inputs, with their
+`inout ParticleRandom`; `inout ParticleLook` a step of Look, `inout ParticlePixel` one of Pixel; one
+that changes none of them and returns something, or has `out` parameters, is a value. A value that
+takes the `ParticlePixelInput`, where on the sprite the pixel is, only links to steps of Pixel. All other parameters are its inputs, with their
 defaults, `[Range]`, `[Color]`, `[Texture]`, `[Enum]` and `[Tooltip]` in the editor; a `Curve` or a
 `Gradient` may be one. Its name in a graph is the file's and the function's (`forces.attract`), so
 renaming either loses it there.
 `tau_particle.slang` has the whole contract, `particle_nodes.slang` the engine's nodes.
-
-#### Classes
-
-Where an emitter has no steps its **material** says it all: a material of a particle class, a
-`[ParticleClass]` struct with `spawn`, `update` and `look` (`IParticleClass` in `tau_particle.slang`),
-or the engine's `sprites.slang`. A class that needs code for its pixels, not only a texture, is an
-`IParticlePixel` with a `pixel` function; while one plays every particle is drawn by a heavier shader
-that has all of them, so few should. Graphs replace classes; new effects should be graphs.
 
 ### Text and 2D drawing
 

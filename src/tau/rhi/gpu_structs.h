@@ -1404,7 +1404,7 @@ namespace tau::gpu
         float4 object_clip;
     };
 
-    // a particle in its ring's slot (render/particles.h), dead at age >= lifetime; what a [ParticleClass] sees
+    // a particle in its ring's slot (render/particles.h), dead at age >= lifetime; what an emitter's steps see
     // position and velocity in the emitter's space: the world's, or the source's for a local one
     struct Particle
     {
@@ -1415,7 +1415,7 @@ namespace tau::gpu
         // of its look's size; starts as the source's scale
         float scale;
         float rotation; // radians
-        // the class's own
+        // the steps' own (Set Number)
         float custom;
         uint seed;
     };
@@ -1428,9 +1428,10 @@ namespace tau::gpu
         float3 down; // the world's down in its particles' space
         uint flags;  // TAU_PARTICLE_*
         uint64_t params;
-        uint64_t slots; // Particle
-        uint particle_class;
-        uint _pad[3];
+        uint64_t slots;        // Particle
+        uint64_t pixel_params; // of its steps of Pixel (TAU_PARTICLE_PIXEL)
+        uint pixel;            // their code's place in the draw shader (particles/pixels.h)
+        uint _pad;
     };
 
     // particles born since the last frame, in consecutive slots of a ring (wrapping)
@@ -1460,7 +1461,7 @@ namespace tau::gpu
         uint spawn; // ParticleSpawn, TAU_PARTICLE_SPAWN_NONE: they live already
     };
 
-    // particles.slang's; pc.custom_data: a class's first group
+    // tau_particle_sim.slang's; pc.custom_data: a kernel's first group
     struct ParticleParams
     {
         uint64_t emitters; // ParticleEmitterData
@@ -1560,7 +1561,7 @@ namespace tau::gpu
         uint _pad;
     };
 
-    // particle_draw.slang's
+    // tau_particle_draw.slang's
     struct ParticleDrawParams
     {
         uint64_t sprites;
@@ -1570,9 +1571,11 @@ namespace tau::gpu
         uint depth;      // sampled id: at the target's resolution
         uint steady;     // 1: without the jitter, as nothing takes it back out where they cover (SMAA T2X)
         uint half_depth; // sampled id: the layers'
-        uint _pad;
-        float4 clip; // world, kept where dot(xyz, p) + w >= 0: a view region's exit (the view's own: 0, 0, 0, 1)
+        float time;      // ParticleParams'
+        float4 clip;     // world, kept where dot(xyz, p) + w >= 0: a view region's exit (the view's own: 0, 0, 0, 1)
         uint layers[TAU_PARTICLE_LAYERS]; // sampled ids
+        uint64_t groups;                  // ParticleGroup, as the sprites were made
+        uint64_t _pad;
     };
 
     // vis_view.slang's cs_gbuffer_view; storage ids
@@ -1847,7 +1850,7 @@ namespace tau::gpu
     X(ParticleSprite, 64)                                                                                              \
     X(ParticleLightParams, 120)                                                                                        \
     X(SortParams, 56)                                                                                                  \
-    X(ParticleDrawParams, 80)
+    X(ParticleDrawParams, 96)
 
 #ifdef __cplusplus
     #define TAU_GPU_SIZE_CHECK(T, n)                                                                                   \

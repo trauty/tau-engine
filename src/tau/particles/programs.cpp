@@ -3,6 +3,7 @@
 #include "tau/log.h"
 #include "tau/nodes/library.h"
 #include "tau/particles/effect.h"
+#include "tau/particles/pixels.h"
 #include "tau/vfs.h"
 
 #include <fmt/format.h>
@@ -32,12 +33,16 @@ namespace tau::particles::detail
         std::vector<child_t> g_children;
 
         // what is new of them, into the log
-        void say(std::string& said, const std::vector<issue_t>& issues, asset_handle_t asset, std::string_view who)
+        void say(std::string& said, const std::vector<issue_t>& issues, asset_handle_t asset,
+                 const particle_effect_t& effect, std::string_view then)
         {
             std::string text;
-            for (const issue_t& i : issues) { text += fmt::format("\n  node {}: {}", i.node, i.text); }
+            for (const issue_t& i : issues)
+            {
+                text += fmt::format("\n  {}: {}", place_of(effect, i.node, nodes::library()), i.text);
+            }
             if (text == said) { return; }
-            if (!text.empty()) { TAU_LOG_WARN("PARTICLES", "{}, {}:{}", assets::path_of(asset), who, text); }
+            if (!text.empty()) { TAU_LOG_WARN("PARTICLES", "{}{}:{}", assets::path_of(asset), then, text); }
             said = std::move(text);
         }
 
@@ -71,9 +76,9 @@ namespace tau::particles::detail
         {
             compiled_t c = compile(effect, emitter, nodes::library());
             p.next = {};
-            say(p.said, c.issues, asset, fmt::format("emitter {}, goes on as it was", effect.emitters[emitter].name));
+            say(p.said, c.issues, asset, effect, ", the emitter goes on as it was");
             if (!c.issues.empty()) { return; }
-            if (c.plan.hash == p.plan.hash)
+            if (c.plan.hash == p.plan.hash && c.plan.pixel == p.plan.pixel)
             {
                 p.plan = std::move(c.plan);
                 p.made = ++g_made;
@@ -106,7 +111,8 @@ namespace tau::particles::detail
         }
         // 0: before the first kernel
         const u64 there = pipelines::version();
-        if (p.next.hash != 0 && p.looked != there)
+        const bool draws = p.next.pixel == 0 || pixel_place(p.next.pixel) != NO_PLACE;
+        if (p.next.hash != 0 && draws && p.looked != there)
         {
             p.looked = there;
             if (find_kernels(p.next.hash, p.update, p.look))
@@ -131,7 +137,7 @@ namespace tau::particles::detail
         c.version = version;
         c.library = library;
         c.plan = compile_child(effect, child, nodes::library());
-        say(c.said, c.plan.issues, asset, fmt::format("effect {}", effect.effects[child].name));
+        say(c.said, c.plan.issues, asset, effect, "");
         return index;
     }
 
@@ -144,7 +150,7 @@ namespace tau::particles::detail
             {
                 {effect.effects[child].id, std::move(why)}
         },
-            c.effect, fmt::format("effect {}, left out", effect.effects[child].name));
+            c.effect, effect, ", left out");
     }
 
     void clear_programs()

@@ -1,26 +1,10 @@
-// the particles' simulation and their look in a view (render/particles.h), a kernel per [ParticleClass] over groups of up
-// to TAU_PARTICLE_BLOCK slots:
-//   cs_particle_update  the living move and age, this frame's are born (aged to where in the frame they were)
-//   cs_particle_look    look() into a sprite per slot of a group, the ones seen counted by range, the layers' extents;
-//                       (key, sprite) for the sort
-//   cs_particle_args    what sorts, lights and draws the ones seen
-import tau_particle_classes;
+// what sorts, lights and draws the sprites seen, after the emitters' own kernels looked (render/particles.h)
 import tau_particle_layers;
-import tau_particle_sim;
+import tau_globals;
 
 #include "tau/rhi/shader_shared.h"
 
 ParticleParams* params() { return (ParticleParams*)pc.object_buffer; }
-
-[shader("compute")]
-[numthreads(TAU_PARTICLE_BLOCK, 1, 1)]
-void cs_particle_update<C : IParticleClass>(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
-{ particle_update<C>(gid, lane); }
-
-[shader("compute")]
-[numthreads(TAU_PARTICLE_BLOCK, 1, 1)]
-void cs_particle_look<C : IParticleClass>(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
-{ particle_look_group<C>(gid, lane); }
 
 [shader("compute")]
 [numthreads(1, 1, 1)]

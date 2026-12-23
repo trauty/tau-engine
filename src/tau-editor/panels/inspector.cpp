@@ -156,12 +156,7 @@ namespace tau::editor::panels
             for (const component_notes_t& entry : g_notes)
             {
                 if (entry.type_id != type.hash) { continue; }
-                for (const std::string& line : entry.notes(world, entity))
-                {
-                    ImGui::PushStyleColor(ImGuiCol_Text, theme::color_vec(theme::color_e::WARNING_TEXT));
-                    ImGui::TextWrapped("%s", icons::label("console.warning", line).c_str());
-                    ImGui::PopStyleColor();
-                }
+                for (const std::string& line : entry.notes(world, entity)) { widgets::warning(line); }
             }
         }
 

@@ -140,6 +140,7 @@ namespace tau::editor::asset_cook
 
             const nlohmann::json report = nlohmann::json::parse(file, nullptr, false);
             if (report.is_discarded() || !report.is_object()) { return; }
+            out.written = true;
 
             if (report.contains("reload") && report["reload"].is_array())
             {
@@ -150,6 +151,13 @@ namespace tau::editor::asset_cook
             }
             out.classes_changed = report.value("classes_changed", false);
             out.nodes_changed = report.value("nodes_changed", false);
+            out.pixels_changed = report.value("pixels_changed", false);
+            for (const nlohmann::json& issue : report.value("graph_issues", nlohmann::json::array()))
+            {
+                if (!issue.is_object()) { continue; }
+                out.graph_issues.push_back(
+                    {issue.value("effect", ""), issue.value("node", 0u), issue.value("text", "")});
+            }
 
             const auto locations = report.find("locations");
             if (locations == report.end() || !locations->is_object()) { return; }

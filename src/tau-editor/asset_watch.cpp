@@ -5,6 +5,7 @@
 #include "tau-editor/asset_files.h"
 #include "tau-editor/file_tree.h"
 #include "tau-editor/history.h"
+#include "tau-editor/particle_edit.h"
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
 #include "tau-editor/thumbnails.h"
@@ -17,6 +18,7 @@
 #include "tau/nodes/library.h"
 #include "tau/os.h"
 #include "tau/particles/compile.h"
+#include "tau/particles/particles.h"
 #include "tau/render/classes.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/pipelines.h"
@@ -73,6 +75,9 @@ namespace tau::editor::asset_watch
             std::vector<std::string> reload; // vfs names
             bool classes_changed = false;
             bool nodes_changed = false;
+            bool pixels_changed = false;
+            // of the trees cooked, by their namespace
+            std::vector<std::pair<std::string_view, std::vector<asset_cook::graph_issue_t>>> graph_issues;
             std::unordered_set<std::string> saved;
             std::vector<std::pair<std::string, asset_guid_t>> locations;
             std::string error;
@@ -220,8 +225,9 @@ namespace tau::editor::asset_watch
                 if (!outcome.error.empty()) { outcome.error += "; "; }
                 outcome.error += err;
             };
-            auto take = [&](const asset_cook::cook_report_t& report)
+            auto take = [&](const asset_cook::cook_report_t& report, std::string_view name_space)
             {
+                if (report.written) { outcome.graph_issues.emplace_back(name_space, report.graph_issues); }
                 // a class-dependent engine pass comes from both cooks
                 for (const std::string& path : report.reload)
                 {
@@ -232,6 +238,7 @@ namespace tau::editor::asset_watch
                 }
                 outcome.classes_changed |= report.classes_changed;
                 outcome.nodes_changed |= report.nodes_changed;
+                outcome.pixels_changed |= report.pixels_changed;
                 outcome.locations.insert(outcome.locations.end(), report.locations.begin(), report.locations.end());
             };
 
@@ -240,7 +247,7 @@ namespace tau::editor::asset_watch
                 asset_cook::cook_report_t report;
                 std::string err;
                 if (!asset_cook::cook_engine_assets(engine_files, err, &report, cancel.get())) { note_error(err); }
-                take(report);
+                take(report, tau::vfs::ENGINE_NS);
             }
 
             std::vector<fs::path> project_batch = std::move(game_files);
@@ -256,14 +263,14 @@ namespace tau::editor::asset_watch
                 {
                     note_error(err);
                 }
-                take(report);
+                take(report, tau::vfs::GAME_NS);
             }
             else if (!project_batch.empty())
             {
                 asset_cook::cook_report_t report;
                 std::string err;
                 if (!asset_cook::cook_assets(project_batch, err, &report, cancel.get())) { note_error(err); }
-                take(report);
+                take(report, tau::vfs::GAME_NS);
             }
 
             return outcome;
@@ -296,6 +303,8 @@ namespace tau::editor::asset_watch
         {
             thumbnails::cooked(outcome.reload);
             if (outcome.nodes_changed) { tau::nodes::load(); }
+            if (outcome.pixels_changed) { tau::particles::load(); }
+            for (const auto& [name_space, issues] : outcome.graph_issues) { particle_edit::cooked(name_space, issues); }
 
             // unsaved edits survive reloads of their deps
             tau::world_t& world = tau::engine::get_active_world();

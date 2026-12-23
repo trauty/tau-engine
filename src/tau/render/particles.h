@@ -1,6 +1,5 @@
 #pragma once
 
-#include "tau/asset.h"
 #include "tau/defines.h"
 #include "tau/render/frame.h"
 #include "tau/rhi/gpu_structs.h"
@@ -10,18 +9,14 @@
 
 #include <span>
 
-namespace tau
-{
-    struct material_t;
-    struct world_t;
-} // namespace tau
+namespace tau { struct world_t; }
 
 namespace tau::particles::detail { struct page_t; }
 namespace tau::renderer::stats { struct sink_t; }
 
-// the particles on the GPU (particles.slang, particle_sort.slang, particle_light.slang, particle_draw.slang): the
-// world's rings (particles_internal.h) move once a frame, a dispatch per kernel (a class's, an emitter's graph's:
-// particles/programs.h); each list of the transparent pass (a view's, its regions': transparency.h) then looks at them
+// the particles on the GPU (tau_particle_sim.slang, particle_sort.slang, particle_light.slang,
+// tau_particle_draw.slang): the world's rings (particles_internal.h) move once a frame, a dispatch per emitter's graph
+// (particles/programs.h); each list of the transparent pass (a view's, its regions': transparency.h) then looks at them
 // with its camera (a sprite per living one, culled), sorts them far to near, lights and fogs each once and draws them
 // in pieces between its glass surfaces. Nothing is read back; a world without particles adds no pass.
 // Large ROUND sprites (smoke) fill the most pixels and hold no detail: in up to TAU_PARTICLE_LAYERS pieces, the
@@ -34,8 +29,6 @@ namespace tau::renderer::particles
 
     // before the frame's first build
     void begin_frame();
-    // the material's class is built: particles may be born with it
-    bool usable(asset_t<material_t> material);
     // page.blocks of slots; false: out of memory
     bool create_page(tau::particles::detail::page_t& page);
     void destroy_page(tau::particles::detail::page_t& page);
@@ -70,7 +63,11 @@ namespace tau::renderer::particles
     struct sprites_t
     {
         pipelines::pipeline_h pipeline;
+        const world_t* world = nullptr;
         VkDeviceAddress emitters = 0;
+        // the sprites' particles, for steps of Pixel
+        VkDeviceAddress groups = 0;
+        f32 time = 0.0f;
         graph::buffer_h sprites;
         graph::buffer_h order;
         graph::buffer_h counters;

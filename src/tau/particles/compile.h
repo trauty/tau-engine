@@ -22,7 +22,8 @@ namespace tau::nodes { struct library_t; }
 // an emitter's graph as Slang: the nodes and links that differ from particle to particle are the code, every other
 // value a field of its parameters. The cooker builds the code's kernels, named by its hash; the engine makes the same
 // code to find them and fills the parameters, so a changed value needs no build, nor one that a source or the game
-// sets, and emitters that differ in values only share theirs
+// sets, and emitters that differ in values only share theirs. The steps of Pixel are code of their own: one shader
+// draws the sprites of all emitters (pixels.h)
 namespace tau::particles::detail
 {
     using nodes::issue_t;
@@ -89,6 +90,9 @@ namespace tau::particles::detail
 
         // the kernels', 0: none
         u64 hash = 0;
+        // its steps' of Pixel, 0: none; where their parameters begin in the block
+        u64 pixel = 0;
+        u32 pixel_offset = 0;
         // both with the exposed values as the effect has them, at its start
         block_t block;
         settings_t settings;
@@ -104,17 +108,23 @@ namespace tau::particles::detail
     bool feed(const plan_t& plan, std::span<const nodes::passed_t> registers, block_t& block);
     void feed(const plan_t& plan, std::span<const nodes::passed_t> registers, settings_t& settings);
 
+    struct code_t
+    {
+        std::string text;
+        // each line's node, 0: none
+        std::vector<u32> lines;
+    };
+
     struct compiled_t
     {
         // empty with issues
-        std::string source;
-        // each source line's node, 0: none
-        std::vector<u32> lines;
+        code_t kernels;
+        // a module (pixel_name) with a struct of the same name; empty: no steps of Pixel
+        code_t pixel;
         plan_t plan;
         std::vector<issue_t> issues;
     };
 
-    // of an emitter with steps
     TAU_ENGINE_API compiled_t compile(const particle_effect_t& effect, u32 emitter, const nodes::library_t& library);
 
     // what an effect gives one it plays
@@ -132,13 +142,21 @@ namespace tau::particles::detail
         std::vector<feed_t> feeds;
         std::vector<issue_t> issues;
     };
-    child_plan_t compile_child(const particle_effect_t& effect, u32 child, const nodes::library_t& library);
+    TAU_ENGINE_API child_plan_t compile_child(const particle_effect_t& effect, u32 child,
+                                              const nodes::library_t& library);
 
     // a new id for every emitter, node, effect and exposed value without one or with another's (the later in the
     // lists); links keep to the first
     TAU_ENGINE_API void give_ids(particle_effect_t& effect);
 
+    // where a node, an emitter, .. is, for a message: "Smoke > Update > Gravity"; empty: none has the id
+    TAU_ENGINE_API std::string place_of(const particle_effect_t& effect, u32 id, const nodes::library_t& library);
+
+    TAU_ENGINE_API std::string pixel_name(u64 hash);
+
     // the path its cooked kernels go by, as if the code were an asset of the namespace; no source is there
     TAU_ENGINE_API std::string kernels_path(std::string_view name_space, u64 hash);
+    // as of the shader that draws the sprites with everyone's steps of Pixel
+    TAU_ENGINE_API std::string draw_path(std::string_view name_space, u64 hash);
     TAU_ENGINE_API bool is_kernels_path(std::string_view vfs_path);
 } // namespace tau::particles::detail

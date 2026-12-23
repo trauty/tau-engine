@@ -21,6 +21,10 @@ namespace tau
 // physics, no events)
 namespace tau::particles
 {
+    // the cooked shader of the effects' steps of Pixel: after the cooked trees are mounted (render/classes.h), and when
+    // a cook changed it
+    TAU_ENGINE_API void load();
+
     struct burst_desc_t
     {
         vec3 at;

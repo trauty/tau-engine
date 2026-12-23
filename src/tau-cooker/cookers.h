@@ -22,18 +22,16 @@ namespace tau::cooker
         nlohmann::json import_defaults = nlohmann::json::object();
         // cores one cook may use, 0: all (a parallel batch gives each one)
         u32 threads = 0;
-        // the generated class modules' folder, a search path of every shader cook
+        // the generated class module's folder, a search path of every shader cook
         std::string generated_dir;
-        // the class files the scan found (canonical source -> struct, IShadedClass, IParticlePixel), checked against
-        // each cook
+        // [MaterialClass] files the scan found (canonical source -> struct, IShadedClass), checked against each cook
         struct scanned_class_t
         {
             std::string name;
             bool shaded = false;
-            bool pixel = false;
         };
         std::unordered_map<std::string, scanned_class_t> class_names;
-        // the class structs, each kind in id order: what generic entries are specialised for, by their constraint
+        // the class structs in id order: what generic entries are specialised for
         std::vector<std::string> class_order;
     };
 

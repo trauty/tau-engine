@@ -11,8 +11,8 @@
 #include "tau/assets/data.h"
 #include "tau/assets/texture.h"
 #include "tau/components/particles.h"
-#include "tau/ecs.h"
 #include "tau/nodes/graph.h"
+#include "tau/nodes/library.h"
 #include "tau/particles/compile.h"
 #include "tau/particles/effect.h"
 #include "tau/particles/particles.h"
@@ -20,6 +20,7 @@
 #include "tau/reflection.h"
 #include "tau/systems/guid.h"
 #include "tau/time.h"
+#include "tau/vfs.h"
 #include "tau/world.h"
 
 #include <algorithm>
@@ -202,6 +203,72 @@ namespace tau::editor::particle_edit
             if (source.effect.is_valid()) { return {}; }
             return {"No effect: nothing plays"};
         }
+
+        // of the last cooks
+        std::vector<asset_cook::graph_issue_t> g_cook_issues;
+        u32 g_cooks = 0;
+
+        // what is wrong with an effect's nodes, kept while it stays as it is
+        struct checked_t
+        {
+            asset_handle_t effect;
+            u32 version = 0;
+            u32 library = 0;
+            u32 cooks = 0;
+            std::vector<nodes::issue_t> issues;
+        };
+        checked_t g_checked;
+
+        const std::vector<nodes::issue_t>& check(asset_handle_t handle, const particle_effect_t& effect)
+        {
+            const data_asset_t* asset = assets::get(asset_t<data_asset_t>{handle});
+            const nodes::library_t& library = nodes::library();
+            checked_t& c = g_checked;
+            const u32 version = asset ? asset->version : 0;
+            if (c.effect == handle && c.version == version && c.library == library.version && c.cooks == g_cooks)
+            {
+                return c.issues;
+            }
+            c = {.effect = handle, .version = version, .library = library.version, .cooks = g_cooks};
+
+            // what is wrong with all of it every emitter says
+            const auto add = [&](u32 node, const std::string& text)
+            {
+                const auto same = [&](const nodes::issue_t& i) { return i.node == node && i.text == text; };
+                if (std::ranges::none_of(c.issues, same)) { c.issues.push_back({node, text}); }
+            };
+            const auto take = [&add](const std::vector<nodes::issue_t>& issues)
+            {
+                for (const nodes::issue_t& i : issues) { add(i.node, i.text); }
+            };
+            for (u32 i = 0; i < effect.emitters.size(); i++)
+            {
+                take(particles::detail::compile(effect, i, library).issues);
+            }
+            for (u32 i = 0; i < effect.effects.size(); i++)
+            {
+                take(particles::detail::compile_child(effect, i, library).issues);
+            }
+            const std::string path = assets::path_of(handle);
+            for (const asset_cook::graph_issue_t& i : g_cook_issues)
+            {
+                if (i.effect == path) { add(i.node, i.text); }
+            }
+            return c.issues;
+        }
+
+        std::vector<std::string> effect_notes(asset_handle_t handle, const void* value)
+        {
+            const particle_effect_t& effect = *static_cast<const particle_effect_t*>(value);
+            std::vector<std::string> out;
+            for (const nodes::issue_t& i : check(handle, effect))
+            {
+                const std::string place = particles::detail::place_of(effect, i.node, nodes::library());
+                // empty: of a node removed since the cook
+                if (!place.empty()) { out.push_back(place + ": " + i.text); }
+            }
+            return out;
+        }
     } // namespace
 
     void init(editor_context_t&)
@@ -221,9 +288,19 @@ namespace tau::editor::particle_edit
                                      return draw_values(world, child.effect, child.values);
                                  });
         panels::add_field_drawer(reflection::type_hash<nodes::input_t>(), hash_string("number"), &draw_number);
-        data_edit::add({.type_hash = reflection::type_hash<particle_effect_t>(),
-                        .before_store = [](void* value)
-                        { particles::detail::give_ids(*static_cast<particle_effect_t*>(value)); }});
+        data_edit::add(
+            {.type_hash = reflection::type_hash<particle_effect_t>(),
+             .before_store = [](void* value) { particles::detail::give_ids(*static_cast<particle_effect_t*>(value)); },
+             .notes = &effect_notes});
+    }
+
+    void cooked(std::string_view name_space, std::span<const asset_cook::graph_issue_t> issues)
+    {
+        const std::string prefix = vfs::asset_prefix(name_space);
+        std::erase_if(g_cook_issues,
+                      [&prefix](const asset_cook::graph_issue_t& i) { return i.effect.starts_with(prefix); });
+        g_cook_issues.insert(g_cook_issues.end(), issues.begin(), issues.end());
+        g_cooks++;
     }
 
     void update(world_t& world, editor_context_t& ctx)

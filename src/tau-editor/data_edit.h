@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace tau
 {
@@ -29,6 +30,8 @@ namespace tau::editor::data_edit
         void (*draw_inspector)(world_t& world, editor_context_t& ctx, asset_handle_t handle) = nullptr;
         // an edited value before it goes into the asset, to put right what an edit of single fields leaves
         void (*before_store)(void* value) = nullptr;
+        // what is wrong with a value, shown above its fields
+        std::vector<std::string> (*notes)(asset_handle_t handle, const void* value) = nullptr;
     };
     void add(const type_editor_t& editor);
 

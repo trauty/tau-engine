@@ -1,6 +1,6 @@
-// the particle class contract: a [ParticleClass] struct says how particles are born, move and look, its fields are the
-// emitter's parameters (a material names it). The engine moves a particle by its velocity, ages it, sorts, lights, fogs
-// and draws the sprites; most classes need no pixel code, one that does implements IParticlePixel
+// what the nodes of the particle effects' graphs work with. An emitter's steps say how its particles are born, move and
+// look; the engine moves a particle by its velocity, ages it, sorts, lights, fogs and draws the sprites. Few need steps
+// for their pixels too: while such an emitter plays every sprite is drawn by a heavier shader
 module tau_particle;
 
 __exported import tau_curve;
@@ -20,7 +20,8 @@ public static const uint PARTICLE_ORIENTED = TAU_PARTICLE_ORIENTED;
 // a function that is a node of the effects' graphs, "Group/Name" in their menus. What it takes says where it fits:
 //   inout Particle                      a step of Update (with ParticleFrame), of Spawn (with inout ParticleRandom), of both
 //   inout ParticleLook                  a step of Look
-//   neither, with a result or out ones  a value, for the inputs of others
+//   inout ParticlePixel                 a step of Pixel (with ParticlePixelInput, and Particle to read)
+//   none, with a result or out ones     a value, for the inputs of others
 // every other parameter is an input: its default, [Range], [Color], [Texture], [Enum], [Tooltip] are the editor's; a
 // Curve or a Gradient is one too, its keys set in the graph
 [__AttributeUsage(_AttributeTargets.Function)]
@@ -137,17 +138,6 @@ public ParticleLook particle_look(Particle p)
     return o;
 }
 
-// a [ParticleClass] struct implements it
-public interface IParticleClass
-{
-    // the source's frame, for a local emitter and the world's alike: at its origin, +y its up; the engine carries it to
-    // the world after. The lifetime is drawn already: shorter counts, longer does not
-    void spawn(inout Particle p, inout ParticleRandom random);
-    // the engine then moves it by its velocity; age >= lifetime ends it
-    void update(inout Particle p, ParticleFrame f);
-    ParticleLook look(Particle p, ParticleFrame f);
-}
-
 // a sprite's pixel before the light, the fog and the fade at surfaces
 public struct ParticlePixel
 {
@@ -155,6 +145,10 @@ public struct ParticlePixel
     public float opacity;
     // nits
     public float3 emission;
+    // how much of it is inside of the sprite's shape, its texture's or a step's: what is put on it later keeps to it
+    public float shape;
+    // what the light sees, in the sprite's frame (right, up, towards the viewer); made unit where longer
+    public float3 normal;
 };
 
 public struct ParticlePixelInput
@@ -174,16 +168,10 @@ public struct ParticlePixelInput
     public float random;
 };
 
-// the texture at uv, its two flipbook frames blended; without one the soft dot
-public float4 particle_texture(ParticlePixelInput s)
+// a texture as the sprite's own is laid over it: its two flipbook frames blended
+public float4 particle_sample(ParticlePixelInput s, uint texture)
 {
-    if (s.texture == PARTICLE_NO_TEXTURE)
-    {
-        const float2 q = s.uv * 2.0f - 1.0f;
-        const float a = saturate(1.0f - dot(q, q));
-        return float4(1.0f, 1.0f, 1.0f, a * a);
-    }
-    const Texture2D t = getTexture(s.texture);
+    const Texture2D t = getTexture(texture);
     const SamplerState linear = getSampler(TAU_SAMPLER_LINEAR_CLAMP);
     if (all(s.cells == 1u)) { return t.Sample(linear, s.uv); }
     const float2 cells = float2(s.cells);
@@ -197,7 +185,26 @@ public float4 particle_texture(ParticlePixelInput s)
     return lerp(a, b, frac(s.frame));
 }
 
-// the engine's pixel: the texture over look()'s values
+// the sprite's own; without one the soft dot
+public float4 particle_texture(ParticlePixelInput s)
+{
+    if (s.texture == PARTICLE_NO_TEXTURE)
+    {
+        const float2 q = s.uv * 2.0f - 1.0f;
+        const float a = saturate(1.0f - dot(q, q));
+        return float4(1.0f, 1.0f, 1.0f, a * a);
+    }
+    return particle_sample(s, s.texture);
+}
+
+// a ball bulging towards the viewer, longer than 1 outside of it
+public float3 particle_ball(float2 uv)
+{
+    const float2 q = float2(uv.x, 1.0f - uv.y) * 2.0f - 1.0f;
+    return float3(q, sqrt(max(1.0f - dot(q, q), 0.0f)));
+}
+
+// the engine's pixel, what the steps of Pixel start from: the texture over look()'s values
 public ParticlePixel particle_pixel(ParticlePixelInput s)
 {
     const float4 t = particle_texture(s);
@@ -205,15 +212,45 @@ public ParticlePixel particle_pixel(ParticlePixelInput s)
     o.color = s.color * t.rgb;
     o.opacity = s.opacity * t.a;
     o.emission = s.emission * t.rgb * t.a;
+    o.shape = t.a;
+    o.normal = particle_ball(s.uv);
     return o;
 }
 
-// a class whose pixels need code of their own; each is compiled into the one shader that draws every sprite, so few
-// should
-public interface IParticlePixel : IParticleClass
+// smooth, a hill or a valley per unit, any height in [0, 1] about as often; detail: finer ones on top, each half as high
+public float particle_noise(float3 p, uint detail)
 {
-    ParticlePixel pixel(ParticlePixelInput s);
+    float sum = 0.0f;
+    float most = 0.0f;
+    float share = 1.0f;
+    const uint count = clamp(detail, 1u, 4u);
+    for (uint k = 0; k < count; ++k)
+    {
+        sum += share * lattice_noise(p);
+        most += share;
+        share *= 0.5f;
+        p = 2.0f * p + 17.3f;
+    }
+    // the sum's heights gather in the middle
+    const float w = count == 1u ? 0.35f : 0.25f;
+    return smoothstep(0.5f - w, 0.5f + w, sum / most);
+}
+
+float lattice(int3 at) { return float(pcg3d(uint3(at)).x >> 8) * (1.0f / 16777216.0f); }
+
+float lattice_noise(float3 p)
+{
+    const int3 at = int3(floor(p));
+    const float3 f = p - floor(p);
+    const float3 w = f * f * (3.0f - 2.0f * f);
+    const float4 near = float4(lattice(at), lattice(at + int3(1, 0, 0)), lattice(at + int3(0, 1, 0)),
+                               lattice(at + int3(1, 1, 0)));
+    const float4 far = float4(lattice(at + int3(0, 0, 1)), lattice(at + int3(1, 0, 1)), lattice(at + int3(0, 1, 1)),
+                              lattice(at + int3(1, 1, 1)));
+    const float4 z = lerp(near, far, w.z);
+    const float2 y = lerp(z.xy, z.zw, w.y);
+    return lerp(y.x, y.y, w.x);
 }
 
 // an emitter's parameters
-public T load_particle_class<T>(uint64_t params) { return getBufferAs<T>(params).load_at(0u); }
+public T particle_params<T>(uint64_t params) { return getBufferAs<T>(params).load_at(0u); }

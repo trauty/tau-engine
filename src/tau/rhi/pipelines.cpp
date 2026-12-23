@@ -1,7 +1,6 @@
 #include "pipelines.h"
 
 #include "tau/asset.h"
-#include "tau/assets/class_list_format.h"
 #include "tau/assets/shader.h"
 #include "tau/jobs.h"
 #include "tau/log.h"
@@ -66,8 +65,6 @@ namespace tau::renderer::pipelines
             // the names matched the file's; else no kernels
             bool matched = false;
             bool classes = false;
-            // the kind of its class parameter
-            class_kind_e kind = class_kind_e::MATERIAL;
             u64 version = 0;
             // by switches x class id, by switches for an entry without a class parameter
             std::vector<u32> slots;
@@ -82,8 +79,7 @@ namespace tau::renderer::pipelines
         std::unordered_map<std::string, entry_info_t> g_entries;
         std::vector<family_t> g_families(1);
         std::unordered_map<std::string, u32> g_family_by_key;
-        // by class_kind_e, in id order
-        std::array<std::vector<std::string>, static_cast<size_t>(class_kind_e::COUNT)> g_class_names;
+        std::vector<std::string> g_class_names;
         // the class list, an entry or a slot changed: families resolve anew
         u64 g_version = 1;
         VkPipelineLayout g_layout = VK_NULL_HANDLE;
@@ -439,15 +435,8 @@ namespace tau::renderer::pipelines
             return it == g_by_key.end() ? 0 : it->second;
         }
 
-        const std::vector<std::string>& class_names(const family_t& f)
-        { return g_class_names[static_cast<size_t>(f.kind)]; }
-
         // slots per switch combination
-        u32 classes_max(const family_t& f)
-        {
-            if (!f.classes) { return 1; }
-            return f.kind == class_kind_e::PARTICLE ? TAU_PARTICLE_CLASS_MAX : TAU_MATERIAL_CLASS_MAX;
-        }
+        u32 classes_max(const family_t& f) { return f.classes ? TAU_MATERIAL_CLASS_MAX : 1; }
 
         // g_mutex held: the caller's names against the entry's switches, then the slots by them
         // false: no kernel names the entry (yet)
@@ -495,10 +484,9 @@ namespace tau::renderer::pipelines
                     f.slots[bits] = slot_of(key_of(f.path, f.entry, file_bits, {}));
                     continue;
                 }
-                const std::vector<std::string>& names = class_names(f);
-                for (size_t c = 0; c < names.size() && c < per; c++)
+                for (size_t c = 0; c < g_class_names.size() && c < per; c++)
                 {
-                    f.slots[bits * per + c] = slot_of(key_of(f.path, f.entry, file_bits, names[c]));
+                    f.slots[bits * per + c] = slot_of(key_of(f.path, f.entry, file_bits, g_class_names[c]));
                 }
             }
             return true;
@@ -509,7 +497,7 @@ namespace tau::renderer::pipelines
         {
             if (!f.matched) { return true; }
             const u32 per = classes_max(f);
-            const size_t used = f.classes ? std::min<size_t>(class_names(f).size(), per) : 1;
+            const size_t used = f.classes ? std::min<size_t>(g_class_names.size(), per) : 1;
             for (size_t at = 0; at < f.slots.size(); at += per)
             {
                 for (size_t c = 0; c < used; c++)
@@ -1027,10 +1015,6 @@ namespace tau::renderer::pipelines
 
     family_h find_family(std::string_view shader_path, std::string_view entry,
                          std::initializer_list<std::string_view> switches)
-    { return find_family(shader_path, entry, switches, class_kind_e::MATERIAL); }
-
-    family_h find_family(std::string_view shader_path, std::string_view entry,
-                         std::initializer_list<std::string_view> switches, class_kind_e kind)
     {
         std::string key = entry_key(shader_path, entry);
         for (std::string_view name : switches)
@@ -1053,7 +1037,6 @@ namespace tau::renderer::pipelines
             f.path = std::string(shader_path);
             f.entry = std::string(entry);
             f.names.assign(switches.begin(), switches.end());
-            f.kind = kind;
             g_family_by_key.emplace(std::move(key), index);
             // the names checked now, so a mismatch shows at init; before the first build by it
             if (resolve(f) || !g_built) { return {index}; }
@@ -1089,10 +1072,10 @@ namespace tau::renderer::pipelines
         return pick(f, switches, class_id);
     }
 
-    void set_class_names(class_kind_e kind, std::span<const std::string> names)
+    void set_class_names(std::span<const std::string> names)
     {
         std::scoped_lock lock(g_mutex);
-        g_class_names[static_cast<size_t>(kind)].assign(names.begin(), names.end());
+        g_class_names.assign(names.begin(), names.end());
         g_version++;
     }
 

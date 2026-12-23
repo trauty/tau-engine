@@ -147,8 +147,6 @@
 // buckets, the resolve's tile lists and the GI's job bins follow the cap
 #define TAU_MATERIAL_CLASS_MAX 16u
 #define TAU_MATERIAL_CLASS_NONE 0xFFFFFFFFu
-// particle classes, ids of their own
-#define TAU_PARTICLE_CLASS_MAX 64u
 
 // geometry culling: a bucket per raster mode (pipelines::raster_mode_e) x (opaque, masked per class, clipped)
 #define TAU_CULL_MODES 3u
@@ -762,7 +760,7 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 // ParticleEmitterData.flags
 #define TAU_PARTICLE_LIT 1u   // else only its emission
 #define TAU_PARTICLE_ROUND 2u // brighter towards the light, as a ball
-#define TAU_PARTICLE_PIXEL 4u // its class has a pixel() of its own
+#define TAU_PARTICLE_PIXEL 4u // its pixels have steps of their own
 #define TAU_PARTICLE_HALF 8u  // its large ones may go into a half-resolution layer
 // ParticleSprite.light_dir's top two bits: how it faces
 #define TAU_PARTICLE_BILLBOARD 0u

@@ -48,6 +48,8 @@ namespace tau::editor::widgets
     std::string label_column(const char* label);
     // the value column's screen x on the row label_column started
     f32 value_column_x();
+    // what keeps something from working, in the warnings' colour with their icon
+    void warning(const std::string& text);
     // the hovered field's tooltip, its whole label first when the column cut it
     void field_tooltip(const char* text);
 

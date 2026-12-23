@@ -189,6 +189,147 @@ public namespace tau_nodes
     public void soft_edges(inout ParticleLook o, [Tooltip("Metres in front of one")] float distance = 0.1f)
     { o.softness = distance; }
 
+    // Pixel: the sprite's texture is there already, or the soft dot
+
+    void set_shape(ParticlePixelInput s, inout ParticlePixel o, float inside)
+    {
+        o.color = s.color;
+        o.opacity = s.opacity * inside;
+        o.emission = s.emission * inside;
+        o.shape = inside;
+    }
+
+    [ParticleNode("Pixel/Square")]
+    [Tooltip("The whole sprite in place of the texture")]
+    public void square(ParticlePixelInput s, inout ParticlePixel o) { set_shape(s, o, 1.0f); }
+
+    [ParticleNode("Pixel/Disc")]
+    [Tooltip("A disc in place of the texture, sharp at any size")]
+    public void disc(ParticlePixelInput s, inout ParticlePixel o,
+                     [Range(0.0, 1.0)][Tooltip("The share of it its edge fades over")] float softness = 0.0f)
+    {
+        const float r = length(s.uv * 2.0f - 1.0f);
+        set_shape(s, o, saturate((1.0f - r) / max(max(fwidth(r), softness), 1e-5f)));
+    }
+
+    [ParticleNode("Pixel/Ring")]
+    [Tooltip("A ring in place of the texture, sharp at any size")]
+    public void ring(ParticlePixelInput s, inout ParticlePixel o,
+                     [Range(0.0, 1.0)][Tooltip("The share of it that is the hole")] float hole = 0.8f,
+                     [Range(0.0, 1.0)][Tooltip("The share of it its edges fade over")] float softness = 0.0f)
+    {
+        const float r = length(s.uv * 2.0f - 1.0f);
+        const float w = max(max(fwidth(r), softness), 1e-5f);
+        set_shape(s, o, saturate((1.0f - r) / w) * (hole > 0.0f ? saturate((r - hole) / w + 0.5f) : 1.0f));
+    }
+
+    [ParticleNode("Pixel/Texture Layer")]
+    [Tooltip("Times another texture, repeated and moving: fire, energy, wisps")]
+    public void texture_layer(ParticlePixelInput s, inout ParticlePixel o, ParticleFrame f,
+                              [Texture] uint texture = PARTICLE_NO_TEXTURE,
+                              [Tooltip("Times across the sprite")] float2 tiles = float2(1.0f, 1.0f),
+                              [Tooltip("Of itself a second, y down")] float2 scroll = float2(0.0f, 0.0f),
+                              [Range(0.0, 1.0)] float strength = 1.0f,
+                              [Tooltip("Another part of it for each particle")] bool vary = true)
+    {
+        if (texture == PARTICLE_NO_TEXTURE) { return; }
+        const float2 from = vary ? float2(s.random, frac(s.random * 61.0f)) : float2(0.0f, 0.0f);
+        const float4 t = getTexture(texture).Sample(getSampler(SAMPLER_LINEAR_REPEAT),
+                                                    s.uv * tiles + from - scroll * f.time);
+        const float4 c = 1.0f + (t - 1.0f) * strength;
+        o.color *= c.rgb;
+        o.opacity *= c.a;
+        o.emission *= c.rgb * c.a;
+        o.shape *= c.a;
+    }
+
+    [ParticleNode("Pixel/Dissolve")]
+    [Tooltip("Eaten away in patches, their edges may glow")]
+    public void dissolve(ParticlePixelInput s, inout ParticlePixel o,
+                         [Range(0.0, 1.0)][Tooltip("0: whole, 1: gone; link Age to it for over its life")]
+                         float amount = 0.5f,
+                         [Tooltip("The share of the sprite a patch is wide")] float size = 0.25f,
+                         [Range(0.0, 1.0)][Tooltip("How wide a patch's edge is")] float edge = 0.1f,
+                         [Color] float3 edge_color = float3(1.0f, 0.4f, 0.1f), [Tooltip("Nits")] float edge_nits = 0.0f)
+    {
+        const float n = particle_noise(float3(s.uv / max(size, 1e-3f), s.random * 251.0f), 3u);
+        const float w = max(edge, 1e-3f);
+        const float left = n - amount * (1.0f + w) + w;
+        const float whole = saturate(left / w);
+        o.emission = o.emission * whole + edge_color * (edge_nits * o.shape * 4.0f * whole * (1.0f - whole));
+        o.opacity *= whole;
+        o.shape *= whole;
+    }
+
+    [ParticleNode("Pixel/Normal Map")]
+    [Tooltip("What the light sees in place of a ball; a flipbook's frames go with the texture's")]
+    public void normal_map(ParticlePixelInput s, inout ParticlePixel o, [Texture] uint texture = PARTICLE_NO_TEXTURE,
+                           float strength = 1.0f)
+    {
+        if (texture == PARTICLE_NO_TEXTURE) { return; }
+        const float3 n = particle_sample(s, texture).xyz * 2.0f - 1.0f;
+        o.normal = normalize(float3(n.xy * strength, max(n.z, 1e-3f)));
+    }
+
+    [ParticleNode("Pixel/Set Colour")]
+    [Tooltip("Of the light it scatters, within the shape; alpha is how much it covers")]
+    public void set_pixel(inout ParticlePixel o, [Color] float4 color = float4(1.0f, 1.0f, 1.0f, 1.0f))
+    {
+        o.color = color.rgb;
+        o.opacity = color.a * o.shape;
+    }
+
+    [ParticleNode("Pixel/Fade")]
+    [Tooltip("Times this, its cover, its light and its shape: noise or a curve cuts it out")]
+    public void fade_pixel(inout ParticlePixel o, [Range(0.0, 1.0)] float by = 0.5f)
+    {
+        o.opacity *= by;
+        o.emission *= by;
+        o.shape *= by;
+    }
+
+    [ParticleNode("Pixel/Glow")]
+    [Tooltip("Adds light of its own, within the shape")]
+    public void glow_pixel(inout ParticlePixel o, [Color] float3 color = float3(1.0f, 1.0f, 1.0f),
+                           [Tooltip("Nits")] float nits = 1000.0f)
+    { o.emission += color * (nits * o.shape); }
+
+    // values in Pixel only
+
+    [ParticleNode("Sprite/Position")]
+    [Tooltip("Where on the sprite: from its left top corner to the right bottom one; 0 in the middle to 1 at the edge; "
+             "around the middle, 0 to 1 from the top clockwise")]
+    public void sprite_position(ParticlePixelInput s, out float2 uv, out float from_middle, out float around)
+    {
+        const float2 q = s.uv * 2.0f - 1.0f;
+        uv = s.uv;
+        from_middle = length(q);
+        around = frac(atan2(q.x, -q.y) / 6.2831853f + 1.0f);
+    }
+
+    [ParticleNode("Sprite/Texture")]
+    [Tooltip("A texture's colour at this pixel")]
+    public void sprite_texture(ParticlePixelInput s, out float4 color, out float alpha,
+                               [Texture] uint texture = PARTICLE_NO_TEXTURE,
+                               [Tooltip("Times across the sprite")] float2 tiles = float2(1.0f, 1.0f),
+                               [Tooltip("Of itself, y down")] float2 offset = float2(0.0f, 0.0f))
+    {
+        color = 1.0f;
+        if (texture != PARTICLE_NO_TEXTURE)
+        {
+            color = getTexture(texture).Sample(getSampler(SAMPLER_LINEAR_REPEAT), s.uv * tiles + offset);
+        }
+        alpha = color.a;
+    }
+
+    [ParticleNode("Sprite/Noise")]
+    [Tooltip("Smooth hills and valleys from 0 to 1, each particle its own")]
+    public float sprite_noise(ParticlePixelInput s, ParticleFrame f,
+                              [Tooltip("The share of the sprite one is wide")] float size = 0.25f,
+                              [Tooltip("How often a second they change")] float speed = 0.0f,
+                              [Range(1.0, 4.0)][Tooltip("Finer ones on top")] uint detail = 2u)
+    { return particle_noise(float3(s.uv / max(size, 1e-3f), s.random * 251.0f + speed * f.time), detail); }
+
     // values
 
     [ParticleNode("Values/Over Life")]

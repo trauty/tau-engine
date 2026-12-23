@@ -1,13 +1,11 @@
 #include "particles.h"
 
-#include "tau/assets/material.h"
-#include "tau/assets/shader.h"
 #include "tau/assets/texture.h"
 #include "tau/log.h"
 #include "tau/particles/particles_internal.h"
+#include "tau/particles/pixels.h"
 #include "tau/particles/programs.h"
 #include "tau/profiling.h"
-#include "tau/render/classes.h"
 #include "tau/render/dir_light_shadows.h"
 #include "tau/render/gi.h"
 #include "tau/render/history.h"
@@ -43,15 +41,19 @@ namespace tau::renderer::particles
 {
     using tau::particles::detail::birth_t;
     using tau::particles::detail::block_t;
+    using tau::particles::detail::NO_PLACE;
     using tau::particles::detail::NONE;
     using tau::particles::detail::own_block_t;
     using tau::particles::detail::page_t;
+    using tau::particles::detail::pixel_pipelines_t;
+    using tau::particles::detail::plan_t;
+    using tau::particles::detail::program_t;
     using tau::particles::detail::ring_t;
     using tau::particles::detail::state_t;
 
     namespace
     {
-        constexpr const char* SIM_PATH = "engine://assets/shaders/particles.slang";
+        constexpr const char* ARGS_PATH = "engine://assets/shaders/particles.slang";
         constexpr const char* SORT_PATH = "engine://assets/shaders/particle_sort.slang";
         constexpr const char* LIGHT_PATH = "engine://assets/shaders/particle_light.slang";
         constexpr const char* DRAW_PATH = "engine://assets/shaders/particle_draw.slang";
@@ -62,8 +64,6 @@ namespace tau::renderer::particles
 
         struct pipelines_t
         {
-            pipelines::family_h update;
-            pipelines::family_h look;
             pipelines::pipeline_h args;
             pipelines::pipeline_h count;
             pipelines::pipeline_h scan;
@@ -71,10 +71,8 @@ namespace tau::renderer::particles
             pipelines::pipeline_h scatter;
             // switch: full (as transparency's)
             pipelines::family_h light;
-            // switch: pixel (some class drawn has a pixel() of its own)
-            pipelines::family_h draw;
-            pipelines::family_h draw_masked;
-            pipelines::family_h front;
+            // the engine's pixel; as soon as some emitter drawn has steps of its own: pixels.h's
+            pixel_pipelines_t draw;
             pipelines::pipeline_h half_depth;
             pipelines::pipeline_h over;
         };
@@ -97,7 +95,7 @@ namespace tau::renderer::particles
             VkDeviceAddress groups = 0;
             u32 group_count = 0;
             f32 time = 0.0f;
-            // some class has a pixel() of its own; some are seen by their emission alone
+            // some have pixels of their own; some are seen by their emission alone
             bool pixel = false;
             bool glows = false;
             // some may go into a layer
@@ -147,28 +145,16 @@ namespace tau::renderer::particles
         // per ring its emitter's index this frame, NONE: not simulated
         std::vector<u32> g_emitter_of;
 
-        // a program (particles/programs.h) or a material as asked for since the frame began
+        // a program (particles/programs.h) as asked for since the frame began
         struct known_t
         {
             u32 program = NONE;
-            asset_handle_t material;
-            // a material's; TAU_MATERIAL_CLASS_NONE: no particle class, or not built
-            u32 particle_class = TAU_MATERIAL_CLASS_NONE;
             // into g_kernels, NONE: not there
             u32 kernels = NONE;
             // its parameters this frame, 0: not uploaded yet
             VkDeviceAddress params = 0;
         };
         std::vector<known_t> g_known;
-
-        u32 class_of(asset_t<material_t> handle)
-        {
-            const material_t* mat = assets::get(handle);
-            if (!mat || mat->data.empty()) { return TAU_MATERIAL_CLASS_NONE; }
-            const shader_t* shader = assets::get(mat->shader);
-            if (!shader || shader->kind() != shader_kind_e::PARTICLE_CLASS) { return TAU_MATERIAL_CLASS_NONE; }
-            return classes::index_of(mat->shader.handle.guid, class_kind_e::PARTICLE);
-        }
 
         // NONE: one of them is not built
         u32 kernels_of(pipelines::pipeline_h update, pipelines::pipeline_h look)
@@ -181,28 +167,11 @@ namespace tau::renderer::particles
             return static_cast<u32>(g_kernels.size() - 1);
         }
 
-        known_t& know(asset_t<material_t> handle)
-        {
-            const auto it = std::ranges::find_if(g_known, [&](const known_t& k)
-                                                 { return k.program == NONE && k.material == handle.handle; });
-            if (it != g_known.end()) { return *it; }
-            known_t k = {.material = handle.handle};
-            const u32 particle_class = class_of(handle);
-            if (particle_class < TAU_PARTICLE_CLASS_MAX)
-            {
-                k.kernels = kernels_of(pipelines::kernel(g_pipelines.update, 0, particle_class),
-                                       pipelines::kernel(g_pipelines.look, 0, particle_class));
-                if (k.kernels != NONE) { k.particle_class = particle_class; }
-            }
-            return g_known.emplace_back(k);
-        }
-
         known_t& know(const ring_t& r)
         {
-            if (r.program == NONE) { return know(r.material); }
             const auto it = std::ranges::find(g_known, r.program, &known_t::program);
             if (it != g_known.end()) { return *it; }
-            const tau::particles::detail::program_t& p = tau::particles::detail::program(r.program);
+            const program_t& p = tau::particles::detail::program(r.program);
             return g_known.emplace_back(known_t{.program = r.program, .kernels = kernels_of(p.update, p.look)});
         }
 
@@ -230,12 +199,6 @@ namespace tau::renderer::particles
         VkDeviceAddress params_of(known_t& k)
         {
             if (k.params != 0) { return k.params; }
-            if (k.program == NONE)
-            {
-                const material_t* mat = assets::get(asset_t<material_t>{k.material});
-                k.params = upload_frame_data(mat->data.data(), mat->data.size());
-                return k.params;
-            }
             k.params = upload_block(tau::particles::detail::program(k.program).plan.block);
             return k.params;
         }
@@ -568,12 +531,23 @@ namespace tau::renderer::particles
             }
         }
 
+        const pixel_pipelines_t& draws_with(const world_frame_t& f)
+        { return f.pixel ? tau::particles::detail::pixel_pipelines() : g_pipelines.draw; }
+
+        // steps of Pixel may read the particle
+        void use_own_pixels(graph::graph_t& g, graph::pass_h pass, const sprites_t& s)
+        {
+            const world_frame_t* f = frame_of(*s.world);
+            if (!f->pixel) { return; }
+            use_pages(g, pass, *world_access_t::particles(*s.world), f->pages, graph::access_e::STORAGE_READ);
+        }
+
         // the ring as an emitter of this frame, its kernels; NONE: they are not there
         u32 add_emitter(const state_t& s, const ring_t& r)
         {
             known_t& k = know(r);
             if (k.kernels == NONE) { return NONE; }
-            const bool own = k.program == NONE;
+            const plan_t& plan = tau::particles::detail::program(k.program).plan;
             const own_block_t* values = tau::particles::detail::block_of(s, r);
             const mat4 to_world = r.local ? r.to_world : mat4{};
             vec3 down = {0.0f, -1.0f, 0.0f};
@@ -584,11 +558,17 @@ namespace tau::renderer::particles
                 .down = len > 1e-9f ? down * (1.0f / len) : vec3{0.0f, -1.0f, 0.0f},
                 .params = values ? upload_block(values->block) : params_of(k),
                 .slots = s.pages[r.page].address + VkDeviceSize(r.first) * sizeof(gpu::Particle),
-                .particle_class = own ? k.particle_class : 0,
             };
             if (r.light != particle_light_e::NONE) { e.flags |= TAU_PARTICLE_LIT; }
             if (r.light == particle_light_e::ROUND) { e.flags |= TAU_PARTICLE_ROUND; }
-            if (own && classes::particle_pixel(k.particle_class)) { e.flags |= TAU_PARTICLE_PIXEL; }
+            // in no shader yet: as if it had none
+            const u32 place = plan.pixel != 0 ? tau::particles::detail::pixel_place(plan.pixel) : NO_PLACE;
+            if (place != NO_PLACE)
+            {
+                e.flags |= TAU_PARTICLE_PIXEL;
+                e.pixel = place;
+                e.pixel_params = e.params + plan.pixel_offset;
+            }
             if (r.light == particle_light_e::ROUND && !r.full_resolution) { e.flags |= TAU_PARTICLE_HALF; }
             g_emitters.push_back(e);
             return k.kernels;
@@ -597,17 +577,15 @@ namespace tau::renderer::particles
 
     void init()
     {
-        g_pipelines.update = pipelines::find_family(SIM_PATH, "cs_particle_update", {}, class_kind_e::PARTICLE);
-        g_pipelines.look = pipelines::find_family(SIM_PATH, "cs_particle_look", {}, class_kind_e::PARTICLE);
-        g_pipelines.args = pipelines::find(SIM_PATH, "cs_particle_args");
+        g_pipelines.args = pipelines::find(ARGS_PATH, "cs_particle_args");
         g_pipelines.count = pipelines::find(SORT_PATH, "cs_sort_count");
         g_pipelines.scan = pipelines::find(SORT_PATH, "cs_sort_scan");
         g_pipelines.sums = pipelines::find(SORT_PATH, "cs_sort_sums");
         g_pipelines.scatter = pipelines::find(SORT_PATH, "cs_sort_scatter");
         g_pipelines.light = pipelines::find_family(LIGHT_PATH, "cs_particle_light", {"full"});
-        g_pipelines.draw = pipelines::find_family(DRAW_PATH, "fs_particle", {"pixel"});
-        g_pipelines.draw_masked = pipelines::find_family(DRAW_PATH, "fs_particle_masked", {"pixel"});
-        g_pipelines.front = pipelines::find_family(DRAW_PATH, "fs_particle_front", {"pixel"});
+        g_pipelines.draw = {.over = pipelines::find(DRAW_PATH, tau::particles::detail::DRAW_OVER),
+                            .masked = pipelines::find(DRAW_PATH, tau::particles::detail::DRAW_MASKED),
+                            .front = pipelines::find(DRAW_PATH, tau::particles::detail::DRAW_FRONT)};
         g_pipelines.half_depth = pipelines::find(HALF_PATH, "fs_particle_half_depth");
         g_pipelines.over = pipelines::find(HALF_PATH, "fs_particle_over");
     }
@@ -621,6 +599,7 @@ namespace tau::renderer::particles
         g_frame_count = 0;
         g_stats.clear();
         tau::particles::detail::clear_programs();
+        tau::particles::detail::clear_pixels();
     }
 
     void begin_frame()
@@ -629,8 +608,6 @@ namespace tau::renderer::particles
         g_known.clear();
         g_kernels.clear();
     }
-
-    bool usable(asset_t<material_t> material) { return know(material).kernels != NONE; }
 
     bool create_page(page_t& page)
     {
@@ -778,9 +755,8 @@ namespace tau::renderer::particles
         const world_frame_t* f = frame_of(*t.world);
         if (!s || !f) { return {}; }
         // what only glows is in the mask of the modes that would lose it
-        const pipelines::family_h family =
-            f->glows && aa::reads_coverage(t.view.aa_mode) ? g_pipelines.draw_masked : g_pipelines.draw;
-        const pipelines::pipeline_h draw = pipelines::kernel(family, f->pixel ? 1 : 0);
+        const pixel_pipelines_t& with = draws_with(*f);
+        const pipelines::pipeline_h draw = f->glows && aa::reads_coverage(t.view.aa_mode) ? with.masked : with.over;
         // still compiling: a pass without it would fail
         if (pipelines::get(draw) == VK_NULL_HANDLE) { return {}; }
         ZoneScopedN("Particles");
@@ -803,11 +779,9 @@ namespace tau::renderer::particles
             .fogged = list.fogged,
         };
         std::ranges::copy(list.planes, p.planes);
-        const pipelines::pipeline_h front = pipelines::kernel(g_pipelines.front, f->pixel ? 1 : 0);
-        if (f->half && t.settings->graphics.particles.half_resolution && pipelines::get(front) != VK_NULL_HANDLE &&
+        if (f->half && t.settings->graphics.particles.half_resolution && pipelines::get(with.front) != VK_NULL_HANDLE &&
             pipelines::get(g_pipelines.half_depth) != VK_NULL_HANDLE &&
-            pipelines::get(g_pipelines.over) != VK_NULL_HANDLE &&
-            pipelines::get(pipelines::kernel(g_pipelines.draw, f->pixel ? 1 : 0)) != VK_NULL_HANDLE)
+            pipelines::get(g_pipelines.over) != VK_NULL_HANDLE && pipelines::get(with.over) != VK_NULL_HANDLE)
         {
             p.layered = layered_pieces(list.surfaces);
         }
@@ -846,7 +820,10 @@ namespace tau::renderer::particles
         conditional(sort);
 
         sprites_t out = {.pipeline = draw,
+                         .world = t.world,
                          .emitters = f->emitters,
+                         .groups = f->groups,
+                         .time = f->time,
                          .sprites = p.sprites,
                          .order = order,
                          .counters = p.counters,
@@ -862,7 +839,7 @@ namespace tau::renderer::particles
             p.front_size = scaled(view, TAU_PARTICLE_FRONT_SCALE);
             const graph::pass_h pass = graph::add_pass(
                 g, "ParticleFront", &record_front,
-                layer_pass_t{.sprites = out, .predicate = p.predicate, .pipeline = front, .view = view});
+                layer_pass_t{.sprites = out, .predicate = p.predicate, .pipeline = with.front, .view = view});
             for (graph::image_h& image : p.front)
             {
                 image = graph::create_image(g, "ParticleFront",
@@ -875,6 +852,7 @@ namespace tau::renderer::particles
             graph::use(g, pass, order, access_e::STORAGE_READ);
             graph::use(g, pass, p.counters, access_e::STORAGE_READ);
             graph::use(g, pass, p.counters, access_e::INDIRECT);
+            use_own_pixels(g, pass, out);
             conditional(pass);
         }
 
@@ -931,7 +909,7 @@ namespace tau::renderer::particles
         graph::use(g, down, depth, access_e::SAMPLED, graph::load_e::LOAD, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
         uses(down);
 
-        p.pipeline = pipelines::kernel(g_pipelines.draw, f->pixel ? 1 : 0);
+        p.pipeline = draws_with(*f).over;
         VkClearValue clear = {};
         clear.color.float32[3] = 1.0f;
         for (u32 piece = 0; piece < s.pieces; piece++)
@@ -950,6 +928,7 @@ namespace tau::renderer::particles
             graph::use(g, pass, s.sprites, access_e::STORAGE_READ);
             graph::use(g, pass, s.order, access_e::STORAGE_READ);
             graph::use(g, pass, s.counters, access_e::INDIRECT);
+            use_own_pixels(g, pass, s);
             uses(pass);
             p.layer++;
         }
@@ -962,6 +941,7 @@ namespace tau::renderer::particles
         graph::use(g, pass, s.sprites, access_e::STORAGE_READ);
         graph::use(g, pass, s.order, access_e::STORAGE_READ);
         graph::use(g, pass, s.counters, access_e::INDIRECT);
+        use_own_pixels(g, pass, s);
         if (s.layered == 0) { return; }
         graph::use(g, pass, s.counters, access_e::STORAGE_READ);
         graph::use(g, pass, s.half_depth, access_e::SAMPLED, graph::load_e::LOAD,
@@ -983,7 +963,9 @@ namespace tau::renderer::particles
             .depth = graph::sampled_id(*rc.graph, depth),
             .steady = s.steady ? 1u : 0u,
             .half_depth = graph::sampled_id(*rc.graph, s.half_depth),
+            .time = s.time,
             .clip = s.clip,
+            .groups = s.groups,
         };
         for (u32 i = 0; i < TAU_PARTICLE_LAYERS; i++) { params.layers[i] = graph::sampled_id(*rc.graph, s.layers[i]); }
         return upload_frame_data(&params, sizeof(params));

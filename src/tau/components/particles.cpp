@@ -1,8 +1,6 @@
 #include "tau/components/particles.h"
 
-#include "tau/assets/material.h"
 #include "tau/components/reflect.h"
-#include "tau/nodes/graph.h"
 #include "tau/particles/effect.h"
 #include "tau/reflection.h"
 
@@ -19,9 +17,6 @@ namespace tau::reflection
             .field<&particle_emitter_t::id>(hidden)
             .field<&particle_emitter_t::at>(hidden)
             .field<&particle_emitter_t::name>()
-            .field<&particle_emitter_t::material>(tooltip("Without steps: of a particle class, "
-                                                          "engine://assets/shaders/sprites.slang or one of the "
-                                                          "project's"))
             .field<&particle_emitter_t::rate>(min(0.0), units::PER_SECOND, tooltip("Born a second"))
             .field<&particle_emitter_t::burst>(tooltip("Born at once as it starts"))
             .field<&particle_emitter_t::interval>(min(0.0), units::SECONDS,
@@ -39,7 +34,10 @@ namespace tau::reflection
                         "several times as fast"))
             .field<&particle_emitter_t::spawn>(tooltip("Its steps at a particle's birth, in this order"))
             .field<&particle_emitter_t::update>(tooltip("Its steps every frame, in this order"))
-            .field<&particle_emitter_t::look>(tooltip("Its steps for how a particle is seen, in this order"));
+            .field<&particle_emitter_t::look>(tooltip("Its steps for how a particle is seen, in this order"))
+            .field<&particle_emitter_t::pixel>(tooltip(
+                "Its steps for each pixel of a particle, in this order, after its texture. While an effect with "
+                "some plays every particle costs a little more to draw"));
 
         structure<particle_child_t>(types, label("Effect"))
             .field<&particle_child_t::id>(hidden)

@@ -13,11 +13,7 @@
 #include <span>
 #include <vector>
 
-namespace tau
-{
-    struct material_t;
-    struct world_t;
-} // namespace tau
+namespace tau { struct world_t; }
 
 // the CPU's side of a world's particles: who bears how many when, and which slots may still hold a living one. The GPU
 // moves them (render/particles.h). Particles of one emitter live in a ring of slots, in the order they were born
@@ -58,9 +54,10 @@ namespace tau::particles::detail
         // a play writes it every frame; how many rings read it
         bool written = false;
         u32 rings = 0;
-        // program_t::made it is laid out for, that plan's hash
+        // program_t::made it is laid out for, that plan's hashes
         u32 made = 0;
         u64 hash = 0;
+        u64 pixel = 0;
         block_t block;
     };
 
@@ -69,9 +66,8 @@ namespace tau::particles::detail
         bool used = false;
         // bears no more: goes once the last one is dead
         bool closed = false;
-        // an emitter's with steps (programs.h), else its material's class
+        // the emitter's (programs.h)
         u32 program = NONE;
-        asset_t<material_t> material;
         // into state_t::blocks, NONE: the program's
         u32 block = NONE;
         bool local = false;
@@ -122,7 +118,7 @@ namespace tau::particles::detail
             // whether it started, what it started with
             bool begun = false;
             settings_t began;
-            // seconds since the effect's start; stands while its material is not there yet
+            // seconds since the effect's start; stands while its kernels are not there yet
             f64 time = 0.0;
             // of the next one by the rate; the first comes at once
             f32 owed = 1.0f;

@@ -1,0 +1,19 @@
+// what draws the sprites (tau_particle_draw.slang), included where Pixels is an IParticlePixels:
+//   fs_particle         one source: a grey transmittance needs no second, and it blends 2.6x as fast
+//   fs_particle_masked  dual source: what only glows counts as covering too
+//   fs_particle_front   a half-resolution layer's sprites into its density by distance (tau_particle_layers.slang)
+// fs_particle draws the layers too, with the layers' depth
+[shader("vertex")]
+ParticleVertex vs_particle(uint vid: SV_VulkanVertexID) { return particle_vertex(vid); }
+
+[shader("fragment")]
+[Raster("vs_particle", "TransparentLayer", 1, 0, "None")]
+ParticleOut fs_particle(ParticleVertex v) { return particle_over<Pixels>(v); }
+
+[shader("fragment")]
+[Raster("vs_particle", "TransparentDual", 1, 0, "None")]
+ParticleMaskedOut fs_particle_masked(ParticleVertex v) { return particle_masked<Pixels>(v); }
+
+[shader("fragment")]
+[Raster("vs_particle", "TransparentAdd", 0, 0, "None")]
+ParticleFrontOut fs_particle_front(ParticleVertex v) { return particle_front<Pixels>(v); }

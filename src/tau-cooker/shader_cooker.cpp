@@ -49,8 +49,11 @@ namespace tau::cooker::shader
         constexpr i32 DEBUG_INFO = SLANG_DEBUG_INFO_LEVEL_STANDARD;
 #ifdef TAU_SHADER_DEBUG_INFO
         constexpr bool KEEP_DEBUG_INFO = true;
+        constexpr i32 QUICK_DEBUG_INFO = DEBUG_INFO;
 #else
         constexpr bool KEEP_DEBUG_INFO = false;
+        // of a quick job: most of spirv-opt's time is the variables'
+        constexpr i32 QUICK_DEBUG_INFO = SLANG_DEBUG_INFO_LEVEL_MINIMAL;
 #endif
 
         struct kernel_t
@@ -68,9 +71,8 @@ namespace tau::cooker::shader
 
             // a class module: its layout only, no entry points
             bool is_class = false;
-            // its struct implements IShadedClass, IParticlePixel
+            // a [MaterialClass] struct implementing IShadedClass
             bool class_shaded = false;
-            bool class_pixel = false;
             bool success = false;
 
             // a .slang others import that draws nothing, not an error
@@ -81,7 +83,8 @@ namespace tau::cooker::shader
     std::string identity()
     {
         return "shader" + std::to_string(TAU_SHADER_VERSION) + ".o" + std::to_string(OPTIMIZATION) + ".g" +
-               std::to_string(DEBUG_INFO) + (KEEP_DEBUG_INFO ? "" : ".stripped") + ".slang-" + SLANG_TAG_VERSION;
+               std::to_string(DEBUG_INFO) + "." + std::to_string(QUICK_DEBUG_INFO) +
+               (KEEP_DEBUG_INFO ? "" : ".stripped") + ".slang-" + SLANG_TAG_VERSION;
     }
 
     // validation and optimisation live in the glslang library Slang loads beside itself
@@ -519,11 +522,6 @@ namespace tau::cooker::shader
                     found = true;
                     info.kind = shader_kind_e::DECAL_CLASS;
                 }
-                else if (name == "ParticleClass")
-                {
-                    found = true;
-                    info.kind = shader_kind_e::PARTICLE_CLASS;
-                }
             }
             if (!found) { continue; }
 
@@ -611,7 +609,8 @@ namespace tau::cooker::shader
 
     // the options every session of a run shares: the main thread's and each worker's
     Slang::ComPtr<slang::ISession> create_session(slang::IGlobalSession* global,
-                                                  const std::vector<std::string>& search_paths)
+                                                  const std::vector<std::string>& search_paths,
+                                                  i32 debug_info = DEBUG_INFO)
     {
         std::vector<const char*> search_path_ptrs;
         for (const std::string& dir : search_paths) { search_path_ptrs.push_back(dir.c_str()); }
@@ -631,7 +630,7 @@ namespace tau::cooker::shader
         add_int_option(slang::CompilerOptionName::GLSLForceScalarLayout, 1);
         add_int_option(slang::CompilerOptionName::MatrixLayoutRow, 1);
         add_int_option(slang::CompilerOptionName::VulkanUseEntryPointName, 1);
-        add_int_option(slang::CompilerOptionName::DebugInformation, DEBUG_INFO);
+        add_int_option(slang::CompilerOptionName::DebugInformation, debug_info);
         add_int_option(slang::CompilerOptionName::Optimization, OPTIMIZATION);
 
         slang::TargetDesc target_desc = {};
@@ -742,7 +741,7 @@ namespace tau::cooker::shader
         i32 index = -1;
         std::string name;
         SlangStage stage = SLANG_STAGE_NONE;
-        // generic over a material or particle class: one kernel per class meeting its constraint
+        // generic over a material class: one kernel per class meeting its constraint
         bool generic = false;
         // the interface the class parameter must implement (IShadedClass: the shaded classes only), null: any class
         slang::TypeReflection* constraint = nullptr;
@@ -782,7 +781,8 @@ namespace tau::cooker::shader
         const u32 value_count = generic ? generic->getValueParameterCount() : 0;
         if (type_count + value_count != static_cast<u32>(e.entry->getSpecializationParamCount()) || type_count > 1)
         {
-            TAU_LOG_ERROR("SHADER_COOKER", "'{}' entry '{}': an entry is generic over one class and bool switches only",
+            TAU_LOG_ERROR("SHADER_COOKER",
+                          "'{}' entry '{}': an entry is generic over one material class and bool switches only",
                           file_path, e.name);
             return false;
         }
@@ -1196,11 +1196,20 @@ namespace tau::cooker::shader
         return class_length == 0 ? name : name + "<" + std::string(header.class_name, class_length) + ">";
     }
 
+    // into the log, a failure's into the job too: whoever made its file may know more of it. Any worker
+    void keep_diagnostics(job_t& job, const std::string& text)
+    {
+        static std::mutex mutex;
+        std::scoped_lock lock(mutex);
+        job.diagnostics += text + "\n";
+    }
+
     // a session and the file's module in it: the main session while planning, a worker's while building
     struct builder_t
     {
         slang::ISession* session;
         slang::IModule* module;
+        job_t& job;
         const std::string& file_path;
         // the main session checks the shared struct layouts (once per run), workers go by its verdict
         bool check_layouts;
@@ -1208,7 +1217,11 @@ namespace tau::cooker::shader
         void log_diagnostics(slang::IBlob* diag, bool failed)
         {
             if (!diag || diag->getBufferSize() == 0) { return; }
-            if (failed) { TAU_LOG_ERROR("SHADER_COOKER", "{}: {}", file_path, (const char*)diag->getBufferPointer()); }
+            if (failed)
+            {
+                TAU_LOG_ERROR("SHADER_COOKER", "{}: {}", file_path, (const char*)diag->getBufferPointer());
+                keep_diagnostics(job, (const char*)diag->getBufferPointer());
+            }
             else
             {
                 TAU_LOG_WARN("SHADER_COOKER", "{}: {}", file_path, (const char*)diag->getBufferPointer());
@@ -1587,6 +1600,7 @@ namespace tau::cooker::shader
             else
             {
                 TAU_LOG_ERROR("SHADER_COOKER", "{}", (const char*)diag_blob->getBufferPointer());
+                keep_diagnostics(job, (const char*)diag_blob->getBufferPointer());
             }
         }
         if (!module) { return false; }
@@ -1603,13 +1617,8 @@ namespace tau::cooker::shader
         f.tiered = imports_tier(f.source);
 
         if (!job.require_import.empty() &&
-            std::none_of(job.dependencies.begin(), job.dependencies.end(),
-                         [&](const std::filesystem::path& dep)
-                         {
-                             const std::string path = dep.generic_string();
-                             return std::any_of(job.require_import.begin(), job.require_import.end(),
-                                                [&](const std::string& file) { return same_file(path.c_str(), file); });
-                         }))
+            std::none_of(job.dependencies.begin(), job.dependencies.end(), [&](const std::filesystem::path& dep)
+                         { return same_file(dep.generic_string().c_str(), job.require_import); }))
         {
             res.no_entry_point = true;
             return true;
@@ -1619,18 +1628,12 @@ namespace tau::cooker::shader
         res.shader_types = reflect_slang_layout(module->getLayout(), module->getModuleReflection(), valid);
         if (!valid) { return false; }
         res.is_class = !res.shader_types.empty() && is_class_kind(res.shader_types[0].kind);
-        if (res.is_class)
+        if (res.is_class && res.shader_types[0].kind == shader_kind_e::MATERIAL_CLASS)
         {
             slang::ProgramLayout* layout = module->getLayout();
+            slang::TypeReflection* shaded = layout->findTypeByName("IShadedClass");
             slang::TypeReflection* type = layout->findTypeByName(res.shader_types[0].name.c_str());
-            const auto implements = [&](shader_kind_e kind, const char* name)
-            {
-                if (res.shader_types[0].kind != kind) { return false; }
-                slang::TypeReflection* wanted = layout->findTypeByName(name);
-                return wanted && type && layout->isSubType(type, wanted);
-            };
-            res.class_shaded = implements(shader_kind_e::MATERIAL_CLASS, "IShadedClass");
-            res.class_pixel = implements(shader_kind_e::PARTICLE_CLASS, "IParticlePixel");
+            res.class_shaded = shaded && type && layout->isSubType(type, shaded);
         }
 
         // every [shader(...)] function of the file itself
@@ -1689,7 +1692,7 @@ namespace tau::cooker::shader
         // tasks point into the entries from here on
         const size_t first_task = tasks.size();
         planner_t p{
-            {session, module, file_path, true},
+            {session, module, job, file_path, true},
             f, classes, tasks
         };
         for (entry_t& e : entries)
@@ -1909,11 +1912,27 @@ namespace tau::cooker::shader
 
     bool larger(const task_t& a, const task_t& b) { return a.estimate > b.estimate; }
 
-    // the queue (largest first) across the workers, each with its own Slang session (this thread works on the main
-    // one); a kernel starts once it fits into the room beside those building, or alone
+    // a thread's Slang sessions, each made at its first file
+    struct sessions_t
+    {
+        slang::IGlobalSession* global = nullptr;
+        const std::vector<std::string>& search_paths;
+        // [1]: of the quick jobs
+        Slang::ComPtr<slang::ISession> of_kind[2];
+
+        slang::ISession* get(const job_t& job)
+        {
+            Slang::ComPtr<slang::ISession>& s = of_kind[job.quick ? 1 : 0];
+            if (!s) { s = create_session(global, search_paths, job.quick ? QUICK_DEBUG_INFO : DEBUG_INFO); }
+            if (!s) { TAU_LOG_ERROR("SHADER_COOKER", "Could not create a Slang session"); }
+            return s.get();
+        }
+    };
+
+    // the queue (largest first) across the workers, each with its own Slang sessions (this thread works on the main
+    // ones); a kernel starts once it fits into the room beside those building, or alone
     // a kernel declaring ray queries queues its software-rays twin
-    void run_pool(slang::ISession* main_session, const std::vector<std::string>& search_paths,
-                  std::vector<task_t> queue, u32 workers, u64 room)
+    void run_pool(sessions_t& main_sessions, std::vector<task_t> queue, u32 workers, u64 room)
     {
         std::mutex mutex;
         std::condition_variable wake;
@@ -1954,7 +1973,7 @@ namespace tau::cooker::shader
             wake.notify_all();
         };
 
-        const auto work = [&](slang::ISession* session)
+        const auto work = [&](sessions_t& sessions)
         {
             // each file's module in this session, loaded at its first kernel here
             std::unordered_map<const file_t*, slang::IModule*> modules;
@@ -1974,8 +1993,9 @@ namespace tau::cooker::shader
                 bool ok = false;
                 try
                 {
+                    slang::ISession* session = sessions.get(*f.job);
                     slang::IModule*& module = modules[&f];
-                    if (!module)
+                    if (session && !module)
                     {
                         // the main session logged its warnings
                         Slang::ComPtr<slang::IBlob> diag;
@@ -1983,9 +2003,10 @@ namespace tau::cooker::shader
                         if (!module && diag)
                         {
                             TAU_LOG_ERROR("SHADER_COOKER", "{}", (const char*)diag->getBufferPointer());
+                            keep_diagnostics(*f.job, (const char*)diag->getBufferPointer());
                         }
                     }
-                    builder_t b{session, module, f.job->input_path, false};
+                    builder_t b{session, module, *f.job, f.job->input_path, false};
                     ok = module && build(b, t, unchanged);
                 }
                 catch (const std::exception& e)
@@ -2033,8 +2054,8 @@ namespace tau::cooker::shader
                             TAU_LOG_ERROR("SHADER_COOKER", "A shader worker could not create its Slang session");
                             return;
                         }
-                        const Slang::ComPtr<slang::ISession> session = create_session(global, search_paths);
-                        if (session) { work(session.get()); }
+                        sessions_t sessions = {global.get(), main_sessions.search_paths};
+                        work(sessions);
                     }
                     catch (const std::exception& e)
                     {
@@ -2042,7 +2063,7 @@ namespace tau::cooker::shader
                     }
                 });
         }
-        work(main_session);
+        work(main_sessions);
         for (std::thread& t : threads) { t.join(); }
     }
 
@@ -2231,11 +2252,10 @@ namespace tau::cooker::shader
     {
         job_t& job = *f.job;
         slang_compilation_res_t& res = f.res;
-        if (res.is_class && res.shader_types[0].kind != shader_kind_e::DECAL_CLASS)
+        if (res.is_class && res.shader_types[0].kind == shader_kind_e::MATERIAL_CLASS)
         {
             job.class_name = res.shader_types[0].name;
             job.class_shaded = res.class_shaded;
-            job.class_pixel = res.class_pixel;
         }
         if (!f.failed && res.no_entry_point)
         {
@@ -2303,12 +2323,9 @@ namespace tau::cooker::shader
         { return std::chrono::duration<f64>(std::chrono::steady_clock::now() - from).count(); };
 
         const std::vector<std::string> search_paths = collect_search_paths(batch.dirs);
-        const Slang::ComPtr<slang::ISession> session = create_session(global_session, search_paths);
-        if (!session)
-        {
-            TAU_LOG_ERROR("SHADER_COOKER", "Could not create a Slang session");
-            return;
-        }
+        sessions_t sessions = {global_session.get(), search_paths};
+        // what a worker is worth starting for: a kernel, all of a quick file's
+        u64 pieces = 0;
 
         std::vector<std::unique_ptr<file_t>> files;
         std::vector<task_t> tasks;
@@ -2327,7 +2344,10 @@ namespace tau::cooker::shader
                 continue;
             }
             f.source.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-            if (!plan(f, session, batch.classes, tasks)) { f.failed = true; }
+            slang::ISession* session = sessions.get(job);
+            const size_t before = tasks.size();
+            if (!session || !plan(f, session, batch.classes, tasks)) { f.failed = true; }
+            pieces += job.quick ? std::min<size_t>(tasks.size() - before, 1) : tasks.size() - before;
             f.ms.assign(f.res.kernels.size(), 0);
             f.built.assign(f.res.kernels.size(), 0);
         }
@@ -2357,10 +2377,10 @@ namespace tau::cooker::shader
         const u64 cores = std::max(1u, std::thread::hardware_concurrency());
         const u64 fit = side_by_side ? std::max<u64>(1, budget / 2 / SESSION_BYTES) : 1;
         const u64 cap = batch.max_workers > 0 ? batch.max_workers : UINT64_MAX;
-        const u32 workers = static_cast<u32>(std::min({cores, fit, cap, static_cast<u64>(tasks.size())}));
+        const u32 workers = static_cast<u32>(std::min({cores, fit, cap, pieces}));
         const u64 room = budget - std::min(budget, workers * SESSION_BYTES);
         const std::chrono::steady_clock::time_point built = std::chrono::steady_clock::now();
-        if (!tasks.empty()) { run_pool(session, search_paths, std::move(tasks), workers, room); }
+        if (!tasks.empty()) { run_pool(sessions, std::move(tasks), workers, room); }
         os::unlock_file(turn);
 
         u32 kernels = 0;

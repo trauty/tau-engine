@@ -14,15 +14,11 @@ namespace tau
         MATERIAL_CLASS, // [MaterialClass]: no code of its own, imported by the passes that shade materials
         DECAL_CLASS,    // [DecalClass]: the parameters of decal materials, read by the decal code
         DISPLAY_EFFECT, // [DisplayEffect]: a fullscreen triangle on the encoded image after the tonemap
-        PARTICLE_CLASS, // [ParticleClass]: no code of its own, imported by the particle passes
     };
 
     // a parameter struct other passes read, no kernels in its own file
     constexpr bool is_class_kind(shader_kind_e kind)
-    {
-        return kind == shader_kind_e::MATERIAL_CLASS || kind == shader_kind_e::DECAL_CLASS ||
-               kind == shader_kind_e::PARTICLE_CLASS;
-    }
+    { return kind == shader_kind_e::MATERIAL_CLASS || kind == shader_kind_e::DECAL_CLASS; }
 
     enum class blend_mode_e : u32
     {

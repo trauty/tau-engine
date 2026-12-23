@@ -8,6 +8,7 @@
 #include "tau-editor/events.h"
 #include "tau-editor/game_code.h"
 #include "tau-editor/launcher.h"
+#include "tau-editor/particle_edit.h"
 #include "tau-editor/project_manager.h"
 #include "tau-editor/scene_io.h"
 #include "tau-editor/toolchain.h"
@@ -17,6 +18,7 @@
 #include "tau/log.h"
 #include "tau/nodes/library.h"
 #include "tau/os.h"
+#include "tau/particles/particles.h"
 #include "tau/project.h"
 #include "tau/render/classes.h"
 #include "tau/rhi/pipelines.h"
@@ -64,6 +66,7 @@ namespace tau::editor::project_open
         game_code::build_t g_build;
         // before the cook's future: its thread writes them
         std::string g_cook_error;
+        asset_cook::cook_report_t g_cook_report;
         os::process_cancel_t g_cook_cancel;
         std::future<bool> g_cook;
         bool g_warm_cancelled = false;
@@ -105,8 +108,10 @@ namespace tau::editor::project_open
             // the open project's queued saves go into it first
             asset_watch::flush();
             g_cook_cancel.reset();
-            g_cook = std::async(std::launch::async, [file = project_file.string()]
-                                { return asset_cook::cook_project(file, g_cook_error, &g_cook_cancel); });
+            g_cook_report = {};
+            g_cook =
+                std::async(std::launch::async, [file = project_file.string()]
+                           { return asset_cook::cook_project(file, g_cook_error, &g_cook_cancel, &g_cook_report); });
         }
 
         // always builds: an up to date project costs a moment, a library left from an older engine build crashes
@@ -159,6 +164,8 @@ namespace tau::editor::project_open
             // the project's class passes
             renderer::classes::load();
             nodes::load();
+            particles::load();
+            particle_edit::cooked(vfs::GAME_NS, g_cook_report.graph_issues);
             renderer::pipelines::build_all();
 
             // the previous project's world goes while its library is loaded

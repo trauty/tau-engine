@@ -8,6 +8,7 @@
 #include "tau-editor/history.h"
 #include "tau-editor/panels/inspector.h"
 #include "tau-editor/panels/override_fields.h"
+#include "tau-editor/widgets.h"
 #include "tau/asset.h"
 #include "tau/asset_sources.h"
 #include "tau/assets/data.h"
@@ -238,6 +239,10 @@ namespace tau::editor::data_edit
             if (held == nullptr) { return; }
 
             const reflection::ref_t object = value_of(handle);
+            if (const type_editor_t* editor = editor_of(asset->type_hash); editor && editor->notes && object.data)
+            {
+                for (const std::string& line : editor->notes(handle, object.data)) { widgets::warning(line); }
+            }
 
             const history::target_t target = history::asset_target(get_type_id<data_asset_t>(), handle);
             history::watch(world, target);

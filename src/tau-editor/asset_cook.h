@@ -15,15 +15,29 @@ namespace tau::editor::asset_cook
     void set_project(const std::string& project_file);
     const std::string& project_file();
 
+    // a node (or an emitter) of a particle effect the compiler has something against
+    struct graph_issue_t
+    {
+        std::string effect;
+        u32 node = 0;
+        std::string text;
+    };
+
     // written even when part of the batch failed
     struct cook_report_t
     {
+        // false: the run came to an end before it
+        bool written = false;
         // vfs paths, incl. engine passes cooked against the project's classes
         // a named run also lists the named sources and dependents it found current
         std::vector<std::string> reload;
         bool classes_changed = false;
         // the graphs' node library (nodes/library.h)
         bool nodes_changed = false;
+        // the shader of the effects' steps of Pixel (particles/pixels.h)
+        bool pixels_changed = false;
+        // all there are in the tree that was cooked
+        std::vector<graph_issue_t> graph_issues;
         // the guids the run recorded; merged by the caller on the main thread, never by the cook
         std::vector<std::pair<std::string, asset_guid_t>> locations;
     };

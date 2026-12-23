@@ -1,6 +1,5 @@
 #pragma once
 
-#include "tau/asset.h"
 #include "tau/assets/data.h"
 #include "tau/defines.h"
 #include "tau/math.h"
@@ -11,8 +10,6 @@
 
 namespace tau
 {
-    struct material_t;
-
     enum class particle_light_e : u8
     {
         // only its emission is seen: sparks, embers
@@ -24,7 +21,7 @@ namespace tau
     };
 
     // particles of one kind: how they are born, move and look are lists of steps, nodes in the order they run
-    // ([ParticleNode], tau_particle.slang); without any its material's [ParticleClass] does all three
+    // ([ParticleNode], tau_particle.slang)
     struct TAU_ENGINE_API particle_emitter_t
     {
         // its own in the effect, never 0, unlike every node's too: links to it set rate .. duration, by values that are
@@ -34,7 +31,6 @@ namespace tau
         vec2 at;
         // for the inspector's list
         std::string name;
-        asset_t<material_t> material;
         // born a second
         f32 rate = 20.0f;
         // at once as it starts, and again every interval (seconds, 0: only then)
@@ -56,8 +52,9 @@ namespace tau
         std::vector<nodes::node_t> spawn;
         std::vector<nodes::node_t> update;
         std::vector<nodes::node_t> look;
-
-        bool has_steps() const { return !spawn.empty() || !update.empty() || !look.empty(); }
+        // each pixel of a sprite, after its texture; none: that is it. While one with such steps plays, all sprites are
+        // drawn by the shader that has everyone's
+        std::vector<nodes::node_t> pixel;
     };
 
     struct particle_effect_t;

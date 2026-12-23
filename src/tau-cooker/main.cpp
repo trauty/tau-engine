@@ -14,6 +14,7 @@
 #include "tau/nodes/library.h"
 #include "tau/os.h"
 #include "tau/particles/compile.h"
+#include "tau/particles/pixels.h"
 #include "tau/project.h"
 #include "tau/reflection.h"
 #include "tau/vfs.h"
@@ -82,8 +83,7 @@ namespace
         bool any_failed = false;
 
         std::vector<tau::cooker::classes::class_t> classes;
-        // the generated modules, by class_kind_e
-        std::string class_modules[static_cast<size_t>(tau::class_kind_e::COUNT)];
+        std::string class_module;
         bool classes_changed = false;
         // engine passes cooked against this run's classes, by their shader's guid
         std::vector<tau::asset_guid_t> overrides;
@@ -93,7 +93,11 @@ namespace
         bool nodes_changed = false;
         // some node file is broken: the last library, and kernels already there stay as they are
         bool nodes_broken = false;
-        std::vector<tau::cooker::graphs::kernels_t> graph_kernels;
+        tau::cooker::graphs::graphs_t graphs;
+        // what the compiler said of their nodes
+        std::vector<tau::cooker::graphs::issue_t> graph_issues;
+        bool pixels_failed = false;
+        bool pixels_changed = false;
 
         bool full() const { return single_files.empty(); }
         std::string vfs_prefix() const { return tau::vfs::asset_prefix(env.name_space); }
@@ -154,11 +158,7 @@ namespace
 
         // beside the cooked trees, never shipped
         run.env.generated_dir = run.root_dir + "/generated/" + run.env.name_space;
-        for (size_t kind = 0; kind < std::size(run.class_modules); kind++)
-        {
-            run.class_modules[kind] =
-                run.env.generated_dir + "/" + std::string(tau::CLASS_MODULE_NAMES[kind]) + ".slang";
-        }
+        run.class_module = run.env.generated_dir + "/" + std::string(tau::CLASS_MODULE_NAME) + ".slang";
     }
 
     // every run, full or not: the list must name every class whatever was named
@@ -169,23 +169,18 @@ namespace
         for (const tau::cooker::classes::class_t& c : run.classes)
         {
             std::error_code ec;
-            run.env.class_names[fs::weakly_canonical(c.source, ec).generic_string()] = {c.name, c.shaded, c.pixel};
+            run.env.class_names[fs::weakly_canonical(c.source, ec).generic_string()] = {c.name, c.shaded};
             run.env.class_order.push_back(c.name);
         }
 
         // a changed module recooks its importers: a full run through the cache, a named run through its dependents
-        for (size_t kind = 0; kind < std::size(run.class_modules); kind++)
+        const tau::cooker::classes::write_e module = tau::cooker::classes::write_module(run.classes, run.class_module);
+        if (module == tau::cooker::classes::write_e::FAILED) { return false; }
+        if (module == tau::cooker::classes::write_e::WRITTEN)
         {
-            const tau::cooker::classes::write_e module = tau::cooker::classes::write_module(
-                run.classes, static_cast<tau::class_kind_e>(kind), run.class_modules[kind]);
-            if (module == tau::cooker::classes::write_e::FAILED) { return false; }
-            if (module == tau::cooker::classes::write_e::WRITTEN)
-            {
-                TAU_LOG_INFO("ASSET_COOKER", "The class module {} changed, recooking the passes that import it",
-                             tau::CLASS_MODULE_NAMES[kind]);
-                run.classes_changed = true;
-                run.changed_includes.emplace_back(run.class_modules[kind]);
-            }
+            TAU_LOG_INFO("ASSET_COOKER", "The material class list changed, recooking the passes that import it");
+            run.classes_changed = true;
+            run.changed_includes.emplace_back(run.class_module);
         }
         return true;
     }
@@ -518,6 +513,8 @@ namespace
         CLASS_PASS,
         // generated from an effect's graph
         GRAPH,
+        // and from every effect's steps of Pixel
+        PIXELS,
     };
 
     // what cook_all, the class passes and the graphs want built: one batch cooks them all (shader_cooker.h)
@@ -833,48 +830,116 @@ namespace
         run.nodes = tau::nodes::make_library(std::move(functions));
     }
 
+    // code the cooker made: its hash is its guid
+    void collect_generated(cook_run_t& run, tau::cooker::asset_cache_t& cache, std::vector<shader_cook_t>& shaders,
+                           shader_role_e role, u64 hash, const std::string& source, const std::string& vfs_path,
+                           bool tell)
+    {
+        const std::string known = tau::assets::location_of(hash);
+        const std::string out =
+            run.output_dir + "/" + tau::assets::cooked_name(tau::get_type_id<tau::shader_t>(), hash);
+        run.expected_outputs.insert(out);
+        if (known.empty()) { run.guid_map_dirty = true; }
+        if (run.full() || known.empty() || tell) { run.guid_map.emplace_back(vfs_path, hash); }
+        tau::assets::set_location(vfs_path, hash);
+
+        const tau::cooker::cooker_t cooker = tau::cooker::cooker_for("shader");
+        const std::string identity = cooker.identity();
+        tau::cooker::file_hashes_t before;
+        std::error_code ec;
+        if (!cache.needs_cooking(out, {fs::path(source)}, identity, {}, &before) ||
+            (run.nodes_broken && fs::exists(out, ec)))
+        {
+            // another process may have cooked them
+            if (tell) { run.reload.push_back(vfs_path); }
+            return;
+        }
+        shader_cook_t& cook = shaders.emplace_back();
+        cook.asset = {source, out, {}, identity, nullptr, cooker, {}, std::move(before)};
+        cook.role = role;
+        cook.guid = hash;
+        cook.vfs_path = vfs_path;
+    }
+
     // every effect's graphs, whatever was named: a changed node, include or effect shows in their code or its deps
     void collect_graphs(cook_run_t& run, tau::cooker::asset_cache_t& cache, std::vector<shader_cook_t>& shaders)
     {
         std::vector<fs::path> named;
         for (const source_t& source : run.sources) { named.push_back(source.path); }
         const bool all = run.full() || run.nodes_changed;
-        if (!tau::cooker::graphs::generate(run.env, run.nodes, named, all, run.graph_kernels))
+        if (!tau::cooker::graphs::generate(run.env, run.nodes, named, run.full(), all, run.graphs))
         {
             run.any_failed = true;
         }
 
-        const tau::cooker::cooker_t cooker = tau::cooker::cooker_for("shader");
-        const std::string identity = cooker.identity();
-        for (const tau::cooker::graphs::kernels_t& k : run.graph_kernels)
+        for (const tau::cooker::graphs::code_t& k : run.graphs.kernels)
         {
             const std::string known = tau::assets::location_of(k.hash);
+            const std::string vfs_path = tau::particles::detail::kernels_path(run.env.name_space, k.hash);
             // a template as the engine has it: its kernels do
-            if (!known.empty() && known != k.vfs_path && tau::particles::detail::is_kernels_path(known)) { continue; }
-
-            const std::string out =
-                run.output_dir + "/" + tau::assets::cooked_name(tau::get_type_id<tau::shader_t>(), k.hash);
-            run.expected_outputs.insert(out);
-            if (known.empty()) { run.guid_map_dirty = true; }
-            const bool tell = !run.full() && k.named;
-            if (run.full() || known.empty() || tell) { run.guid_map.emplace_back(k.vfs_path, k.hash); }
-            tau::assets::set_location(k.vfs_path, k.hash);
-
-            tau::cooker::file_hashes_t before;
-            std::error_code ec;
-            if (!cache.needs_cooking(out, {fs::path(k.source)}, identity, {}, &before) ||
-                (run.nodes_broken && fs::exists(out, ec)))
-            {
-                // another process may have cooked them
-                if (tell) { run.reload.push_back(k.vfs_path); }
-                continue;
-            }
-            shader_cook_t& cook = shaders.emplace_back();
-            cook.asset = {k.source, out, {}, identity, nullptr, cooker, {}, std::move(before)};
-            cook.role = shader_role_e::GRAPH;
-            cook.guid = k.hash;
-            cook.vfs_path = k.vfs_path;
+            if (!known.empty() && known != vfs_path && tau::particles::detail::is_kernels_path(known)) { continue; }
+            const bool tell = !run.full() && std::ranges::any_of(k.owners, [&run](const tau::cooker::graphs::owner_t& o)
+                                                                 { return run.graphs.effects[o.effect].named; });
+            collect_generated(run, cache, shaders, shader_role_e::GRAPH, k.hash, k.source, vfs_path, tell);
         }
+    }
+
+    std::string pixels_file(const cook_run_t& run)
+    {
+        return run.output_dir + "/" + std::string(tau::CLASS_LIST_DIR) + "/" +
+               std::string(tau::particles::detail::PIXELS_FILE);
+    }
+
+    tau::particles::detail::pixel_set_t cooked_pixels(const cook_run_t& run)
+    {
+        std::ifstream file(pixels_file(run), std::ios::binary);
+        const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+        tau::particles::detail::pixel_set_t set;
+        tau::particles::detail::read_pixels({reinterpret_cast<const u8*>(bytes.data()), bytes.size()}, set);
+        return set;
+    }
+
+    // the one shader of all their steps of Pixel
+    void collect_pixels(cook_run_t& run, tau::cooker::asset_cache_t& cache, std::vector<shader_cook_t>& shaders)
+    {
+        run.pixels_failed = false;
+        if (!tau::cooker::graphs::write_draw(run.env, run.graphs)) { run.any_failed = true; }
+        const u64 hash = run.graphs.draw;
+        if (hash == 0) { return; }
+        const bool tell = cooked_pixels(run).draw != hash;
+        collect_generated(run, cache, shaders, shader_role_e::PIXELS, hash, run.graphs.draw_source,
+                          tau::particles::detail::draw_path(run.env.name_space, hash), tell);
+    }
+
+    // an effect's nodes at fault, by their names
+    void report_issues(cook_run_t& run, const std::vector<tau::cooker::graphs::issue_t>& issues)
+    {
+        for (const tau::cooker::graphs::issue_t& issue : issues)
+        {
+            const auto of =
+                std::ranges::find(run.graphs.effects, issue.effect, &tau::cooker::graphs::effect_t::vfs_path);
+            TAU_LOG_ERROR("PARTICLES", "{}, {}: {}", issue.effect,
+                          tau::particles::detail::place_of(of->effect, issue.node, run.nodes), issue.text);
+        }
+        run.graph_issues.insert(run.graph_issues.end(), issues.begin(), issues.end());
+    }
+
+    // which shader draws them and what is in it, once it is there
+    void write_pixels(cook_run_t& run)
+    {
+        const std::string path = pixels_file(run);
+        run.expected_outputs.insert(path);
+        // the last one goes on
+        if (run.pixels_failed) { return; }
+        tau::particles::detail::pixel_set_t set = {.draw = run.graphs.draw};
+        for (const tau::cooker::graphs::code_t& code : run.graphs.pixels) { set.pixels.push_back(code.hash); }
+        if (!tau::cooker::graphs::save_kept(run.env, run.graphs)) { run.any_failed = true; }
+        std::error_code ec;
+        if (fs::exists(path, ec) && cooked_pixels(run) == set) { return; }
+        const std::vector<u8> bytes = tau::particles::detail::write_pixels(set);
+        run.pixels_changed =
+            tau::os::write_file_atomic(path, {reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+        run.any_failed = run.any_failed || !run.pixels_changed;
     }
 
     // the class scan that built the class list and the compiler agree on a class's source
@@ -892,24 +957,24 @@ namespace
                           job.input_path, scanned.name, job.class_name);
             return false;
         }
-        const auto agrees = [&job](const char* interface_name, bool found, bool compiled)
+        if (scanned.shaded != job.class_shaded)
         {
-            if (found == compiled) { return true; }
             TAU_LOG_ERROR("SHADER_COOKER",
-                          "{}: the class scan {} {} in '{}'s interface list, the compiler {}. Name it in the struct's "
-                          "own declaration",
-                          job.input_path, found ? "found" : "did not find", interface_name, job.class_name,
-                          compiled ? "does implement it" : "does not");
+                          "{}: the class scan {} IShadedClass in '{}'s interface list, the compiler {}. Name it in the "
+                          "struct's own declaration",
+                          job.input_path, scanned.shaded ? "found" : "did not find", job.class_name,
+                          job.class_shaded ? "does implement it" : "does not");
             return false;
-        };
-        return agrees("IShadedClass", scanned.shaded, job.class_shaded) &&
-               agrees("IParticlePixel", scanned.pixel, job.class_pixel);
+        }
+        return true;
     }
 
     // every shader of the run in one batch: a kernel pool across files, then each recorded like a serial cook
-    void cook_shaders(cook_run_t& run, tau::cooker::asset_cache_t& cache, std::vector<shader_cook_t>& shaders)
+    // true: some steps of Pixel do not compile, the shader without them is worth a try
+    bool cook_shaders(cook_run_t& run, tau::cooker::asset_cache_t& cache, std::vector<shader_cook_t>& shaders)
     {
-        if (shaders.empty()) { return; }
+        if (shaders.empty()) { return false; }
+        bool again = false;
 
         tau::cooker::shader::batch_t batch;
         batch.dirs = shader_dirs(run);
@@ -922,10 +987,8 @@ namespace
             tau::cooker::shader::job_t& job = jobs[i];
             job.input_path = shaders[i].asset.path;
             job.output_path = shaders[i].asset.out;
-            if (shaders[i].role == shader_role_e::CLASS_PASS)
-            {
-                job.require_import.assign(run.class_modules, std::end(run.class_modules));
-            }
+            if (shaders[i].role == shader_role_e::CLASS_PASS) { job.require_import = run.class_module; }
+            job.quick = shaders[i].role == shader_role_e::GRAPH || shaders[i].role == shader_role_e::PIXELS;
             job.last_ms = cache.kernel_ms(job.output_path);
         }
         if (!guarded("the shader batch", [&] { tau::cooker::shader::cook(batch, jobs); }))
@@ -950,13 +1013,29 @@ namespace
                 continue;
             }
 
-            if (s.role == shader_role_e::GRAPH)
+            if (s.role == shader_role_e::PIXELS && !cooked)
+            {
+                // a broken node file fails them all: the last shader stays until it is mended
+                std::vector<tau::cooker::graphs::issue_t> issues;
+                if (!run.nodes_broken)
+                {
+                    issues = tau::cooker::graphs::drop_failed(run.env, run.graphs, job.diagnostics,
+                                                              cooked_pixels(run).pixels);
+                }
+                report_issues(run, issues);
+                run.any_failed = true;
+                run.pixels_failed = true;
+                // the others go on without them
+                again = !issues.empty();
+                continue;
+            }
+
+            if (s.role == shader_role_e::GRAPH || s.role == shader_role_e::PIXELS)
             {
                 if (!cooked)
                 {
-                    const auto of = std::ranges::find(run.graph_kernels, s.guid, &tau::cooker::graphs::kernels_t::hash);
-                    TAU_LOG_ERROR("ASSET_COOKER", "{}: a graph's code does not compile, see above",
-                                  of->effect.generic_string());
+                    const auto of = std::ranges::find(run.graphs.kernels, s.guid, &tau::cooker::graphs::code_t::hash);
+                    report_issues(run, tau::cooker::graphs::issues_of(run.graphs, *of, job.diagnostics));
                     run.any_failed = true;
                     continue;
                 }
@@ -987,6 +1066,7 @@ namespace
                 break;
             }
         }
+        return again;
     }
 
     void write_class_list(cook_run_t& run)
@@ -1078,6 +1158,17 @@ namespace
         report["reload"] = run.reload;
         report["classes_changed"] = run.classes_changed;
         report["nodes_changed"] = run.nodes_changed;
+        report["pixels_changed"] = run.pixels_changed;
+        nlohmann::json issues = nlohmann::json::array();
+        for (const tau::cooker::graphs::issue_t& issue : run.graph_issues)
+        {
+            issues.push_back({
+                {"effect", issue.effect},
+                {"node",   issue.node  },
+                {"text",   issue.text  }
+            });
+        }
+        report["graph_issues"] = std::move(issues);
 
         // the caller's registry takes this run's guids from here, not from rereading the whole map
         nlohmann::json locations = nlohmann::json::object();
@@ -1180,7 +1271,13 @@ int main(int argc, char** argv)
     cook_all(run, cache, shaders);
     collect_class_passes(run, cache, shaders);
     collect_graphs(run, cache, shaders);
-    cook_shaders(run, cache, shaders);
+    collect_pixels(run, cache, shaders);
+    while (cook_shaders(run, cache, shaders))
+    {
+        shaders.clear();
+        collect_pixels(run, cache, shaders);
+    }
+    write_pixels(run);
     write_class_list(run);
     // a standalone build reads it beside its binary
     if (run.project)
@@ -1191,7 +1288,7 @@ int main(int argc, char** argv)
     }
     if (run.full())
     {
-        if (!run.any_failed) { tau::cooker::graphs::sweep(run.env, run.graph_kernels); }
+        if (!run.any_failed) { tau::cooker::graphs::sweep(run.env, run.graphs); }
         sweep_orphans(run, cache);
     }
     if (!write_guid_map(run)) { run.any_failed = true; }

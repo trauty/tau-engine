@@ -1,5 +1,5 @@
-// the particles' simulation and their look in a view as functions over what moves them (IParticleClass): particles.slang
-// runs them per [ParticleClass], the kernels made from an effect's graph (tau/particles/compile.h) for it alone
+// the particles' simulation and their look in a view, for the kernels made from an emitter's graph
+// (tau/particles/compile.h)
 module tau_particle_sim;
 
 __exported import tau_particle;
@@ -9,6 +9,17 @@ import tau_particle_layers;
 import tau_rgb9e5;
 
 #include "tau/rhi/shader_shared.h"
+
+// an emitter's steps, its fields their inputs
+public interface IParticleEmitter
+{
+    // the source's frame, for a local emitter and the world's alike: at its origin, +y its up; the engine carries it to
+    // the world after. The lifetime is drawn already: shorter counts, longer does not
+    void spawn(inout Particle p, inout ParticleRandom random);
+    // the engine then moves it by its velocity; age >= lifetime ends it
+    void update(inout Particle p, ParticleFrame f);
+    ParticleLook look(Particle p, ParticleFrame f);
+}
 
 ParticleParams* params() { return (ParticleParams*)pc.object_buffer; }
 
@@ -28,7 +39,7 @@ ParticleFrame particle_frame(ParticleEmitterData* e, float dt)
 }
 
 // born in the source's frame, carried to the particles' space
-Particle born<C : IParticleClass>(C cls, ParticleSpawn* s, uint slot)
+Particle born<E : IParticleEmitter>(E steps, ParticleSpawn* s, uint slot)
 {
     const uint k = (slot + s.capacity - s.slot) % s.capacity;
     const uint seed = pcg_hash(s.seed + pcg_hash(s.index + k));
@@ -43,7 +54,7 @@ Particle born<C : IParticleClass>(C cls, ParticleSpawn* s, uint slot)
     p.custom = 0.0f;
     p.seed = pcg_hash(seed ^ 0xA511E9B3u);
     const float lifetime = p.lifetime;
-    cls.spawn(p, random);
+    steps.spawn(p, random);
     p.lifetime = min(p.lifetime, lifetime);
     // where the source was then
     p.position = mul(s.to_space, float4(p.position, 1.0f)) - s.velocity * p.age;
@@ -53,20 +64,20 @@ Particle born<C : IParticleClass>(C cls, ParticleSpawn* s, uint slot)
 }
 
 // a kernel of TAU_PARTICLE_BLOCK lanes: the living move and age, this frame's are born
-public void particle_update<C : IParticleClass>(uint3 gid, uint lane)
+public void particle_update<E : IParticleEmitter>(uint3 gid, uint lane)
 {
     const ParticleGroup g = ((ParticleGroup*)params().groups)[pc.custom_data + gid.x];
     if (!lane_used(g, lane)) { return; }
     ParticleEmitterData* e = (ParticleEmitterData*)params().emitters + g.emitter;
     const uint slot = g.first + lane;
     Particle* at = (Particle*)e.slots + slot;
-    const C cls = load_particle_class<C>(e.params);
+    const E steps = particle_params<E>(e.params);
 
     Particle p;
     float dt = params().dt;
     if (g.spawn != TAU_PARTICLE_SPAWN_NONE)
     {
-        p = born(cls, (ParticleSpawn*)params().spawns + g.spawn, slot);
+        p = born(steps, (ParticleSpawn*)params().spawns + g.spawn, slot);
         dt = p.age;
         p.age = 0.0f;
     }
@@ -77,7 +88,7 @@ public void particle_update<C : IParticleClass>(uint3 gid, uint lane)
     }
     if (dt > 0.0f)
     {
-        cls.update(p, particle_frame(e, dt));
+        steps.update(p, particle_frame(e, dt));
         p.position += p.velocity * dt;
         p.age += dt;
     }
@@ -100,7 +111,7 @@ groupshared uint group_ranges[TAU_PARTICLE_RANGES];
 groupshared uint group_layers[TAU_PARTICLE_LAYERS * TAU_PARTICLE_LAYER_WORDS];
 
 // the same: look() into a sprite per slot of a group
-public void particle_look_group<C : IParticleClass>(uint3 gid, uint lane)
+public void particle_look_group<E : IParticleEmitter>(uint3 gid, uint lane)
 {
     group_ranges[lane] = 0u;
     if (lane < TAU_PARTICLE_LAYERS * TAU_PARTICLE_LAYER_WORDS) { group_layers[lane] = 0u; }
@@ -109,7 +120,7 @@ public void particle_look_group<C : IParticleClass>(uint3 gid, uint lane)
     ParticleParams* pp = params();
     const uint group = pc.custom_data + gid.x;
     const uint index = group * TAU_PARTICLE_BLOCK + lane;
-    const uint key = look_at<C>(pp, ((ParticleGroup*)pp.groups)[group], lane, index);
+    const uint key = look_at<E>(pp, ((ParticleGroup*)pp.groups)[group], lane, index);
     ((uint2*)pp.keys)[index] = uint2(key, index);
     if (key != TAU_PARTICLE_KEY_NONE)
     {
@@ -179,14 +190,14 @@ uint piece_of(ParticleParams* pp, float3 center, float dist)
 }
 
 // the sprite of a slot, its sort key; TAU_PARTICLE_KEY_NONE: nothing to see
-uint look_at<C : IParticleClass>(ParticleParams* pp, ParticleGroup g, uint lane, uint index)
+uint look_at<E : IParticleEmitter>(ParticleParams* pp, ParticleGroup g, uint lane, uint index)
 {
     if (!lane_used(g, lane)) { return TAU_PARTICLE_KEY_NONE; }
     ParticleEmitterData* e = (ParticleEmitterData*)pp.emitters + g.emitter;
     const Particle p = ((Particle*)e.slots)[g.first + lane];
     if (!(p.age < p.lifetime)) { return TAU_PARTICLE_KEY_NONE; }
 
-    ParticleLook l = load_particle_class<C>(e.params).look(p, particle_frame(e, 0.0f));
+    ParticleLook l = particle_params<E>(e.params).look(p, particle_frame(e, 0.0f));
     l.opacity = saturate(l.opacity);
     l.size *= p.scale;
     if ((l.opacity <= 0.0f && all(l.emission <= 0.0f)) || !(l.size.x > 0.0f) || !(l.size.y > 0.0f))

@@ -6,6 +6,7 @@
 #include "tau/log.h"
 #include "tau/nodes/program.h"
 #include "tau/particles/particles_internal.h"
+#include "tau/particles/pixels.h"
 #include "tau/particles/programs.h"
 #include "tau/profiling.h"
 #include "tau/render/particles.h"
@@ -130,7 +131,6 @@ namespace tau::particles
             r = {};
             r.used = true;
             r.program = program;
-            r.material = e.material;
             r.local = local;
             r.light = e.light;
             r.full_resolution = e.full_resolution;
@@ -218,8 +218,7 @@ namespace tau::particles
             if (ring != NONE)
             {
                 const ring_t& r = s.rings[ring];
-                const bool same = r.program == program && (program != NONE || r.material == e.material);
-                if (!same || r.local != local) { close(s, ring); }
+                if (r.program != program || r.local != local) { close(s, ring); }
             }
             if (ring != NONE)
             {
@@ -509,6 +508,7 @@ namespace tau::particles
                     {
                         b.made = p.made;
                         b.hash = p.plan.hash;
+                        b.pixel = p.plan.pixel;
                         b.block = p.plan.block;
                     };
                     const bool there = b.made == p.made;
@@ -556,19 +556,18 @@ namespace tau::particles
                 {
                     const particle_emitter_t& e = emitters[i];
                     play_t::emitter_t& own = part.emitters[i];
-                    const bool steps = e.has_steps();
-                    own.program = steps ? update_program(part.effect, part.version, *at.effect, i, own.program) : NONE;
-                    if (steps ? !program(own.program).playable() : !renderer::particles::usable(e.material))
+                    own.program = update_program(part.effect, part.version, *at.effect, i, own.program);
+                    if (!program(own.program).playable())
                     {
-                        // still loading, or its kernels are being built: a source waits, a burst's is over
-                        more = more || (placed && (steps || e.material.is_valid()));
+                        // its kernels are being built: a source waits, a burst's is over
+                        more = more || placed;
                         continue;
                     }
                     if (play.ending && own.block == NONE) { continue; }
                     settings_t settings = settings_of(e);
-                    if (steps) { feed_emitter(s, at, own, settings); }
+                    feed_emitter(s, at, own, settings);
                     if (play.ending) { continue; }
-                    play.by_moment = play.by_moment || (steps && program(own.program).plan.frame.moment);
+                    play.by_moment = play.by_moment || program(own.program).plan.frame.moment;
                     // a burst's with values of its own can't share
                     u32& ring = placed || own.block != NONE ? own.ring : shared_ring(s, part.effect, i);
                     const bool local = placed && e.local;
@@ -840,13 +839,16 @@ namespace tau::particles
     {
         const own_block_t* block_of(const state_t& s, const ring_t& ring)
         {
+            if (ring.block == NONE) { return nullptr; }
+            const own_block_t& b = s.blocks[ring.block];
+            const plan_t& plan = program(ring.program).plan;
             // laid out for another graph: that one's play is over
-            const bool fits = ring.block != NONE && s.blocks[ring.block].hash == program(ring.program).plan.hash;
-            return fits ? &s.blocks[ring.block] : nullptr;
+            return b.hash == plan.hash && b.pixel == plan.pixel ? &b : nullptr;
         }
 
         void update(world_t& world)
         {
+            update_pixels();
             state_t*& s = world_access_t::particles(world);
             if (!world.simulating())
             {

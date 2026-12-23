@@ -4,6 +4,7 @@
 #include "tau/nodes/library.h"
 #include "tau/options.h"
 #include "tau/os.h"
+#include "tau/particles/particles.h"
 #include "tau/project.h"
 #include "tau/reflection.h"
 #include "tau/render/classes.h"
@@ -75,6 +76,7 @@ int main(int argc, char* argv[])
         // the project's class passes
         tau::renderer::classes::load();
         tau::nodes::load();
+        tau::particles::load();
     }
 #endif
 
