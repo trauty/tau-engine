@@ -352,6 +352,33 @@ namespace tau::renderer::graph
             if (stages != 0) { i.stages = stages; }
             return i;
         }
+
+        // a transient's place in its heap
+        struct place_t
+        {
+            u32 index;
+            VkDeviceSize size;
+            VkDeviceSize alignment;
+            u32 first, last;
+            VkDeviceSize offset;
+        };
+
+        // one compile's working arrays, kept for the next
+        struct scratch_t
+        {
+            std::vector<graph_t::use_t> uses;
+            // each pass's first use, one more at the end
+            std::vector<u32> first_use;
+            std::vector<u8> raster;
+            std::vector<u8> wanted_images;
+            std::vector<u8> wanted_buffers;
+            std::vector<place_t> image_places;
+            std::vector<place_t> buffer_places;
+            std::vector<sync_t> image_sync;
+            std::vector<sync_t> buffer_sync;
+            std::vector<u8> image_written;
+            std::vector<u8> buffer_written;
+        };
     } // namespace
 
     // the graph cache owns everything that outlives a frame
@@ -366,6 +393,7 @@ namespace tau::renderer::graph
         u64 frame = 0;
         stats_t stats;
         void* tracy_ctx = nullptr;
+        scratch_t scratch;
     };
 
     namespace
@@ -595,15 +623,6 @@ namespace tau::renderer::graph
         }
 
         // first fit by size: lowest offset not overlapping a placed resource alive at the same time
-        struct place_t
-        {
-            u32 index;
-            VkDeviceSize size;
-            VkDeviceSize alignment;
-            u32 first, last;
-            VkDeviceSize offset;
-        };
-
         VkDeviceSize place_all(std::vector<place_t>& items)
         {
             std::sort(items.begin(), items.end(), [](const place_t& a, const place_t& b) { return a.size > b.size; });
@@ -710,7 +729,8 @@ namespace tau::renderer::graph
             for (cached_image_t& c : slot.images) { c.taken = false; }
             for (cached_buffer_t& c : slot.buffers) { c.taken = false; }
 
-            std::vector<place_t> image_items;
+            std::vector<place_t>& image_items = g.cache->scratch.image_places;
+            image_items.clear();
             u32 image_bits = ~0u;
             VkDeviceSize image_align = 1;
             for (u32 i = 0; i < g.images.size(); i++)
@@ -732,7 +752,8 @@ namespace tau::renderer::graph
                 g.cache->stats.transient_images++;
             }
 
-            std::vector<place_t> buffer_items;
+            std::vector<place_t>& buffer_items = g.cache->scratch.buffer_places;
+            buffer_items.clear();
             u32 buffer_bits = ~0u;
             VkDeviceSize buffer_align = 1;
             for (u32 i = 0; i < g.buffers.size(); i++)
@@ -1409,15 +1430,28 @@ namespace tau::renderer::graph
         if (g.failed) { return false; }
 
         const u32 pass_count = static_cast<u32>(g.passes.size());
+        scratch_t& scratch = g.cache->scratch;
 
         // uses grouped by pass, kept in declaration order inside a pass
-        std::stable_sort(g.uses.begin(), g.uses.end(),
-                         [](const graph_t::use_t& a, const graph_t::use_t& b) { return a.pass < b.pass; });
-
-        std::vector<bool> raster(pass_count, false);
+        std::vector<u32>& first_use = scratch.first_use;
+        first_use.assign(pass_count + 1, 0);
         for (const graph_t::use_t& u : g.uses)
         {
             if (u.pass >= pass_count) { return fail(g, "Use of an unknown pass", nullptr, nullptr); }
+            first_use[u.pass + 1]++;
+        }
+        for (u32 p = 0; p < pass_count; p++) { first_use[p + 1] += first_use[p]; }
+        scratch.uses.resize(g.uses.size());
+        for (const graph_t::use_t& u : g.uses) { scratch.uses[first_use[u.pass]++] = u; }
+        std::swap(g.uses, scratch.uses);
+        // each now ends where the next one starts
+        for (u32 p = pass_count; p > 0; p--) { first_use[p] = first_use[p - 1]; }
+        first_use[0] = 0;
+
+        std::vector<u8>& raster = scratch.raster;
+        raster.assign(pass_count, false);
+        for (const graph_t::use_t& u : g.uses)
+        {
             if (u.is_image ? u.resource >= g.images.size() : u.resource >= g.buffers.size())
             {
                 return fail(g, "Use of an unknown resource", g.passes[u.pass].name, nullptr);
@@ -1436,15 +1470,17 @@ namespace tau::renderer::graph
         }
 
         // culling, back to front: needed when it has side effects, writes something kept, or feeds a needed pass
-        std::vector<bool> wanted_images(g.images.size(), false);
-        std::vector<bool> wanted_buffers(g.buffers.size(), false);
+        std::vector<u8>& wanted_images = scratch.wanted_images;
+        std::vector<u8>& wanted_buffers = scratch.wanted_buffers;
+        wanted_images.assign(g.images.size(), false);
+        wanted_buffers.assign(g.buffers.size(), false);
         for (u32 p = pass_count; p-- > 0;)
         {
             graph_t::pass_t& pass = g.passes[p];
             pass.needed = (pass.flags & PASS_SIDE_EFFECT) != 0;
-            for (const graph_t::use_t& u : g.uses)
+            for (u32 k = first_use[p]; k < first_use[p + 1]; k++)
             {
-                if (u.pass != p) { continue; }
+                const graph_t::use_t& u = g.uses[k];
                 const access_info_t a = info_of(u.access, raster[p], u.stages);
                 if (!a.write) { continue; }
                 const u32 kind = u.is_image ? g.images[u.resource].kind : g.buffers[u.resource].kind;
@@ -1456,9 +1492,9 @@ namespace tau::renderer::graph
                 g.cache->stats.culled++;
                 continue;
             }
-            for (const graph_t::use_t& u : g.uses)
+            for (u32 k = first_use[p]; k < first_use[p + 1]; k++)
             {
-                if (u.pass != p) { continue; }
+                const graph_t::use_t& u = g.uses[k];
                 const access_info_t a = info_of(u.access, raster[p], u.stages);
                 const bool reads = a.read || (a.attachment && u.load == load_e::LOAD);
                 if (!reads) { continue; }
@@ -1517,10 +1553,14 @@ namespace tau::renderer::graph
         if (!allocate_transients(g)) { return false; }
 
         // states: persistent from last frame, imported from the caller, transient undefined
-        std::vector<sync_t> image_sync(g.images.size());
-        std::vector<sync_t> buffer_sync(g.buffers.size());
-        std::vector<bool> image_written(g.images.size(), false);
-        std::vector<bool> buffer_written(g.buffers.size(), false);
+        std::vector<sync_t>& image_sync = scratch.image_sync;
+        std::vector<sync_t>& buffer_sync = scratch.buffer_sync;
+        std::vector<u8>& image_written = scratch.image_written;
+        std::vector<u8>& buffer_written = scratch.buffer_written;
+        image_sync.assign(g.images.size(), {});
+        buffer_sync.assign(g.buffers.size(), {});
+        image_written.assign(g.images.size(), false);
+        buffer_written.assign(g.buffers.size(), false);
         // a transient's first use: every earlier occupant of its memory is the source
         const auto seed_aliases = [&g](sync_t& s, const std::vector<sync_t>& states, u32 first, u32 count)
         {
