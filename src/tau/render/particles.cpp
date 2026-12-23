@@ -783,6 +783,7 @@ namespace tau::renderer::particles
                 .to_space = to_mat3x4(b.to_space),
                 .velocity = b.velocity,
                 .scale = b.scale,
+                .start = b.start,
                 .seed = r.seed,
                 .index = static_cast<u32>(b.first),
                 .slot = static_cast<u32>(b.first % r.capacity),

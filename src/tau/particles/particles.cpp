@@ -256,6 +256,7 @@ namespace tau::particles
                 .step = step,
                 .to_space = local ? mat4{} : from.to_world,
                 .velocity = local ? vec3{} : from.velocity,
+                .start = local && from.start != vec3{} ? transform_dir(inverse(from.to_world), from.start) : from.start,
                 .scale = from.scale,
                 .lifetime = lifetime,
                 .lifetime_random = std::clamp(settings.lifetime_random, 0.0f, 1.0f),
@@ -527,9 +528,10 @@ namespace tau::particles
             {
                 at.to_world = play.to_world;
                 at.velocity = play.velocity;
+                at.start = play.start;
                 at.scale = play.scale;
                 at.amount = play.amount;
-                at.moment = {.seconds = play.time, .velocity = play.velocity, .seed = play.seed};
+                at.moment = {.seconds = play.time, .velocity = play.velocity + play.start, .seed = play.seed};
                 if (at.effect) { add_inputs(s, at, values); }
                 s.placed.push_back(at);
                 return;
@@ -540,11 +542,12 @@ namespace tau::particles
             const quat turn = quat_from_euler_xyz(c.rotation * radians(1.0f));
             at.to_world = around.to_world * trs(c.offset, turn, vec3{c.scale, c.scale, c.scale});
             at.velocity = around.velocity;
+            at.start = around.start;
             at.scale = around.scale * c.scale;
             at.amount = around.amount * c.amount;
             at.delay = around.delay + std::max(c.delay, 0.0f);
             at.moment = {.seconds = std::max(play.time - at.delay, 0.0),
-                         .velocity = play.velocity,
+                         .velocity = play.velocity + play.start,
                          .seed = static_cast<u32>(hash_bytes64(part.path, &play.seed, sizeof(play.seed)))};
             if (at.effect)
             {
@@ -866,7 +869,7 @@ namespace tau::particles
                 play_t play = {
                     .effect = b.effect.handle,
                     .to_world = frame_of(b.desc),
-                    .velocity = b.desc.velocity,
+                    .start = b.desc.velocity,
                     .scale = b.desc.scale,
                     .amount = b.desc.amount,
                     .seen = true,

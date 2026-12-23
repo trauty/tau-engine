@@ -30,7 +30,7 @@ namespace tau::particles
         vec3 at;
         // the emitters' +y: a hit's normal
         vec3 up = {0.0f, 1.0f, 0.0f};
-        // what they start with on top, metres per second: the thing's that was hit
+        // what they start with on top, metres per second: the thing's that was hit; the graph's Source Motion
         vec3 velocity;
         // of sizes, distances and speeds
         f32 scale = 1.0f;

@@ -129,6 +129,8 @@ namespace tau::particles::detail
         f64 step = 0.0;
         mat4 to_space;
         vec3 velocity;
+        // on top of their steps' speed
+        vec3 start;
         f32 scale = 1.0f;
         f32 lifetime = 0.0f;
         f32 lifetime_random = 0.0f;
@@ -174,6 +176,8 @@ namespace tau::particles::detail
         // the source's place as last seen; a burst's
         mat4 to_world;
         vec3 velocity;
+        // a burst's: what its particles start with
+        vec3 start;
         f32 scale = 1.0f;
         f32 amount = 1.0f;
         // to_world is last frame's: its way since gives the velocity
@@ -203,6 +207,7 @@ namespace tau::particles::detail
         const particle_effect_t* effect = nullptr;
         mat4 to_world;
         vec3 velocity;
+        vec3 start;
         f32 scale = 1.0f;
         f32 amount = 1.0f;
         f64 delay = 0.0;

@@ -70,7 +70,7 @@ ParticleBirth birth_of(ParticleSpawn* s, uint slot)
     ParticleBirth b;
     b.to_space = s.to_space;
     b.source_velocity = s.velocity;
-    b.velocity = 0.0f;
+    b.velocity = s.start;
     b.scale = s.scale;
     b.custom = 0.0f;
     b.age = s.age - s.age_step * float(k);

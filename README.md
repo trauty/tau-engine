@@ -481,6 +481,9 @@ What only happens once needs no entity:
 particles::burst(world, splinters, {.at = hit.point, .up = hit.normal}); // a data_ref_t<particle_effect_t>
 ```
 
+A burst's `.velocity` is what its particles start with on top of the graph's own (a runner's landing: the
+dust goes along with them); `.amount` scales how many there are.
+
 An effect's **exposed values** are what a source, a burst or an effect around it may change, by name:
 
 ```cpp

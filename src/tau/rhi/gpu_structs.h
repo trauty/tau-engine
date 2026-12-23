@@ -1481,6 +1481,7 @@ namespace tau::gpu
         float3x4 to_space;
         float3 velocity; // the source's, in the particles' space
         float scale;
+        float3 start; // what they are given on top of their steps' speed
         uint seed;
         uint index; // the first one's, since the ring's start
         uint slot;  // the first one's
@@ -1490,6 +1491,7 @@ namespace tau::gpu
         float age_step;
         float lifetime;
         float lifetime_random;
+        uint _pad;
     };
 
     // up to TAU_PARTICLE_BLOCK slots of one ring: a workgroup
@@ -1885,7 +1887,7 @@ namespace tau::gpu
     X(ForceField, 144)                                                                                                 \
     X(Particle, 52)                                                                                                    \
     X(ParticleEmitterData, 176)                                                                                        \
-    X(ParticleSpawn, 96)                                                                                               \
+    X(ParticleSpawn, 112)                                                                                              \
     X(ParticleGroup, 16)                                                                                               \
     X(ParticleParams, 288)                                                                                             \
     X(ParticleSurface, 32)                                                                                             \
