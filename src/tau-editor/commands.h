@@ -85,6 +85,20 @@ namespace tau::editor::commands
         // the whole document while none is selected
         FRAME_ELEMENT,
 
+        // a graph's selected nodes, steps and links
+        ADD_NODE,
+        DELETE_NODES,
+        DUPLICATE_NODES,
+        CUT_NODES,
+        COPY_NODES,
+        PASTE_NODES,
+        SELECT_ALL_NODES,
+        DESELECT_NODES,
+        RENAME_NODE,
+        // all while none is selected
+        FRAME_NODES,
+        ARRANGE_NODES,
+
         // value: the debug view
         DEBUG_VIEW,
         // value: scene_view::gizmo_e
@@ -114,6 +128,7 @@ namespace tau::editor::commands
         SCENE,
         ASSETS,
         UI_DOCUMENT,
+        NODE_GRAPH,
         COUNT,
     };
 

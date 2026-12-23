@@ -1,15 +1,15 @@
 #include "particle_edit.h"
 
 #include "imgui.h"
-#include "tau-editor/curve_edit.h"
 #include "tau-editor/data_edit.h"
 #include "tau-editor/editor_context.h"
+#include "tau-editor/effect_edit.h"
 #include "tau-editor/icons.h"
+#include "tau-editor/node_edit.h"
 #include "tau-editor/panels/inspector.h"
 #include "tau-editor/scene_edit.h"
 #include "tau-editor/widgets.h"
 #include "tau/assets/data.h"
-#include "tau/assets/texture.h"
 #include "tau/components/particles.h"
 #include "tau/nodes/graph.h"
 #include "tau/nodes/library.h"
@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -52,61 +53,6 @@ namespace tau::editor::particle_edit
             }
             const particles::stats_t stats = particles::stats(world);
             ImGui::TextDisabled("%u alive", stats.alive);
-        }
-
-        // an exposed value by its type, of an input or set over it; true: changed
-        template <typename T>
-        bool draw_input_value(world_t& world, const char* label, const nodes::input_t& input, T& v)
-        {
-            using nodes::input_e;
-            const f32 lo = input.range.x;
-            const f32 hi = input.range.y;
-            const bool ranged = hi > lo;
-            const auto numbers = [&](i32 count)
-            {
-                const std::string id = widgets::label_column(label);
-                return ranged
-                           ? ImGui::SliderScalarN(id.c_str(), ImGuiDataType_Float, &v.number.x, count, &lo, &hi, "%.3g")
-                           : ImGui::DragScalarN(id.c_str(), ImGuiDataType_Float, &v.number.x, count, 0.01f, nullptr,
-                                                nullptr, "%.3g");
-            };
-            switch (input.type)
-            {
-            case input_e::NUMBER: return numbers(1);
-            case input_e::VECTOR2: return numbers(2);
-            case input_e::VECTOR3: return numbers(3);
-            case input_e::WHOLE:
-            {
-                i32 whole = static_cast<i32>(v.number.x);
-                const std::string id = widgets::label_column(label);
-                const bool changed =
-                    ranged ? ImGui::SliderInt(id.c_str(), &whole, static_cast<i32>(lo), static_cast<i32>(hi))
-                           : ImGui::DragInt(id.c_str(), &whole, 0.1f);
-                if (changed) { v.number.x = static_cast<f32>(whole); }
-                return changed;
-            }
-            case input_e::SWITCH:
-            {
-                bool on = v.number.x != 0.0f;
-                const bool changed = widgets::checkbox(widgets::label_column(label).c_str(), &on);
-                if (changed) { v.number.x = on ? 1.0f : 0.0f; }
-                return changed;
-            }
-            case input_e::COLOR: return widgets::color_edit(label, &v.number.x, 4);
-            case input_e::TEXTURE:
-            {
-                asset_handle_t picked = v.texture.handle;
-                if (!widgets::asset_slot(world, label, get_type_id<texture_t>(), v.texture.handle, picked, "##texture"))
-                {
-                    return false;
-                }
-                v.texture = asset_t<texture_t>{picked};
-                return true;
-            }
-            case input_e::CURVE: return curve_edit::draw(world, label, v.curve);
-            case input_e::GRADIENT: return curve_edit::draw(world, label, v.gradient);
-            }
-            return false;
         }
 
         // an effect's exposed values as they are set over its own; true: changed
@@ -146,20 +92,9 @@ namespace tau::editor::particle_edit
                     input.name.c_str(), set != nullptr,
                     [&]
                     {
-                        nodes::value_t v;
-                        if (set) { v = *set; }
-                        else
-                        {
-                            v.input = input.name;
-                            v.set.add(nodes::value_t::INPUT);
-                            v.set.add(field);
-                            v.number = input.number;
-                            v.texture = input.texture;
-                            v.curve = input.curve;
-                            v.gradient = input.gradient;
-                        }
+                        nodes::value_t v = set ? *set : node_edit::value_of(input);
                         ImGui::BeginGroup();
-                        const bool edited = draw_input_value(world, input.name.c_str(), input, v);
+                        const bool edited = node_edit::draw_value(world, input.name.c_str(), input, v);
                         ImGui::EndGroup();
                         const bool plot = input.type == nodes::input_e::CURVE || input.type == nodes::input_e::GRADIENT;
                         if (!plot) { widgets::field_tooltip(input.tooltip.c_str()); }
@@ -192,7 +127,7 @@ namespace tau::editor::particle_edit
         bool draw_number(world_t& world, reflection::ref_t object, const reflection::field_t& field)
         {
             nodes::input_t& input = *object.as<nodes::input_t>();
-            const bool changed = draw_input_value(world, field.label, input, input);
+            const bool changed = node_edit::draw_value(world, field.label, input, input);
             widgets::field_tooltip(reflection::tooltip_of(field));
             return changed;
         }
@@ -208,53 +143,21 @@ namespace tau::editor::particle_edit
         std::vector<asset_cook::graph_issue_t> g_cook_issues;
         u32 g_cooks = 0;
 
-        // what is wrong with an effect's nodes, kept while it stays as it is
         struct checked_t
         {
-            asset_handle_t effect;
             u32 version = 0;
             u32 library = 0;
             u32 cooks = 0;
             std::vector<nodes::issue_t> issues;
         };
-        checked_t g_checked;
+        // of the last few effects asked for
+        std::unordered_map<asset_guid_t, checked_t> g_checked;
+        constexpr size_t MOST_CHECKED = 8;
 
-        const std::vector<nodes::issue_t>& check(asset_handle_t handle, const particle_effect_t& effect)
+        void add_issue(std::vector<nodes::issue_t>& to, const nodes::issue_t& issue)
         {
-            const data_asset_t* asset = assets::get(asset_t<data_asset_t>{handle});
-            const nodes::library_t& library = nodes::library();
-            checked_t& c = g_checked;
-            const u32 version = asset ? asset->version : 0;
-            if (c.effect == handle && c.version == version && c.library == library.version && c.cooks == g_cooks)
-            {
-                return c.issues;
-            }
-            c = {.effect = handle, .version = version, .library = library.version, .cooks = g_cooks};
-
-            // what is wrong with all of it every emitter says
-            const auto add = [&](u32 node, const std::string& text)
-            {
-                const auto same = [&](const nodes::issue_t& i) { return i.node == node && i.text == text; };
-                if (std::ranges::none_of(c.issues, same)) { c.issues.push_back({node, text}); }
-            };
-            const auto take = [&add](const std::vector<nodes::issue_t>& issues)
-            {
-                for (const nodes::issue_t& i : issues) { add(i.node, i.text); }
-            };
-            for (u32 i = 0; i < effect.emitters.size(); i++)
-            {
-                take(particles::detail::compile(effect, i, library).issues);
-            }
-            for (u32 i = 0; i < effect.effects.size(); i++)
-            {
-                take(particles::detail::compile_child(effect, i, library).issues);
-            }
-            const std::string path = assets::path_of(handle);
-            for (const asset_cook::graph_issue_t& i : g_cook_issues)
-            {
-                if (i.effect == path) { add(i.node, i.text); }
-            }
-            return c.issues;
+            const auto same = [&](const nodes::issue_t& i) { return i.node == issue.node && i.text == issue.text; };
+            if (std::ranges::none_of(to, same)) { to.push_back(issue); }
         }
 
         std::vector<std::string> effect_notes(asset_handle_t handle, const void* value)
@@ -270,6 +173,53 @@ namespace tau::editor::particle_edit
             return out;
         }
     } // namespace
+
+    std::vector<nodes::issue_t> issues_of(const particle_effect_t& effect)
+    {
+        const nodes::library_t& library = nodes::library();
+        std::vector<nodes::issue_t> out;
+        // what is wrong with all of it every emitter says
+        const auto take = [&out](const std::vector<nodes::issue_t>& issues)
+        {
+            for (const nodes::issue_t& i : issues) { add_issue(out, i); }
+        };
+        for (u32 i = 0; i < effect.emitters.size(); i++)
+        {
+            take(particles::detail::compile(effect, i, library).issues);
+        }
+        for (u32 i = 0; i < effect.effects.size(); i++)
+        {
+            take(particles::detail::compile_child(effect, i, library).issues);
+        }
+        return out;
+    }
+
+    const std::vector<nodes::issue_t>& check(asset_handle_t handle, const particle_effect_t& effect)
+    {
+        const data_asset_t* asset = assets::get(asset_t<data_asset_t>{handle});
+        const checked_t now = {
+            .version = asset ? asset->version : 0,
+            .library = nodes::library().version,
+            .cooks = g_cooks,
+        };
+        const auto known = g_checked.find(handle.guid);
+        if (known != g_checked.end())
+        {
+            const checked_t& c = known->second;
+            if (c.version == now.version && c.library == now.library && c.cooks == now.cooks) { return c.issues; }
+        }
+        else if (g_checked.size() >= MOST_CHECKED) { g_checked.clear(); }
+
+        checked_t& c = g_checked[handle.guid];
+        c = now;
+        c.issues = issues_of(effect);
+        const std::string path = assets::path_of(handle);
+        for (const asset_cook::graph_issue_t& i : g_cook_issues)
+        {
+            if (i.effect == path) { add_issue(c.issues, {i.node, i.text}); }
+        }
+        return c.issues;
+    }
 
     void init(editor_context_t&)
     {
@@ -290,6 +240,7 @@ namespace tau::editor::particle_edit
         panels::add_field_drawer(reflection::type_hash<nodes::input_t>(), hash_string("number"), &draw_number);
         data_edit::add(
             {.type_hash = reflection::type_hash<particle_effect_t>(),
+             .open = [](world_t&, editor_context_t& ctx, const std::string& vfs) { effect_edit::open(ctx, vfs); },
              .before_store = [](void* value) { particles::detail::give_ids(*static_cast<particle_effect_t*>(value)); },
              .notes = &effect_notes});
     }

@@ -73,9 +73,13 @@ namespace tau::editor::theme
     ImVec4 color_vec(color_e token, f32 alpha = 1.0f);
     // top over base, opaque: hovered and pressed shades (HOVER over a surface, twice as strong when pressed)
     ImVec4 over(color_e base, color_e top, f32 strength = 1.0f);
-    // at the UI scale
+    // at the UI scale and zoom
     f32 space(space_e step);
     f32 radius(radius_e step);
+
+    // widgets this many times their size until pop_zoom (a canvas); popups of widgets that may be on one push 1
+    void push_zoom(f32 zoom);
+    void pop_zoom();
 
     // Inter SemiBold: headers, section titles; the body font where it is missing
     ImFont* heading_font();

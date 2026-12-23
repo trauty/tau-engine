@@ -49,14 +49,20 @@ namespace tau::particles::detail
             const char* made = nullptr;
         };
 
+        // of LISTS, in their order
         struct stage_t
         {
-            const char* name;
             const char* head;
             const char* begin;
             const char* end;
-            std::vector<node_t> particle_emitter_t::* steps;
             std::span<const context_t> contexts;
+        };
+
+        constexpr list_t LISTS[] = {
+            {"Spawn",  &particle_emitter_t::spawn },
+            {"Update", &particle_emitter_t::update},
+            {"Look",   &particle_emitter_t::look  },
+            {"Pixel",  &particle_emitter_t::pixel },
         };
 
         constexpr context_t SPAWN[] = {
@@ -81,15 +87,21 @@ namespace tau::particles::detail
         // the kernels', then Pixel
         constexpr size_t KERNEL_STAGES = 3;
         const stage_t STAGES[] = {
-            {"Spawn",  "public void spawn(inout Particle p, inout ParticleRandom random)",     nullptr,                              nullptr,
-             &particle_emitter_t::spawn,                                                                                                                                      SPAWN },
-            {"Update", "public void update(inout Particle p, ParticleFrame f)",                nullptr,                              nullptr,
-             &particle_emitter_t::update,                                                                                                                                     UPDATE},
-            {"Look",   "public ParticleLook look(Particle p, ParticleFrame f)",                "ParticleLook o = particle_look(p);",
-             "return o;",                                                                                                                         &particle_emitter_t::look,  LOOK  },
-            {"Pixel",  "public ParticlePixel pixel(ParticlePixelInput s, ParticleOfPixel at)",
-             "ParticlePixel o = particle_pixel(s);",                                                                                 "return o;", &particle_emitter_t::pixel, PIXEL },
+            {"public void spawn(inout Particle p, inout ParticleRandom random)",     nullptr,                              nullptr,     SPAWN },
+            {"public void update(inout Particle p, ParticleFrame f)",                nullptr,                              nullptr,     UPDATE},
+            {"public ParticleLook look(Particle p, ParticleFrame f)",                "ParticleLook o = particle_look(p);", "return o;",
+             LOOK                                                                                                                             },
+            {"public ParticlePixel pixel(ParticlePixelInput s, ParticleOfPixel at)",
+             "ParticlePixel o = particle_pixel(s);",                                                                       "return o;", PIXEL },
         };
+        static_assert(std::size(LISTS) == std::size(STAGES));
+
+        // null: the list gives nothing of the kind, or not to be written
+        const context_t* context_for(const stage_t& stage, const arg_t& arg)
+        {
+            const auto it = std::ranges::find(stage.contexts, arg.type, &context_t::type);
+            return it != stage.contexts.end() && (!arg.written || it->written) ? &*it : nullptr;
+        }
 
         struct setting_name_t
         {
@@ -229,6 +241,7 @@ namespace tau::particles::detail
             std::unordered_map<u32, u32> salts = {};
             std::vector<std::string> modules = {};
 
+            size_t list = 0;
             const stage_t* stage = nullptr;
             code_t body = {};
             // of the stage's contexts, a bit each
@@ -420,14 +433,14 @@ namespace tau::particles::detail
                         break;
                     case arg_e::CONTEXT:
                     {
-                        const auto it = std::ranges::find(stage->contexts, arg.type, &context_t::type);
-                        if (it == stage->contexts.end() || (arg.written && !it->written))
+                        const context_t* context = context_for(*stage, arg);
+                        if (!context)
                         {
-                            issue(node.id, fmt::format("{} does not work in {}", def.label, stage->name));
+                            issue(node.id, fmt::format("{} does not work in {}", def.label, LISTS[list].name));
                             return {};
                         }
-                        asked |= 1u << (it - stage->contexts.begin());
-                        code = it->name;
+                        asked |= 1u << (context - stage->contexts.data());
+                        code = context->name;
                         break;
                     }
                     }
@@ -546,9 +559,9 @@ namespace tau::particles::detail
                 for (const particle_emitter_t& e : effect.emitters)
                 {
                     take(e.id);
-                    for (const stage_t& s : STAGES)
+                    for (const list_t& l : LISTS)
                     {
-                        for (const node_t& node : e.*s.steps) { take(node.id); }
+                        for (const node_t& node : e.*l.steps) { take(node.id); }
                     }
                 }
                 for (const node_t& node : effect.nodes) { take(node.id); }
@@ -586,15 +599,17 @@ namespace tau::particles::detail
                 to.lines.push_back(0);
             }
 
-            void function(const stage_t& s, code_t& to)
+            void function(size_t of, code_t& to)
             {
+                const stage_t& s = STAGES[of];
+                list = of;
                 stage = &s;
                 body = {};
                 asked = 0;
                 made.clear();
                 kept.clear();
                 variables = 0;
-                for (const node_t& node : emitter.*s.steps) { step(node); }
+                for (const node_t& node : emitter.*LISTS[of].steps) { step(node); }
 
                 line(to, "");
                 line(to, std::string("    ") + s.head);
@@ -641,7 +656,7 @@ namespace tau::particles::detail
             void kernels()
             {
                 code_t functions;
-                for (size_t i = 0; i < KERNEL_STAGES; i++) { function(STAGES[i], functions); }
+                for (size_t i = 0; i < KERNEL_STAGES; i++) { function(i, functions); }
                 fill_fields(0);
 
                 const auto entry = [](std::string_view name, std::string_view call)
@@ -670,7 +685,7 @@ namespace tau::particles::detail
                 modules.clear();
                 const u32 begin = static_cast<u32>(out.plan.block.bytes.size());
                 code_t functions;
-                function(STAGES[KERNEL_STAGES], functions);
+                function(KERNEL_STAGES, functions);
                 fill_fields(begin);
 
                 const std::string imported = imports();
@@ -708,6 +723,18 @@ namespace tau::particles::detail
             }
         };
     } // namespace
+
+    std::span<const list_t> lists() { return LISTS; }
+
+    bool works_in(const def_t& def, size_t list)
+    {
+        return def.in_shaders() &&
+               std::ranges::all_of(def.args, [list](const arg_t& a)
+                                   { return a.kind != arg_e::CONTEXT || context_for(STAGES[list], a); });
+    }
+
+    bool takes_link(std::string_view field)
+    { return std::ranges::find(SETTINGS, field, &setting_name_t::name) != std::end(SETTINGS); }
 
     settings_t settings_of(const particle_emitter_t& e)
     { return {e.rate, static_cast<f32>(e.burst), e.interval, e.lifetime, e.lifetime_random, e.delay, e.duration}; }
@@ -776,7 +803,7 @@ namespace tau::particles::detail
         for (particle_emitter_t& e : effect.emitters)
         {
             ids.push_back(&e.id);
-            for (const stage_t& s : STAGES) { add(e.*s.steps); }
+            for (const list_t& l : LISTS) { add(e.*l.steps); }
         }
         add(effect.nodes);
         for (particle_child_t& c : effect.effects) { ids.push_back(&c.id); }
@@ -816,11 +843,11 @@ namespace tau::particles::detail
             const particle_emitter_t& e = effect.emitters[i];
             const std::string emitter = name(e.name, "Emitter", i);
             if (e.id == id) { return emitter; }
-            for (const stage_t& s : STAGES)
+            for (const list_t& l : LISTS)
             {
-                if (const std::string node = find(e.*s.steps); !node.empty())
+                if (const std::string node = find(e.*l.steps); !node.empty())
                 {
-                    return fmt::format("{} > {} > {}", emitter, s.name, node);
+                    return fmt::format("{} > {} > {}", emitter, l.name, node);
                 }
             }
         }

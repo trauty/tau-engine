@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <string>
 #include <vector>
 
 namespace tau::editor::curve_edit
@@ -181,11 +183,11 @@ namespace tau::editor::curve_edit
                                 { return draw(world, label, *static_cast<gradient_t*>(value)); });
     }
 
-    bool draw(world_t& world, const char* label, curve_t& curve)
+    bool draw(world_t& world, const char* label, curve_t& curve, bool numbers)
     {
         ImGui::PushID(label);
         bool changed = false;
-        const area_t area = plot(label, 4.0f, view_of(curve));
+        const area_t area = plot(label, CURVE_LINES, view_of(curve));
         const auto place = [&](const curve_key_t& k) { return area.at(k.at, k.value); };
         const i32 hovered = key_under_mouse(curve.keys, place);
         const ImVec2 mouse = ImGui::GetIO().MousePos;
@@ -208,11 +210,14 @@ namespace tau::editor::curve_edit
             if (hovered >= 0)
             {
                 const curve_key_t& k = curve.keys[static_cast<size_t>(hovered)];
-                ImGui::SetTooltip("%.3g at %.3g", static_cast<f64>(k.value), static_cast<f64>(k.at));
+                char text[64];
+                std::snprintf(text, sizeof(text), "%.3g at %.3g", static_cast<f64>(k.value), static_cast<f64>(k.at));
+                widgets::tooltip(text);
             }
             else
             {
-                ImGui::SetTooltip("%s\nDouble-click: a new key. Drag one, right-click it for its shape", label);
+                widgets::tooltip(
+                    (std::string(label) + "\nDouble-click: a new key. Drag one, right-click it for its shape").c_str());
             }
         }
 
@@ -234,6 +239,7 @@ namespace tau::editor::curve_edit
         }
         draw->PopClipRect();
 
+        theme::push_zoom(1.0f);
         if (ImGui::BeginPopup("##key"))
         {
             const size_t i = static_cast<size_t>(std::max(g_drag.key, 0));
@@ -257,16 +263,17 @@ namespace tau::editor::curve_edit
             }
             ImGui::EndPopup();
         }
-        changed = draw_keys(world, curve) || changed;
+        theme::pop_zoom();
+        changed = (numbers && draw_keys(world, curve)) || changed;
         ImGui::PopID();
         return changed;
     }
 
-    bool draw(world_t& world, const char* label, gradient_t& gradient)
+    bool draw(world_t& world, const char* label, gradient_t& gradient, bool numbers)
     {
         ImGui::PushID(label);
         bool changed = false;
-        const area_t area = plot(label, 1.6f, view_of(gradient));
+        const area_t area = plot(label, GRADIENT_LINES, view_of(gradient));
         const f32 bar = area.max.y - 0.6f * ImGui::GetFrameHeight();
         const auto place = [&](const gradient_key_t& k)
         { return ImVec2{area.at(k.at, 0.0f).x, 0.5f * (bar + area.max.y)}; };
@@ -287,7 +294,8 @@ namespace tau::editor::curve_edit
         if (hovered >= 0 && ImGui::IsItemClicked(ImGuiMouseButton_Right)) { ImGui::OpenPopup("##key"); }
         if (hovered < 0 && ImGui::IsItemHovered() && !ImGui::IsItemActive())
         {
-            ImGui::SetTooltip("%s\nDouble-click: a new key. Drag one, right-click it for its colour", label);
+            widgets::tooltip(
+                (std::string(label) + "\nDouble-click: a new key. Drag one, right-click it for its colour").c_str());
         }
 
         ImDrawList* draw = ImGui::GetWindowDrawList();
@@ -301,6 +309,7 @@ namespace tau::editor::curve_edit
             draw_dot(place(gradient.keys[static_cast<size_t>(i)]), i == hovered);
         }
 
+        theme::push_zoom(1.0f);
         if (ImGui::BeginPopup("##key"))
         {
             const size_t i = static_cast<size_t>(std::max(g_drag.key, 0));
@@ -317,7 +326,8 @@ namespace tau::editor::curve_edit
             }
             ImGui::EndPopup();
         }
-        changed = draw_keys(world, gradient) || changed;
+        theme::pop_zoom();
+        changed = (numbers && draw_keys(world, gradient)) || changed;
         ImGui::PopID();
         return changed;
     }

@@ -10,6 +10,7 @@
 #include "tau-editor/data_edit.h"
 #include "tau-editor/editor_camera.h"
 #include "tau-editor/editor_context.h"
+#include "tau-editor/effect_edit.h"
 #include "tau-editor/events.h"
 #include "tau-editor/game_code.h"
 #include "tau-editor/gizmos.h"
@@ -27,6 +28,7 @@
 #include "tau-editor/panels/hierarchy.h"
 #include "tau-editor/panels/history_panel.h"
 #include "tau-editor/panels/inspector.h"
+#include "tau-editor/panels/particle_graph.h"
 #include "tau-editor/panels/title_bar.h"
 #include "tau-editor/panels/ui_document.h"
 #include "tau-editor/particle_edit.h"
@@ -232,6 +234,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
     tau::editor::panels::draw_history(world, ctx);
     tau::editor::panels::draw_inspector(world, ctx);
     tau::editor::panels::draw_ui_document(world, ctx);
+    tau::editor::panels::draw_particle_graph(world, ctx);
     // asset browser last, so it is in front
     tau::editor::panels::draw_console();
     tau::editor::panels::draw_asset_browser(world, ctx);
@@ -361,6 +364,8 @@ int main(int argc, char** argv)
     tau::editor::mixer_edit::init(editor_ctx);
     tau::editor::ui_edit::init(editor_ctx);
     tau::editor::panels::init_ui_document();
+    tau::editor::effect_edit::init();
+    tau::editor::panels::init_particle_graph();
     tau::editor::asset_files::init(editor_ctx);
     tau::editor::panels::init_asset_browser(editor_ctx);
     tau::editor::prefab_edit::init(editor_ctx);

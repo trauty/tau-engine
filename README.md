@@ -524,16 +524,34 @@ An emitter has four lists of steps, each run from top to bottom:
 A step is a node, and each of its inputs a number of its own or a link from a **value**: a node
 that gives something instead of doing it, such as a random number per particle, its age, a fade
 over its life, or maths on other values. All emitters of an effect are one graph and share its
-values. For now the Inspector shows the nodes and links as plain lists.
+values.
 
 A changed number is seen the next frame. A changed step or link needs shaders, which the cook
 builds when the effect is saved, a fraction of a second for each emitter; until they are there the
 effect goes on as it was. Emitters whose graphs differ in numbers only share their shaders.
 
-What is wrong with a graph stands above its fields in the Inspector and in the log, by emitter, list
-and node (`Smoke > Pixel > Dissolve`): a missing node or a link in a circle at once, what Slang says
-about a node's code after the cook. While the project is open an emitter with such a mistake plays as
-it last worked; the others are not held up by it.
+What is wrong with a graph stands on its node in the graph window, above the fields in the Inspector
+and in the log by emitter, list and node (`Smoke > Pixel > Dissolve`): a missing node or a link in a
+circle at once, what Slang says about a node's code after the cook. While the project is open an
+emitter with such a mistake plays as it last worked; the others are not held up by it.
+
+#### The graph window
+
+A double click on an effect in Assets opens it as a graph, beside the scene at first. An emitter is
+one node with its settings and four lists of steps; values, exposed values and effects inside it are
+nodes around it, and every number is edited where it stands.
+
+* **Add**: Space or the right click menu, then type. The **+** of a list adds a step to it.
+* **Link**: drag from one pin to another. Let go over nothing, it offers what fits. Dragged off an
+  input, a link moves or comes off. What can't be linked says why at the mouse.
+* **Steps** are dragged within their list, into another one or to another emitter.
+* **Expose** in an input's menu makes it an exposed value, linked, with the number it had. **Reset**
+  brings back its default.
+* The wheel zooms, the middle or right button pans, **F** shows what is selected or all of it.
+  Ctrl adds to the selection, a drag over nothing selects a box, F2 renames, Alt leaves the grid.
+* **Arrange** puts everything in columns, from what is made to what uses it.
+
+Copies go from one effect to another. The keys are in the settings under **Node graphs**.
 
 #### Pixels
 

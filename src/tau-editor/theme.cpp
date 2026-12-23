@@ -269,7 +269,11 @@ namespace tau::editor::theme
                           base.w);
         }
 
-        f32 step(space_e s) { return g_values.spacing[static_cast<size_t>(s)] * g_scale; }
+        // push_zoom's, the last one counts
+        std::vector<f32> g_zooms;
+        f32 zoom() { return g_zooms.empty() ? 1.0f : g_zooms.back(); }
+
+        f32 step(space_e s) { return g_values.spacing[static_cast<size_t>(s)] * g_scale * zoom(); }
 
         void apply_style()
         {
@@ -677,7 +681,32 @@ namespace tau::editor::theme
 
     f32 space(space_e step_index) { return step(step_index); }
 
-    f32 radius(radius_e step_index) { return g_values.radius[static_cast<size_t>(step_index)] * g_scale; }
+    f32 radius(radius_e step_index) { return g_values.radius[static_cast<size_t>(step_index)] * g_scale * zoom(); }
+
+    // apply_style's sizes that widgets read
+    void push_zoom(f32 to)
+    {
+        g_zooms.push_back(to);
+        ImGui::PushFont(nullptr, g_values.font_size * to);
+        const f32 line = std::max(1.0f, std::floor(g_scale * to));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {step(space_e::M), step(space_e::XS)});
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {step(space_e::M), step(space_e::S)});
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing, {step(space_e::S), step(space_e::XS)});
+        ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, step(space_e::XL));
+        ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, step(space_e::L));
+        ImGui::PushStyleVar(ImGuiStyleVar_GrabRounding, radius(radius_e::SMALL));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, radius(radius_e::SMALL));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, line);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {step(space_e::M), step(space_e::M)});
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, radius(radius_e::MEDIUM));
+    }
+
+    void pop_zoom()
+    {
+        ImGui::PopStyleVar(10);
+        ImGui::PopFont();
+        g_zooms.pop_back();
+    }
 
     ImFont* heading_font() { return g_heading; }
 

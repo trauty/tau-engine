@@ -80,6 +80,7 @@ namespace tau::reflection
             .field<&nodes::node_t::id>(read_only)
             .field<&nodes::node_t::type>()
             .field<&nodes::node_t::at>(hidden)
+            .field<&nodes::node_t::folded>(hidden)
             .field<&nodes::node_t::values>();
         structure<nodes::link_t>(types, label("Link"))
             .field<&nodes::link_t::from>()

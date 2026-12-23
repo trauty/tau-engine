@@ -62,8 +62,9 @@ namespace tau::nodes
         u32 id = 0;
         // def_t::type: "particle_nodes.gravity", "math.add"
         std::string type;
-        // on the canvas
+        // on the canvas; folded: its title alone
         vec2 at;
+        bool folded = false;
         // those that differ from the defaults
         std::vector<value_t> values;
     };

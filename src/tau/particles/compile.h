@@ -4,20 +4,18 @@
 #include "tau/defines.h"
 #include "tau/nodes/program.h"
 #include "tau/nodes/types.h"
+#include "tau/particles/effect.h"
 
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
-namespace tau
+namespace tau::nodes
 {
-    struct particle_child_t;
-    struct particle_effect_t;
-    struct particle_emitter_t;
-    struct texture_t;
-} // namespace tau
-namespace tau::nodes { struct library_t; }
+    struct def_t;
+    struct library_t;
+} // namespace tau::nodes
 
 // an emitter's graph as Slang: the nodes and links that differ from particle to particle are the code, every other
 // value a field of its parameters. The cooker builds the code's kernels, named by its hash; the engine makes the same
@@ -31,6 +29,18 @@ namespace tau::particles::detail
     // the generated code's entries
     inline constexpr std::string_view KERNEL_UPDATE = "cs_update";
     inline constexpr std::string_view KERNEL_LOOK = "cs_look";
+
+    // an emitter's lists of steps, in the order they run
+    struct list_t
+    {
+        const char* name;
+        std::vector<nodes::node_t> particle_emitter_t::* steps;
+    };
+    TAU_ENGINE_API std::span<const list_t> lists();
+    // whether a list has what a step of it, or a value read by one, is handed
+    TAU_ENGINE_API bool works_in(const nodes::def_t& def, size_t list);
+    // whether links set this field of an emitter
+    TAU_ENGINE_API bool takes_link(std::string_view field);
 
     // the parameters as the kernels read them, but for what is only known as they are uploaded
     struct block_t

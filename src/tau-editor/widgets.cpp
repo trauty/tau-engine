@@ -259,7 +259,7 @@ namespace tau::editor::widgets
 
         if (tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
         {
-            ImGui::SetTooltip("%s", tooltip);
+            widgets::tooltip(tooltip);
         }
         return clicked;
     }
@@ -294,7 +294,7 @@ namespace tau::editor::widgets
             {
                 g_cut_label.assign(label, end);
                 g_cut_frame = ImGui::GetFrameCount();
-                ImGui::SetTooltip("%s", g_cut_label.c_str());
+                tooltip(g_cut_label.c_str());
             }
             ImGui::SameLine(0.0f, 0.0f);
         }
@@ -313,18 +313,25 @@ namespace tau::editor::widgets
         ImGui::PopStyleColor();
     }
 
+    void tooltip(const char* text)
+    {
+        theme::push_zoom(1.0f);
+        ImGui::SetTooltip("%s", text);
+        theme::pop_zoom();
+    }
+
     void field_tooltip(const char* text)
     {
         if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) { return; }
         if (g_cut_frame == ImGui::GetFrameCount())
         {
-            if (text) { ImGui::SetTooltip("%s\n%s", g_cut_label.c_str(), text); }
+            if (text) { tooltip((g_cut_label + "\n" + text).c_str()); }
             else
             {
-                ImGui::SetTooltip("%s", g_cut_label.c_str());
+                tooltip(g_cut_label.c_str());
             }
         }
-        else if (text) { ImGui::SetTooltip("%s", text); }
+        else if (text) { tooltip(text); }
     }
 
     std::string_view asset_file_name(std::string_view path)
@@ -487,7 +494,7 @@ namespace tau::editor::widgets
         label_column(label);
 
         const f32 remove_width = out_remove ? (ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x) : 0.0f;
-        const f32 field_width = std::max(ImGui::GetContentRegionAvail().x - remove_width, 60.0f);
+        const f32 field_width = std::max(ImGui::GetContentRegionAvail().x - remove_width, 4.0f * ImGui::GetFontSize());
 
         std::string name = cur_path.empty() ? empty_text : std::string(asset_file_name(cur_path));
         if (asset_unsaved(handle)) { name += "*"; }
@@ -500,7 +507,7 @@ namespace tau::editor::widgets
 
         if (ImGui::IsItemHovered())
         {
-            ImGui::SetTooltip("%s", cur_path.empty() ? "nothing assigned, click to pick" : cur_path.c_str());
+            tooltip(cur_path.empty() ? "nothing assigned, click to pick" : cur_path.c_str());
         }
 
         if (ImGui::BeginDragDropTarget())
@@ -524,6 +531,7 @@ namespace tau::editor::widgets
             if (icon_button(("##remove" + popup_id).c_str(), "remove", "Remove")) { *out_remove = true; }
         }
 
+        theme::push_zoom(1.0f);
         if (ImGui::BeginPopup(popup_id.c_str()))
         {
             std::string picked;
@@ -535,6 +543,7 @@ namespace tau::editor::widgets
             }
             ImGui::EndPopup();
         }
+        theme::pop_zoom();
 
         const asset_editors::asset_editor_t* editor = asset_editors::of(asset_type_hash);
         if (editor && editor->draw_inline && handle.is_valid())
@@ -568,17 +577,24 @@ namespace tau::editor::widgets
         ImGui::BeginGroup();
         label_column(label);
 
-        ImGui::SetNextItemWidth(std::max(1.0f, ImGui::CalcItemWidth() - square - style.ItemInnerSpacing.x));
-        const ImGuiColorEditFlags edit = flags | ImGuiColorEditFlags_NoSmallPreview | ImGuiColorEditFlags_NoLabel;
-        changed |= count == 3 ? ImGui::ColorEdit3("##edit", value, edit) : ImGui::ColorEdit4("##edit", value, edit);
+        // the swatch alone, its picker has the numbers
+        const bool compact = (flags & ImGuiColorEditFlags_NoInputs) != 0;
+        const f32 width = ImGui::CalcItemWidth();
+        if (!compact)
+        {
+            ImGui::SetNextItemWidth(std::max(1.0f, width - square - style.ItemInnerSpacing.x));
+            const ImGuiColorEditFlags edit = flags | ImGuiColorEditFlags_NoSmallPreview | ImGuiColorEditFlags_NoLabel;
+            changed |= count == 3 ? ImGui::ColorEdit3("##edit", value, edit) : ImGui::ColorEdit4("##edit", value, edit);
+            ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
+        }
 
         f32 shown[4] = {to_srgb(value[0]), to_srgb(value[1]), to_srgb(value[2]), count == 4 ? value[3] : 1.0f};
-        ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
         if (ImGui::ColorButton("##swatch", ImVec4(shown[0], shown[1], shown[2], shown[3]),
-                               alpha | ImGuiColorEditFlags_NoDragDrop))
+                               alpha | ImGuiColorEditFlags_NoDragDrop, {compact ? width : square, square}))
         {
             ImGui::OpenPopup("##picker");
         }
+        theme::push_zoom(1.0f);
         if (ImGui::BeginPopup("##picker"))
         {
             const ImGuiColorEditFlags pick = (flags & ImGuiColorEditFlags_HDR) | alpha | ImGuiColorEditFlags_NoInputs;
@@ -588,8 +604,17 @@ namespace tau::editor::widgets
                 if (count == 4) { value[3] = shown[3]; }
                 changed = true;
             }
+            if (compact)
+            {
+                const ImGuiColorEditFlags edit = (flags & ~ImGuiColorEditFlags_NoInputs) |
+                                                 ImGuiColorEditFlags_NoSmallPreview | ImGuiColorEditFlags_NoLabel;
+                ImGui::SetNextItemWidth(ImGui::GetItemRectSize().x);
+                changed |=
+                    count == 3 ? ImGui::ColorEdit3("##edit", value, edit) : ImGui::ColorEdit4("##edit", value, edit);
+            }
             ImGui::EndPopup();
         }
+        theme::pop_zoom();
 
         ImGui::EndGroup();
         ImGui::PopID();

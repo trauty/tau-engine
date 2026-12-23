@@ -50,6 +50,8 @@ namespace tau::editor::widgets
     f32 value_column_x();
     // what keeps something from working, in the warnings' colour with their icon
     void warning(const std::string& text);
+    // ImGui's, its text as large as elsewhere on a zoomed canvas
+    void tooltip(const char* text);
     // the hovered field's tooltip, its whole label first when the column cut it
     void field_tooltip(const char* text);
 
@@ -65,6 +67,6 @@ namespace tau::editor::widgets
                     const char* empty_text = "None", u32 data_type = 0);
 
     // a linear colour (3 or 4 floats): the numbers as stored, the swatch and its picker in ImGui's sRGB; the label in
-    // the label column
+    // the label column; NoInputs: the swatch alone, the numbers in its picker
     bool color_edit(const char* label, f32* value, u32 count, ImGuiColorEditFlags flags = 0);
 } // namespace tau::editor::widgets
