@@ -2,8 +2,10 @@
 
 #include "tau/assets/material.h"
 #include "tau/assets/shader.h"
+#include "tau/assets/texture.h"
 #include "tau/log.h"
 #include "tau/particles/particles_internal.h"
+#include "tau/particles/programs.h"
 #include "tau/profiling.h"
 #include "tau/render/classes.h"
 #include "tau/render/dir_light_shadows.h"
@@ -31,13 +33,16 @@
 #include <bit>
 #include <cassert>
 #include <cstddef>
+#include <cstring>
 #include <limits>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace tau::renderer::particles
 {
     using tau::particles::detail::birth_t;
+    using tau::particles::detail::NONE;
     using tau::particles::detail::page_t;
     using tau::particles::detail::ring_t;
     using tau::particles::detail::state_t;
@@ -73,10 +78,10 @@ namespace tau::renderer::particles
         };
         pipelines_t g_pipelines;
 
-        // a class's groups in a table
+        // the groups in a table that one kernel runs over
         struct run_t
         {
-            u32 particle_class = 0;
+            pipelines::pipeline_h kernel;
             u32 first = 0;
             u32 count = 0;
         };
@@ -86,7 +91,7 @@ namespace tau::renderer::particles
         {
             const world_t* world = nullptr;
             VkDeviceAddress emitters = 0;
-            // the living's groups, by class
+            // the living's groups, by kernel
             VkDeviceAddress groups = 0;
             u32 group_count = 0;
             f32 time = 0.0f;
@@ -118,8 +123,14 @@ namespace tau::renderer::particles
         // scratch, kept between frames
         struct entry_t
         {
-            u32 particle_class = 0;
+            // into g_kernels
+            u32 kernels = 0;
             gpu::ParticleGroup group;
+        };
+        struct kernels_t
+        {
+            pipelines::pipeline_h update;
+            pipelines::pipeline_h look;
         };
         std::vector<gpu::ParticleEmitterData> g_emitters;
         std::vector<gpu::ParticleSpawn> g_spawns;
@@ -127,15 +138,22 @@ namespace tau::renderer::particles
         std::vector<entry_t> g_seen;
         std::vector<gpu::ParticleGroup> g_groups;
         std::vector<run_t> g_runs;
+        std::vector<u32> g_next;
+        std::vector<u8> g_block;
+        // since the frame began, each pair once
+        std::vector<kernels_t> g_kernels;
         // per ring its emitter's index this frame, NONE: not simulated
         std::vector<u32> g_emitter_of;
 
-        // a material as asked for since the frame began
+        // a program (particles/programs.h) or a material as asked for since the frame began
         struct known_t
         {
+            u32 program = NONE;
             asset_handle_t material;
-            // TAU_MATERIAL_CLASS_NONE: no particle class, or not built
+            // a material's; TAU_MATERIAL_CLASS_NONE: no particle class, or not built
             u32 particle_class = TAU_MATERIAL_CLASS_NONE;
+            // into g_kernels, NONE: not there
+            u32 kernels = NONE;
             // its parameters this frame, 0: not uploaded yet
             VkDeviceAddress params = 0;
         };
@@ -150,35 +168,65 @@ namespace tau::renderer::particles
             return classes::index_of(mat->shader.handle.guid, class_kind_e::PARTICLE);
         }
 
-        bool built(u32 particle_class)
+        // NONE: one of them is not built
+        u32 kernels_of(pipelines::pipeline_h update, pipelines::pipeline_h look)
         {
-            return particle_class < TAU_PARTICLE_CLASS_MAX &&
-                   pipelines::get(pipelines::kernel(g_pipelines.update, 0, particle_class)) != VK_NULL_HANDLE &&
-                   pipelines::get(pipelines::kernel(g_pipelines.look, 0, particle_class)) != VK_NULL_HANDLE;
+            if (pipelines::get(update) == VK_NULL_HANDLE || pipelines::get(look) == VK_NULL_HANDLE) { return NONE; }
+            const auto it = std::ranges::find_if(g_kernels, [&](const kernels_t& k)
+                                                 { return k.update == update && k.look == look; });
+            if (it != g_kernels.end()) { return static_cast<u32>(it - g_kernels.begin()); }
+            g_kernels.push_back({update, look});
+            return static_cast<u32>(g_kernels.size() - 1);
         }
 
         known_t& know(asset_t<material_t> handle)
         {
-            const auto it = std::ranges::find(g_known, handle.handle, &known_t::material);
+            const auto it = std::ranges::find_if(g_known, [&](const known_t& k)
+                                                 { return k.program == NONE && k.material == handle.handle; });
             if (it != g_known.end()) { return *it; }
+            known_t k = {.material = handle.handle};
             const u32 particle_class = class_of(handle);
-            return g_known.emplace_back(
-                known_t{handle.handle, built(particle_class) ? particle_class : TAU_MATERIAL_CLASS_NONE});
+            if (particle_class < TAU_PARTICLE_CLASS_MAX)
+            {
+                k.kernels = kernels_of(pipelines::kernel(g_pipelines.update, 0, particle_class),
+                                       pipelines::kernel(g_pipelines.look, 0, particle_class));
+                if (k.kernels != NONE) { k.particle_class = particle_class; }
+            }
+            return g_known.emplace_back(k);
         }
 
-        VkDeviceAddress params_of(asset_t<material_t> handle)
+        known_t& know(const ring_t& r)
         {
-            known_t& k = know(handle);
-            if (k.params == 0)
+            if (r.program == NONE) { return know(r.material); }
+            const auto it = std::ranges::find(g_known, r.program, &known_t::program);
+            if (it != g_known.end()) { return *it; }
+            const tau::particles::detail::program_t& p = tau::particles::detail::program(r.program);
+            return g_known.emplace_back(known_t{.program = r.program, .kernels = kernels_of(p.update, p.look)});
+        }
+
+        VkDeviceAddress params_of(known_t& k)
+        {
+            if (k.params != 0) { return k.params; }
+            if (k.program == NONE)
             {
-                const material_t* mat = assets::get(handle);
+                const material_t* mat = assets::get(asset_t<material_t>{k.material});
                 k.params = upload_frame_data(mat->data.data(), mat->data.size());
+                return k.params;
             }
+            const tau::particles::detail::program_t& p = tau::particles::detail::program(k.program);
+            g_block = p.params;
+            for (const auto& t : p.textures)
+            {
+                // none until it is loaded
+                const texture_t* texture = assets::get(t.texture);
+                if (texture) { std::memcpy(g_block.data() + t.offset, &texture->bindless_id, sizeof(u32)); }
+            }
+            k.params = upload_frame_data(g_block.data(), g_block.size());
             return k.params;
         }
 
         // the groups of particles [from, to) of a ring, a block at a time
-        void add_groups(const ring_t& r, u64 from, u64 to, u32 particle_class, u32 emitter, u32 spawn,
+        void add_groups(const ring_t& r, u64 from, u64 to, u32 kernels, u32 emitter, u32 spawn,
                         std::vector<entry_t>& out)
         {
             while (from < to)
@@ -187,37 +235,37 @@ namespace tau::renderer::particles
                 const u32 lane = slot % BLOCK;
                 const u32 count = static_cast<u32>(std::min<u64>(to - from, BLOCK - lane));
                 out.push_back({
-                    particle_class, {emitter, slot - lane, lane | ((lane + count) << TAU_PARTICLE_LANE_BITS), spawn}
+                    kernels, {emitter, slot - lane, lane | ((lane + count) << TAU_PARTICLE_LANE_BITS), spawn}
                 });
                 from += count;
             }
         }
 
-        // in the order of their classes, else as they came
-        VkDeviceAddress upload_groups(std::span<const entry_t> entries, std::vector<run_t>& runs)
+        // a run per kernel, inside it as they came
+        VkDeviceAddress upload_groups(std::span<const entry_t> entries, pipelines::pipeline_h kernels_t::* kernel,
+                                      std::vector<run_t>& runs)
         {
-            u32 counts[TAU_PARTICLE_CLASS_MAX] = {};
-            for (const entry_t& e : entries) { counts[e.particle_class]++; }
+            g_next.assign(g_kernels.size(), 0);
+            for (const entry_t& e : entries) { g_next[e.kernels]++; }
             runs.clear();
-            u32 next[TAU_PARTICLE_CLASS_MAX];
             u32 first = 0;
-            for (u32 c = 0; c < TAU_PARTICLE_CLASS_MAX; c++)
+            for (u32 k = 0; k < g_kernels.size(); k++)
             {
-                next[c] = first;
-                if (counts[c] != 0) { runs.push_back({c, first, counts[c]}); }
-                first += counts[c];
+                const u32 count = std::exchange(g_next[k], first);
+                if (count != 0) { runs.push_back({g_kernels[k].*kernel, first, count}); }
+                first += count;
             }
             g_groups.resize(entries.size());
-            for (const entry_t& e : entries) { g_groups[next[e.particle_class]++] = e.group; }
+            for (const entry_t& e : entries) { g_groups[g_next[e.kernels]++] = e.group; }
             return upload_frame_data(g_groups.data(), g_groups.size() * sizeof(gpu::ParticleGroup));
         }
 
-        void dispatch_runs(const graph::record_ctx_t& rc, pipelines::family_h family, std::span<const run_t> runs,
-                           VkDeviceAddress params, u32 globals)
+        void dispatch_runs(const graph::record_ctx_t& rc, std::span<const run_t> runs, VkDeviceAddress params,
+                           u32 globals)
         {
             for (const run_t& r : runs)
             {
-                if (!pipelines::bind(rc, pipelines::kernel(family, 0, r.particle_class), globals)) { continue; }
+                if (!pipelines::bind(rc, r.kernel, globals)) { continue; }
                 pipelines::push(rc.cmd, {params, 0, r.first, 0});
                 vkCmdDispatch(rc.cmd, r.count, 1, 1);
             }
@@ -229,8 +277,7 @@ namespace tau::renderer::particles
         void record_update(const graph::record_ctx_t& rc, const void* data)
         {
             const update_t& u = *static_cast<const update_t*>(data);
-            dispatch_runs(rc, g_pipelines.update, graph::pass_list<update_t, run_t>(data), u.params,
-                          frame::view_globals_offset(0));
+            dispatch_runs(rc, graph::pass_list<update_t, run_t>(data), u.params, frame::view_globals_offset(0));
         }
 
         // a list's buffers
@@ -290,7 +337,7 @@ namespace tau::renderer::particles
             const VkDeviceAddress address = upload_frame_data(&params, sizeof(params));
             const u32 globals = frame::view_globals_offset(p.view_hash);
             regions::begin_if_seen(rc, p.predicate, p.region);
-            dispatch_runs(rc, g_pipelines.look, graph::pass_list<view_pass_t, run_t>(data), address, globals);
+            dispatch_runs(rc, graph::pass_list<view_pass_t, run_t>(data), address, globals);
             graph::compute_barrier(rc.cmd);
             if (pipelines::bind(rc, g_pipelines.args, globals))
             {
@@ -506,11 +553,12 @@ namespace tau::renderer::particles
             }
         }
 
-        // the ring as an emitter of this frame; false: its class is not there
-        bool add_emitter(const state_t& s, const ring_t& r, u32& particle_class)
+        // the ring as an emitter of this frame, its kernels; NONE: they are not there
+        u32 add_emitter(const state_t& s, const ring_t& r)
         {
-            particle_class = know(r.material).particle_class;
-            if (particle_class == TAU_MATERIAL_CLASS_NONE) { return false; }
+            known_t& k = know(r);
+            if (k.kernels == NONE) { return NONE; }
+            const bool own = k.program == NONE;
             const mat4 to_world = r.local ? r.to_world : mat4{};
             vec3 down = {0.0f, -1.0f, 0.0f};
             if (r.local) { down = transform_dir(transpose(r.to_world), down); }
@@ -518,16 +566,16 @@ namespace tau::renderer::particles
             gpu::ParticleEmitterData e = {
                 .to_world = to_mat3x4(to_world),
                 .down = len > 1e-9f ? down * (1.0f / len) : vec3{0.0f, -1.0f, 0.0f},
-                .params = params_of(r.material),
+                .params = params_of(k),
                 .slots = s.pages[r.page].address + VkDeviceSize(r.first) * sizeof(gpu::Particle),
-                .particle_class = particle_class,
+                .particle_class = own ? k.particle_class : 0,
             };
             if (r.light != particle_light_e::NONE) { e.flags |= TAU_PARTICLE_LIT; }
             if (r.light == particle_light_e::ROUND) { e.flags |= TAU_PARTICLE_ROUND; }
-            if (classes::particle_pixel(particle_class)) { e.flags |= TAU_PARTICLE_PIXEL; }
+            if (own && classes::particle_pixel(k.particle_class)) { e.flags |= TAU_PARTICLE_PIXEL; }
             if (r.light == particle_light_e::ROUND && !r.full_resolution) { e.flags |= TAU_PARTICLE_HALF; }
             g_emitters.push_back(e);
-            return true;
+            return k.kernels;
         }
     } // namespace
 
@@ -553,17 +601,20 @@ namespace tau::renderer::particles
         g_pipelines = {};
         g_frames.clear();
         g_known.clear();
+        g_kernels.clear();
         g_frame_count = 0;
         g_stats.clear();
+        tau::particles::detail::clear_programs();
     }
 
     void begin_frame()
     {
         g_frame_count = 0;
         g_known.clear();
+        g_kernels.clear();
     }
 
-    bool usable(asset_t<material_t> material) { return know(material).particle_class != TAU_MATERIAL_CLASS_NONE; }
+    bool usable(asset_t<material_t> material) { return know(material).kernels != NONE; }
 
     bool create_page(page_t& page)
     {
@@ -618,14 +669,14 @@ namespace tau::renderer::particles
         f.half = false;
         f.ring_drawn.assign(s->rings.size(), false);
 
-        g_emitter_of.assign(s->rings.size(), tau::particles::detail::NONE);
+        g_emitter_of.assign(s->rings.size(), NONE);
         for (u32 i = 0; i < s->rings.size(); i++)
         {
             const ring_t& r = s->rings[i];
             // an emitter's index is 16 bits in a sprite
             if (!r.used || r.head == r.tail || g_emitters.size() > std::numeric_limits<u16>::max()) { continue; }
-            u32 particle_class = 0;
-            if (!add_emitter(*s, r, particle_class)) { continue; }
+            const u32 kernels = add_emitter(*s, r);
+            if (kernels == NONE) { continue; }
             const u32 emitter = static_cast<u32>(g_emitters.size() - 1);
             g_emitter_of[i] = emitter;
             f.ring_drawn[i] = true;
@@ -633,20 +684,17 @@ namespace tau::renderer::particles
             f.glows = f.glows || r.light == particle_light_e::NONE;
             f.half = f.half || (g_emitters.back().flags & TAU_PARTICLE_HALF) != 0;
             if (std::ranges::find(f.pages, r.page) == f.pages.end()) { f.pages.push_back(r.page); }
-            add_groups(r, r.tail, r.head, particle_class, emitter, TAU_PARTICLE_SPAWN_NONE, g_seen);
+            add_groups(r, r.tail, r.head, kernels, emitter, TAU_PARTICLE_SPAWN_NONE, g_seen);
             const u64 drawn = std::clamp(r.drawn, r.tail, r.head);
-            if (s->owed_dt > 0.0)
-            {
-                add_groups(r, r.tail, drawn, particle_class, emitter, TAU_PARTICLE_SPAWN_NONE, g_moving);
-            }
+            if (s->owed_dt > 0.0) { add_groups(r, r.tail, drawn, kernels, emitter, TAU_PARTICLE_SPAWN_NONE, g_moving); }
         }
         for (const birth_t& b : s->births)
         {
             const u32 emitter = g_emitter_of[b.ring];
-            if (emitter == tau::particles::detail::NONE) { continue; }
+            if (emitter == NONE) { continue; }
             const ring_t& r = s->rings[b.ring];
             // without its first ones when they died waiting: their slots are free again
-            add_groups(r, std::max(b.first, r.tail), b.first + b.count, g_emitters[emitter].particle_class, emitter,
+            add_groups(r, std::max(b.first, r.tail), b.first + b.count, know(r).kernels, emitter,
                        static_cast<u32>(g_spawns.size()), g_moving);
             g_spawns.push_back({
                 .to_space = to_mat3x4(b.to_space),
@@ -668,12 +716,12 @@ namespace tau::renderer::particles
         g_frame_count++;
         f.group_count = static_cast<u32>(g_seen.size());
         f.emitters = upload_frame_data(g_emitters.data(), g_emitters.size() * sizeof(gpu::ParticleEmitterData));
-        f.groups = upload_groups(g_seen, f.runs);
+        f.groups = upload_groups(g_seen, &kernels_t::look, f.runs);
         if (g_moving.empty()) { return; }
 
         gpu::ParticleParams params = {
             .emitters = f.emitters,
-            .groups = upload_groups(g_moving, g_runs),
+            .groups = upload_groups(g_moving, &kernels_t::update, g_runs),
             .spawns =
                 g_spawns.empty() ? 0 : upload_frame_data(g_spawns.data(), g_spawns.size() * sizeof(gpu::ParticleSpawn)),
             .dt = static_cast<f32>(std::min(s->owed_dt, MAX_STEP)),

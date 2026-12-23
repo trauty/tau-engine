@@ -149,6 +149,7 @@ namespace tau::editor::asset_cook
                 }
             }
             out.classes_changed = report.value("classes_changed", false);
+            out.nodes_changed = report.value("nodes_changed", false);
 
             const auto locations = report.find("locations");
             if (locations == report.end() || !locations->is_object()) { return; }

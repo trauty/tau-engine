@@ -54,6 +54,8 @@ namespace tau::particles::detail
         bool used = false;
         // bears no more: goes once the last one is dead
         bool closed = false;
+        // an emitter's with steps (programs.h), else its material's class
+        u32 program = NONE;
         asset_t<material_t> material;
         bool local = false;
         particle_light_e light = particle_light_e::ROUND;
@@ -97,6 +99,7 @@ namespace tau::particles::detail
         struct emitter_t
         {
             u32 ring = NONE;
+            u32 program = NONE;
             // seconds since the effect's start; stands while its material is not there yet
             f64 time = 0.0;
             // of the next one by the rate; the first comes at once

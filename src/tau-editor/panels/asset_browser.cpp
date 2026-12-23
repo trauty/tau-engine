@@ -102,7 +102,7 @@ namespace tau::editor::panels
             // NEW_ASSET
             u64 type_id = 0;
             // NEW_DATA
-            u32 data_type = 0;
+            data_edit::new_t data;
         };
 
         constexpr f32 TILE_MIN = 48.0f;
@@ -493,10 +493,10 @@ namespace tau::editor::panels
                     g.action.type_id = editor.type_id;
                 }
             }
-            if (const u32 data_type = data_edit::new_menu(can))
+            if (data_edit::new_t data = data_edit::new_menu(can); data.type_hash != 0)
             {
                 g.action = {action_kind_e::NEW_DATA};
-                g.action.data_type = data_type;
+                g.action.data = std::move(data);
             }
         }
 
@@ -946,7 +946,7 @@ namespace tau::editor::panels
                     made = editor->create(world, g.dir);
                 }
                 break;
-            case action_kind_e::NEW_DATA: made = data_edit::create(world, g.dir, action.data_type); break;
+            case action_kind_e::NEW_DATA: made = data_edit::create(world, g.dir, action.data); break;
             case action_kind_e::RENAME:
                 if (action.rels.empty()) { start_rename(action.rel); }
                 else

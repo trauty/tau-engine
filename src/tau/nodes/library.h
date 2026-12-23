@@ -1,0 +1,98 @@
+#pragma once
+
+#include "tau/assets/shader.h"
+#include "tau/defines.h"
+#include "tau/math.h"
+
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// the kinds of nodes: Slang functions the cooker found ([ParticleNode], tau_particle.slang), and the maths, which the
+// CPU knows too
+namespace tau::nodes
+{
+    // beside the class list (assets/class_list_format.h)
+    inline constexpr std::string_view LIBRARY_FILE = "nodes.taunodes";
+    // the maths' types: "math.add"
+    inline constexpr std::string_view MATH_MODULE = "math";
+    // the output a function returns
+    inline constexpr std::string_view RESULT = "result";
+
+    struct pin_t
+    {
+        // type UNKNOWN: as wide as what is linked to the node (maths)
+        shader_member_t member;
+        // an input's while it has no value
+        vec4 initial;
+    };
+
+    enum class arg_e : u8
+    {
+        INPUT,
+        OUTPUT,
+        // what the graph's owner hands over, by its type: a Particle
+        CONTEXT,
+        // another number for each node
+        SALT,
+    };
+
+    struct arg_t
+    {
+        arg_e kind = arg_e::INPUT;
+        // of the inputs or outputs
+        u32 pin = 0;
+        // CONTEXT: its type, whether the function changes it
+        std::string type;
+        bool written = false;
+    };
+
+    struct def_t
+    {
+        // its module and function, what a node_t names
+        std::string type;
+        // in the menus
+        std::string group;
+        std::string label;
+        std::string tooltip;
+        std::vector<pin_t> inputs;
+        std::vector<pin_t> outputs;
+
+        // a function: the module to import, how to call it, its parameters in order
+        std::string module;
+        std::string call;
+        std::vector<arg_t> args;
+        // outputs[0] is what it returns
+        bool returns = false;
+
+        // the maths: an expression per output, {0} its first input
+        std::vector<std::string> code;
+
+        bool is_math() const { return !code.empty(); }
+        // changes what it is handed: it stands in a list of steps, the others are values
+        bool is_step() const { return outputs.empty(); }
+    };
+
+    struct library_t
+    {
+        // by type, the maths among them
+        std::vector<def_t> defs;
+        // another one for each load
+        u32 version = 0;
+
+        TAU_ENGINE_API const def_t* find(std::string_view type) const;
+    };
+
+    // the functions of a cooked library
+    TAU_ENGINE_API std::vector<u8> write_functions(std::span<const def_t> functions);
+    TAU_ENGINE_API bool read_functions(std::span<const u8> bytes, std::vector<def_t>& out);
+    // with the maths
+    TAU_ENGINE_API library_t make_library(std::vector<def_t> functions);
+
+    // the project's, else the engine's: after the cooked trees are mounted (render/classes.h), and when a cook changed
+    // it
+    TAU_ENGINE_API void load();
+    // main thread
+    TAU_ENGINE_API const library_t& library();
+} // namespace tau::nodes

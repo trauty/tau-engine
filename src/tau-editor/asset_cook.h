@@ -22,6 +22,8 @@ namespace tau::editor::asset_cook
         // a named run also lists the named sources and dependents it found current
         std::vector<std::string> reload;
         bool classes_changed = false;
+        // the graphs' node library (nodes/library.h)
+        bool nodes_changed = false;
         // the guids the run recorded; merged by the caller on the main thread, never by the cook
         std::vector<std::pair<std::string, asset_guid_t>> locations;
     };

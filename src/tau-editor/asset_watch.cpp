@@ -14,7 +14,9 @@
 #include "tau/engine.h"
 #include "tau/hash.h"
 #include "tau/log.h"
+#include "tau/nodes/library.h"
 #include "tau/os.h"
+#include "tau/particles/compile.h"
 #include "tau/render/classes.h"
 #include "tau/rhi/context.h"
 #include "tau/rhi/pipelines.h"
@@ -70,6 +72,7 @@ namespace tau::editor::asset_watch
         {
             std::vector<std::string> reload; // vfs names
             bool classes_changed = false;
+            bool nodes_changed = false;
             std::unordered_set<std::string> saved;
             std::vector<std::pair<std::string, asset_guid_t>> locations;
             std::string error;
@@ -228,6 +231,7 @@ namespace tau::editor::asset_watch
                     }
                 }
                 outcome.classes_changed |= report.classes_changed;
+                outcome.nodes_changed |= report.nodes_changed;
                 outcome.locations.insert(outcome.locations.end(), report.locations.begin(), report.locations.end());
             };
 
@@ -273,7 +277,8 @@ namespace tau::editor::asset_watch
             const std::string game = tau::vfs::asset_prefix(tau::vfs::GAME_NS);
             for (const auto& [path, guid] : locations)
             {
-                if (path.starts_with(game))
+                // an effect's kernels have no source among the assets
+                if (path.starts_with(game) && !tau::particles::detail::is_kernels_path(path))
                 {
                     const std::optional<tau::assets::sub_asset_path_t> part = tau::assets::split_sub_asset(path);
                     std::error_code ec;
@@ -290,6 +295,7 @@ namespace tau::editor::asset_watch
         void apply_reloads(const cook_outcome_t& outcome)
         {
             thumbnails::cooked(outcome.reload);
+            if (outcome.nodes_changed) { tau::nodes::load(); }
 
             // unsaved edits survive reloads of their deps
             tau::world_t& world = tau::engine::get_active_world();

@@ -3,6 +3,7 @@
 #include "tau/engine.h"
 #include "tau/game_library.h"
 #include "tau/log.h"
+#include "tau/nodes/library.h"
 #include "tau/options.h"
 #include "tau/project.h"
 #include "tau/reflection.h"
@@ -64,6 +65,7 @@ int main(int argc, char* argv[])
     mount_user_folder(project, options.user_dir);
     // the project's class passes, then every kernel built once
     tau::renderer::classes::load();
+    tau::nodes::load();
     tau::renderer::pipelines::freeze();
 
     tau::world_t& world = tau::engine::get_active_world();

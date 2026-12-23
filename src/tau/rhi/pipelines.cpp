@@ -1012,6 +1012,19 @@ namespace tau::renderer::pipelines
         return {slot};
     }
 
+    pipeline_h lookup(std::string_view shader_path, std::string_view entry)
+    {
+        const std::string key = key_of(shader_path, entry, 0, {});
+        std::scoped_lock lock(g_mutex);
+        return {slot_of(key)};
+    }
+
+    u64 version()
+    {
+        std::scoped_lock lock(g_mutex);
+        return g_version;
+    }
+
     family_h find_family(std::string_view shader_path, std::string_view entry,
                          std::initializer_list<std::string_view> switches)
     { return find_family(shader_path, entry, switches, class_kind_e::MATERIAL); }

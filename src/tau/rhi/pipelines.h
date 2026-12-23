@@ -69,6 +69,11 @@ namespace tau::renderer::pipelines
     // (late after freeze); none, or logged by the build: no such kernel, or an entry with switches or a class
     // parameter (find_family)
     TAU_ENGINE_API pipeline_h find(std::string_view shader_path, std::string_view entry);
+    // the same for an entry that may not be there (yet): only what a build or a refresh has installed, nothing is
+    // logged
+    TAU_ENGINE_API pipeline_h lookup(std::string_view shader_path, std::string_view entry);
+    // another number once kernels were installed that were not there: worth a lookup again
+    TAU_ENGINE_API u64 version();
     // an entry with switches or a class parameter; `switches` names every switch of the entry (lowercase), bit i of
     // kernel()'s `switches` is the i-th; a missing, extra or unknown name: logged (by the first build if asked for
     // before it), no kernels

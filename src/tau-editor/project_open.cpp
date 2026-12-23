@@ -15,6 +15,7 @@
 #include "tau/assets/shader.h"
 #include "tau/engine.h"
 #include "tau/log.h"
+#include "tau/nodes/library.h"
 #include "tau/os.h"
 #include "tau/project.h"
 #include "tau/render/classes.h"
@@ -157,6 +158,7 @@ namespace tau::editor::project_open
             vfs::mount("src://", project.assets_dir.generic_string() + "/");
             // the project's class passes
             renderer::classes::load();
+            nodes::load();
             renderer::pipelines::build_all();
 
             // the previous project's world goes while its library is loaded

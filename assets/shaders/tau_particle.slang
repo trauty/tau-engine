@@ -16,6 +16,23 @@ public static const uint PARTICLE_BILLBOARD = TAU_PARTICLE_BILLBOARD;
 public static const uint PARTICLE_STRETCHED = TAU_PARTICLE_STRETCHED;
 public static const uint PARTICLE_ORIENTED = TAU_PARTICLE_ORIENTED;
 
+// a function that is a node of the effects' graphs, "Group/Name" in their menus. What it takes says where it fits:
+//   inout Particle                      a step of Update (with ParticleFrame), of Spawn (with inout ParticleRandom), of both
+//   inout ParticleLook                  a step of Look
+//   neither, with a result or out ones  a value, for the inputs of others
+// every other parameter is an input: its default, [Range], [Color], [Texture], [Enum], [Tooltip] are the editor's
+[__AttributeUsage(_AttributeTargets.Function)]
+public struct ParticleNodeAttribute
+{
+    public string path;
+};
+
+// a uint the engine fills in, another one for each node: particle_random's k
+[__AttributeUsage(_AttributeTargets.Param)]
+public struct SaltAttribute
+{
+};
+
 public struct ParticleRandom
 {
     uint state;

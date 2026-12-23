@@ -2381,4 +2381,210 @@ namespace tau::cooker::shader
                      "{:.1f} s, kernels {:.1f} s",
                      files.size(), kernels, rays, vertex, workers, budget >> 20, plan_seconds, seconds_since(built));
     }
+
+    namespace
+    {
+        std::string string_argument(slang::UserAttribute* attr)
+        {
+            size_t length = 0;
+            const char* text = attr->getArgumentValueString(0, &length);
+            return text ? std::string(text, length) : std::string{};
+        }
+
+        // an input's default, as many numbers as it has
+        vec4 pin_default(slang::VariableReflection* var, shader_member_type_e type)
+        {
+            f32 out[4] = {};
+            Slang::ComPtr<ISlangBlob> blob;
+            if (SLANG_FAILED(var->getDefaultValueBlob(blob.writeRef())) || !blob) { return {}; }
+            const u8* bytes = static_cast<const u8*>(blob->getBufferPointer());
+            const size_t count = std::min<size_t>(blob->getBufferSize() / sizeof(u32), 4);
+            for (size_t i = 0; i < count; i++)
+            {
+                u32 word = 0;
+                std::memcpy(&word, bytes + i * sizeof(u32), sizeof(u32));
+                switch (type)
+                {
+                case shader_member_type_e::INT: out[i] = static_cast<f32>(static_cast<i32>(word)); break;
+                case shader_member_type_e::UINT:
+                case shader_member_type_e::BOOL: out[i] = static_cast<f32>(word); break;
+                default: std::memcpy(&out[i], &word, sizeof(f32)); break;
+                }
+            }
+            return {out[0], out[1], out[2], out[3]};
+        }
+
+        // false: it cannot be a node, logged
+        bool read_node(slang::FunctionReflection* fn, const std::string& module, const std::string& scope,
+                       const std::string& path, nodes::def_t& out)
+        {
+            const std::string name = fn->getName() ? fn->getName() : "";
+            const auto fail = [&](const std::string& what)
+            {
+                TAU_LOG_ERROR("SHADER_COOKER", "{}: the node {} {}", path, name, what);
+                return false;
+            };
+
+            out.type = module + "." + name;
+            out.module = module;
+            out.call = scope + name;
+            for (u32 i = 0; i < fn->getUserAttributeCount(); i++)
+            {
+                slang::UserAttribute* attr = fn->getUserAttributeByIndex(i);
+                const std::string kind = attribute_name(attr);
+                if (kind == "Tooltip") { out.tooltip = string_argument(attr); }
+                if (kind != "ParticleNode") { continue; }
+                const std::string menu = string_argument(attr);
+                const size_t slash = menu.rfind('/');
+                out.group = slash == std::string::npos ? "" : menu.substr(0, slash);
+                out.label = slash == std::string::npos ? menu : menu.substr(slash + 1);
+            }
+
+            slang::TypeReflection* result = fn->getReturnType();
+            if (result && result->getKind() != slang::TypeReflection::Kind::None &&
+                result->getScalarType() != slang::TypeReflection::ScalarType::Void)
+            {
+                nodes::pin_t& pin = out.outputs.emplace_back();
+                pin.member.name = nodes::RESULT;
+                pin.member.type = classify_member(result);
+                if (pin.member.type == shader_member_type_e::UNKNOWN) { return fail("returns no number or vector"); }
+                out.returns = true;
+            }
+
+            bool changes = false;
+            for (u32 i = 0; i < fn->getParameterCount(); i++)
+            {
+                slang::VariableReflection* var = fn->getParameterByIndex(i);
+                slang::TypeReflection* type = var->getType();
+                const bool inout = var->findModifier(slang::Modifier::InOut) != nullptr;
+                const bool output = !inout && var->findModifier(slang::Modifier::Out) != nullptr;
+                nodes::arg_t& arg = out.args.emplace_back();
+
+                if (type->getKind() == slang::TypeReflection::Kind::Struct)
+                {
+                    arg.kind = nodes::arg_e::CONTEXT;
+                    arg.type = type->getName() ? type->getName() : "";
+                    arg.written = inout;
+                    if (output) { return fail("gives a " + arg.type + ": only numbers and vectors go on"); }
+                    changes = changes || (inout && arg.type != "ParticleRandom");
+                    continue;
+                }
+
+                nodes::pin_t pin;
+                pin.member.name = var->getName() ? var->getName() : "";
+                pin.member.type = classify_member(type);
+                if (pin.member.type == shader_member_type_e::UNKNOWN || inout)
+                {
+                    return fail("has the parameter " + pin.member.name +
+                                ": an input is a float, float2 to float4, int, uint or bool");
+                }
+                if (output)
+                {
+                    arg.kind = nodes::arg_e::OUTPUT;
+                    arg.pin = static_cast<u32>(out.outputs.size());
+                    out.outputs.push_back(std::move(pin));
+                    continue;
+                }
+
+                bool salt = false;
+                for (u32 a = 0; a < var->getUserAttributeCount(); a++)
+                {
+                    salt = salt || attribute_name(var->getUserAttributeByIndex(a)) == "Salt";
+                }
+                if (salt)
+                {
+                    if (pin.member.type != shader_member_type_e::UINT) { return fail("has a [Salt] that is no uint"); }
+                    arg.kind = nodes::arg_e::SALT;
+                    continue;
+                }
+                bool ray_alpha = false;
+                read_member_attributes(var, pin.member, name + "." + pin.member.name, ray_alpha);
+                pin.initial = pin_default(var, pin.member.type);
+                arg.pin = static_cast<u32>(out.inputs.size());
+                out.inputs.push_back(std::move(pin));
+            }
+            if (changes && !out.outputs.empty())
+            {
+                return fail("changes what it is handed and gives a value: a step does the one, a value the other");
+            }
+            if (!changes && out.outputs.empty()) { return fail("changes nothing and gives nothing"); }
+            return true;
+        }
+
+        bool collect_nodes(slang::DeclReflection* parent, const std::string& module, const std::string& scope,
+                           const std::string& path, std::vector<nodes::def_t>& out)
+        {
+            bool ok = true;
+            for (u32 i = 0; i < parent->getChildrenCount(); i++)
+            {
+                slang::DeclReflection* decl = parent->getChild(i);
+                if (!decl) { continue; }
+                if (decl->getKind() == slang::DeclReflection::Kind::Namespace)
+                {
+                    ok = collect_nodes(decl, module, scope + decl->getName() + "::", path, out) && ok;
+                    continue;
+                }
+                if (decl->getKind() != slang::DeclReflection::Kind::Func) { continue; }
+                slang::FunctionReflection* fn = decl->asFunction();
+                bool node = false;
+                for (u32 a = 0; fn && a < fn->getUserAttributeCount(); a++)
+                {
+                    node = node || attribute_name(fn->getUserAttributeByIndex(a)) == "ParticleNode";
+                }
+                if (!node) { continue; }
+                nodes::def_t def;
+                if (read_node(fn, module, scope, path, def)) { out.push_back(std::move(def)); }
+                else
+                {
+                    ok = false;
+                }
+            }
+            return ok;
+        }
+    } // namespace
+
+    bool read_nodes(const std::vector<std::string>& dirs, const std::vector<std::string>& files,
+                    std::vector<nodes::def_t>& out, std::vector<std::filesystem::path>& dependencies)
+    {
+        out.clear();
+        if (files.empty()) { return true; }
+        if (!init()) { return false; }
+        const Slang::ComPtr<slang::ISession> session = create_session(global_session, collect_search_paths(dirs));
+        if (!session) { return false; }
+
+        bool ok = true;
+        for (const std::string& path : files)
+        {
+            const std::string name = std::filesystem::path(path).stem().string();
+            Slang::ComPtr<slang::IBlob> diagnostics;
+            slang::IModule* module = session->loadModule(name.c_str(), diagnostics.writeRef());
+            if (!module)
+            {
+                // cooking the file itself says why
+                TAU_LOG_ERROR("SHADER_COOKER", "{} does not compile: the graphs keep the nodes they had", path);
+                dependencies.emplace_back(path);
+                ok = false;
+                continue;
+            }
+            for (SlangInt32 i = 0; i < module->getDependencyFileCount(); i++)
+            {
+                const char* dep = module->getDependencyFilePath(i);
+                if (dep && std::ranges::find(dependencies, std::filesystem::path(dep)) == dependencies.end())
+                {
+                    dependencies.emplace_back(dep);
+                }
+            }
+            ok = collect_nodes(module->getModuleReflection(), name, {}, path, out) && ok;
+        }
+        for (size_t i = 0; i < out.size(); i++)
+        {
+            for (size_t j = i + 1; j < out.size(); j++)
+            {
+                if (out[i].call != out[j].call) { continue; }
+                TAU_LOG_ERROR("SHADER_COOKER", "{} and {} are nodes of one name: rename one", out[i].type, out[j].type);
+                ok = false;
+            }
+        }
+        return ok;
+    }
 } // namespace tau::cooker::shader

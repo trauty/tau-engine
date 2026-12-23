@@ -4,6 +4,7 @@
 #include "tau/components/particles.h"
 #include "tau/log.h"
 #include "tau/particles/particles_internal.h"
+#include "tau/particles/programs.h"
 #include "tau/profiling.h"
 #include "tau/render/particles.h"
 #include "tau/rhi/shader_shared.h"
@@ -107,7 +108,7 @@ namespace tau::particles
             return true;
         }
 
-        u32 open_ring(state_t& s, const particle_emitter_t& e, bool local, u32 blocks)
+        u32 open_ring(state_t& s, const particle_emitter_t& e, u32 program, bool local, u32 blocks)
         {
             u32 page = 0;
             u32 first = 0;
@@ -126,6 +127,7 @@ namespace tau::particles
             ring_t& r = hole != s.rings.end() ? *hole : s.rings.emplace_back();
             r = {};
             r.used = true;
+            r.program = program;
             r.material = e.material;
             r.local = local;
             r.light = e.light;
@@ -180,21 +182,24 @@ namespace tau::particles
 
         // count particles from `at` on, step apart; blocks: the ring's size when it has to be made. A ring that is too
         // small plays out beside a larger one
-        void bear(state_t& s, u32& ring, const particle_emitter_t& e, bool local, u32 blocks, const origin_t& from,
-                  u32 count, f64 at, f64 step)
+        void bear(state_t& s, u32& ring, const particle_emitter_t& e, u32 program, bool local, u32 blocks,
+                  const origin_t& from, u32 count, f64 at, f64 step)
         {
             if (count == 0) { return; }
             const f32 lifetime = std::max(e.lifetime, MIN_LIFETIME);
-            if (ring != NONE && (s.rings[ring].material != e.material || s.rings[ring].local != local))
+            if (ring != NONE)
             {
-                close(s, ring);
+                const ring_t& r = s.rings[ring];
+                const bool same = r.program == program && (program != NONE || r.material == e.material);
+                if (!same || r.local != local) { close(s, ring); }
             }
             if (ring != NONE)
             {
                 const ring_t& r = s.rings[ring];
                 if (count > r.capacity - (r.head - r.tail))
                 {
-                    u32 larger = open_ring(s, e, local, std::max(blocks, blocks_for(std::max(2 * r.capacity, count))));
+                    u32 larger =
+                        open_ring(s, e, program, local, std::max(blocks, blocks_for(std::max(2 * r.capacity, count))));
                     if (larger != NONE)
                     {
                         close(s, ring);
@@ -204,7 +209,7 @@ namespace tau::particles
             }
             else
             {
-                ring = open_ring(s, e, local, std::max(blocks, blocks_for(count)));
+                ring = open_ring(s, e, program, local, std::max(blocks, blocks_for(count)));
             }
             if (ring == NONE) { return; }
 
@@ -270,7 +275,7 @@ namespace tau::particles
                 for (; own.bursts < due; own.bursts++)
                 {
                     const f64 at = start + own.bursts * static_cast<f64>(std::max(e.interval, 0.0f));
-                    bear(s, ring, e, local, blocks, from, scaled(e.burst, play.amount),
+                    bear(s, ring, e, own.program, local, blocks, from, scaled(e.burst, play.amount),
                          s.time - std::max(now - at, 0.0), 0.0);
                 }
             }
@@ -287,7 +292,7 @@ namespace tau::particles
                     own.owed = static_cast<f32>(owed - std::floor(owed));
                     const f64 step = 1.0 / rate;
                     const f64 last = s.time - (now - until) - own.owed * step;
-                    bear(s, ring, e, local, blocks, from, count, last - (count - 1.0) * step, step);
+                    bear(s, ring, e, own.program, local, blocks, from, count, last - (count - 1.0) * step, step);
                 }
             }
             if (!forever) { return now < end; }
@@ -315,15 +320,19 @@ namespace tau::particles
             play.emitters.resize(effect.emitters.size());
 
             const origin_t from = {play.to_world, play.velocity, play.scale};
+            const data_asset_t* asset = assets::get(asset_t<data_asset_t>{play.effect});
+            const u32 version = asset ? asset->version : 0;
             bool more = false;
             for (u32 i = 0; i < effect.emitters.size(); i++)
             {
                 const particle_emitter_t& e = effect.emitters[i];
                 play_t::emitter_t& own = play.emitters[i];
-                if (!renderer::particles::usable(e.material))
+                const bool steps = e.has_steps();
+                own.program = steps ? update_program(play.effect, version, effect, i, own.program) : NONE;
+                if (steps ? !program(own.program).playable() : !renderer::particles::usable(e.material))
                 {
-                    // still loading, or its class builds: a source waits, a burst's is over
-                    more = more || (placed && e.material.is_valid());
+                    // still loading, or its kernels are being built: a source waits, a burst's is over
+                    more = more || (placed && (steps || e.material.is_valid()));
                     continue;
                 }
                 u32& ring = placed ? own.ring : shared_ring(s, play.effect, i);

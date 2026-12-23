@@ -458,13 +458,11 @@ beside Play mutes the editor.
 ### Particles
 
 Smoke, dust and sparks are sprites that live on the GPU: what bears them is on the CPU, nothing
-comes back (they hit nothing and raise no events). Three things make an effect:
+comes back (they hit nothing and raise no events). Two things make them:
 
-* **A material of a particle class** says how its particles are born, move and look. The class
-  `engine://assets/shaders/sprites.slang` has the usual: directions and speeds, gravity, drag,
-  turbulence, size, colour and emission over their life, flipbooks, stretching along the way.
-* **An effect**, a data asset (**New > Particle Effect**), lists emitters that play together: a
-  material, how many a second or at once, how long they live, when it starts and ends.
+* **An effect**, a data asset (**New > Data > Particle Effect**: empty, or a copy of the engine's
+  smoke, sparks or dust), lists emitters that play together. Each says how many are born a second or
+  at once, how long they live, when it starts and ends, and in steps what its particles do.
 * **A Particle Source** (`particle_source_t`) plays an effect from its entity in Play, +Y its up.
 
 In Edit the selected sources play, and those below a selected entity: whatever their `playing`,
@@ -502,40 +500,56 @@ particles::burst(world, splinters, {.at = hit.point, .up = hit.normal}); // a da
 * **At most 1,048,576** in a world, in blocks of 64 for each emitter. The bytes and counts are in the
   viewport's statistics.
 
-A look of its own is a class of one's own, a `.slang` file in `assets/` with a struct whose fields
-become the material's parameters:
+#### Steps and values
+
+An emitter has three lists of steps, each run from top to bottom:
+
+* **Spawn**, once at a particle's birth: where it is, which way it leaves, how large it is.
+* **Update**, every frame: gravity, drag, turbulence, what changes its speed. The engine then moves it.
+* **Look**, every frame: size, colour, emission, texture, how it is stretched. Nothing it sets is kept.
+
+A step is a node, and each of its inputs a number of its own or a link from a **value**: a node
+that gives something instead of doing it, such as a random number per particle, its age, a fade
+over its life, or maths on other values. All emitters of an effect are one graph and share its
+values. For now the Inspector shows the nodes and links as plain lists.
+
+A changed number is seen the next frame. A changed step or link needs shaders, which the cook
+builds when the effect is saved, a fraction of a second for each emitter; until they are there the
+effect goes on as it was. Emitters whose graphs differ in numbers only share their shaders. What is
+wrong with a graph (a missing node, a link in a circle) is logged with its emitter and node.
+
+#### Nodes of one's own
+
+A node is a Slang function in any `.slang` file in `assets/`, here `forces.slang`:
 
 ```slang
 import tau_particle;
 
-[ParticleClass]
-public struct Embers : IParticleClass
-{
-    float speed = 1.0f;
-    float nits = 5000.0f;
+[ParticleNode("Forces/Attract")]
+[Tooltip("Pulled towards a point")]
+public void attract(inout Particle p, ParticleFrame f, [Tooltip("Metres")] float3 to,
+                    [Range(0.0, 50.0)] float strength = 5.0f)
+{ p.velocity += normalize(to - p.position + 1e-6f) * (strength * f.dt); }
 
-    // in the source's frame, +y its up
-    public void spawn(inout Particle p, inout ParticleRandom random)
-    { p.velocity = random.cone(0.4f) * speed; }
-
-    // before the engine moves it by its velocity
-    public void update(inout Particle p, ParticleFrame f)
-    { p.velocity -= f.down * f.dt; }
-
-    public ParticleLook look(Particle p, ParticleFrame f)
-    {
-        ParticleLook o = particle_look(p);
-        o.size = 0.02f;
-        o.opacity = 0.0f;
-        o.emission = float3(1.0f, 0.5f, 0.2f) * (nits * (1.0f - particle_age(p)));
-        return o;
-    }
-};
+[ParticleNode("Values/Blink")]
+public float blink(ParticleFrame f, float per_second = 2.0f)
+{ return frac(f.time * per_second) < 0.5f ? 1.0f : 0.0f; }
 ```
 
-`tau_particle.slang` has the whole contract. A class that needs code for its pixels, not only a
-texture, is an `IParticlePixel` with a `pixel` function; while one plays every particle is drawn
-by a heavier shader that has all of them, so few should.
+What it takes says where it belongs: `inout Particle` makes a step of Update, or of Spawn with an
+`inout ParticleRandom`; `inout ParticleLook` a step of Look; one that changes neither and returns
+something, or has `out` parameters, is a value. All other parameters are its inputs, with their
+defaults, `[Range]`, `[Color]`, `[Texture]`, `[Enum]` and `[Tooltip]` in the editor. Its name in a graph
+is the file's and the function's (`forces.attract`), so renaming either loses it there.
+`tau_particle.slang` has the whole contract, `particle_nodes.slang` the engine's nodes.
+
+#### Classes
+
+Where an emitter has no steps its **material** says it all: a material of a particle class, a
+`[ParticleClass]` struct with `spawn`, `update` and `look` (`IParticleClass` in `tau_particle.slang`),
+or the engine's `sprites.slang`. A class that needs code for its pixels, not only a texture, is an
+`IParticlePixel` with a `pixel` function; while one plays every particle is drawn by a heavier shader
+that has all of them, so few should. Graphs replace classes; new effects should be graphs.
 
 ### Text and 2D drawing
 

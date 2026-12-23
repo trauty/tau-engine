@@ -9,6 +9,7 @@
 #include "tau/input.h"
 #include "tau/jobs.h"
 #include "tau/log.h"
+#include "tau/nodes/library.h"
 #include "tau/options.h"
 #include "tau/profiling.h"
 #include "tau/reflection.h"
@@ -121,6 +122,7 @@ namespace tau::engine
         }
         // the engine's list; a project mounted later loads its own before the pipelines' first build
         tau::renderer::classes::load();
+        tau::nodes::load();
 
         tau::reflection::build();
         tau::jobs::init();

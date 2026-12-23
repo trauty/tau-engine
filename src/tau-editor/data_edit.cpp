@@ -67,6 +67,34 @@ namespace tau::editor::data_edit
             if (editor && editor->open) { editor->open(world, ctx, vfs); }
         }
 
+        void finish_value(reflection::ref_t object)
+        {
+            const type_editor_t* editor = editor_of(object.type->hash);
+            if (editor && editor->before_store) { editor->before_store(object.data); }
+        }
+
+        // the engine's assets a type may start from, listed as the menu opens
+        std::vector<std::pair<u32, std::string>> g_templates;
+
+        void list_templates()
+        {
+            g_templates.clear();
+            for (auto& [path, guid] : assets::locations(TEMPLATES))
+            {
+                if (const u32 type = data::peek_type(path)) { g_templates.emplace_back(type, std::move(path)); }
+            }
+            std::ranges::sort(g_templates);
+        }
+
+        // "smoke_trail" -> "Smoke trail"
+        std::string template_label(const std::string& path)
+        {
+            std::string label = fs::path(path).stem().string();
+            std::ranges::replace(label, '_', ' ');
+            if (!label.empty()) { label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(label[0]))); }
+            return label;
+        }
+
         data_asset_t* asset_of(asset_handle_t handle) { return assets::get(asset_t<data_asset_t>{handle}); }
 
         nlohmann::json read_source(const fs::path& path)
@@ -229,6 +257,7 @@ namespace tau::editor::data_edit
             }
             if (changed)
             {
+                finish_value(object);
                 set_held(handle, *held,
                          merge(data::encode(asset->type_hash, object.data), held->fields, *type, 0,
                                partial ? &set : nullptr));
@@ -285,34 +314,55 @@ namespace tau::editor::data_edit
         held_t* held = held_of(handle);
         if (!asset || !held || shown == g_shown.end()) { return; }
         const reflection::ref_t object = shown->second.value.ref();
+        finish_value(object);
         set_held(handle, *held,
                  merge(data::encode(asset->type_hash, object.data), held->fields, *object.type, 0, nullptr));
         shown->second.version = asset->version;
     }
 
-    u32 new_menu(bool enabled)
+    new_t new_menu(bool enabled)
     {
-        u32 picked = 0;
+        new_t picked;
         std::vector<const reflection::type_t*> types = data::types();
-        if (!ImGui::BeginMenu("Data", enabled && !types.empty())) { return 0; }
+        if (!ImGui::BeginMenu("Data", enabled && !types.empty())) { return {}; }
+        if (ImGui::IsWindowAppearing()) { list_templates(); }
 
         std::ranges::sort(types, [](const reflection::type_t* a, const reflection::type_t* b)
                           { return std::string_view(a->label) < std::string_view(b->label); });
         for (const reflection::type_t* type : types)
         {
-            if (ImGui::MenuItem(type->label)) { picked = type->hash; }
+            const auto of_type =
+                std::ranges::equal_range(g_templates, type->hash, {}, &std::pair<u32, std::string>::first);
+            if (of_type.empty())
+            {
+                if (ImGui::MenuItem(type->label)) { picked.type_hash = type->hash; }
+                continue;
+            }
+            if (!ImGui::BeginMenu(type->label)) { continue; }
+            if (ImGui::MenuItem("Empty")) { picked.type_hash = type->hash; }
+            ImGui::Separator();
+            for (const auto& [hash, path] : of_type)
+            {
+                if (ImGui::MenuItem(template_label(path).c_str())) { picked = {hash, path}; }
+            }
+            ImGui::EndMenu();
         }
         ImGui::EndMenu();
         return picked;
     }
 
-    std::string create(world_t& world, const std::string& dir, u32 type_hash)
+    std::string create(world_t& world, const std::string& dir, const new_t& what)
     {
+        const u32 type_hash = what.type_hash;
         const reflection::type_t* type = data::type_by_hash(type_hash);
         if (!type) { return {}; }
 
         nlohmann::json fields = nlohmann::json::object();
-        if (!reflection::attr<reflection::partial_t>(*type))
+        if (!what.from.empty())
+        {
+            fields = read_source(asset_files::source_of(what.from)).value("fields", nlohmann::json::object());
+        }
+        else if (!reflection::attr<reflection::partial_t>(*type))
         {
             const reflection::value_t value(type);
             fields = data::encode(type_hash, value.data());
@@ -324,7 +374,8 @@ namespace tau::editor::data_edit
             {"fields", std::move(fields)                },
         };
         const std::string label = std::string("Create ") + type->label;
-        const std::string rel = asset_files::unique_path(dir, std::string("New ") + type->label, ".data");
+        const std::string rel = asset_files::unique_path(
+            dir, std::string("New ") + (what.from.empty() ? type->label : template_label(what.from)), ".data");
         return asset_files::create_text(world, label, rel, file.dump(4) + "\n");
     }
 

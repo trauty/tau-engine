@@ -1,6 +1,7 @@
 #include "tau/asset.h"
 #include "tau/engine.h"
 #include "tau/log.h"
+#include "tau/nodes/library.h"
 #include "tau/options.h"
 #include "tau/os.h"
 #include "tau/project.h"
@@ -73,6 +74,7 @@ int main(int argc, char* argv[])
         tau::project::mount(project);
         // the project's class passes
         tau::renderer::classes::load();
+        tau::nodes::load();
     }
 #endif
 

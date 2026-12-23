@@ -1,6 +1,7 @@
 #include "particle_edit.h"
 
 #include "imgui.h"
+#include "tau-editor/data_edit.h"
 #include "tau-editor/editor_context.h"
 #include "tau-editor/icons.h"
 #include "tau-editor/panels/inspector.h"
@@ -8,6 +9,8 @@
 #include "tau-editor/widgets.h"
 #include "tau/components/particles.h"
 #include "tau/ecs.h"
+#include "tau/particles/compile.h"
+#include "tau/particles/effect.h"
 #include "tau/particles/particles.h"
 #include "tau/particles/particles_internal.h"
 #include "tau/reflection.h"
@@ -56,6 +59,9 @@ namespace tau::editor::particle_edit
     {
         panels::add_component_footer(reflection::type_hash<particle_source_t>(), &source_footer);
         panels::add_component_notes(reflection::type_hash<particle_source_t>(), &source_notes);
+        data_edit::add({.type_hash = reflection::type_hash<particle_effect_t>(),
+                        .before_store = [](void* value)
+                        { particles::detail::give_ids(*static_cast<particle_effect_t*>(value)); }});
     }
 
     void update(world_t& world, editor_context_t& ctx)

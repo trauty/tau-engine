@@ -27,6 +27,8 @@ namespace tau::editor::data_edit
         void (*open)(world_t& world, editor_context_t& ctx, const std::string& vfs) = nullptr;
         // the inspector's body in place of the type's fields
         void (*draw_inspector)(world_t& world, editor_context_t& ctx, asset_handle_t handle) = nullptr;
+        // an edited value before it goes into the asset, to put right what an edit of single fields leaves
+        void (*before_store)(void* value) = nullptr;
     };
     void add(const type_editor_t& editor);
 
@@ -36,10 +38,19 @@ namespace tau::editor::data_edit
     // the value into the asset; its undo step is the caller's (history::watch before and edited after, or begin / end)
     void store(asset_handle_t handle);
 
-    // a New > Data submenu, returns the picked data type's hash or 0
-    u32 new_menu(bool enabled);
-    // New <Label>.data in dir: every field for a full type, none for a partial one; returns rel or empty
-    std::string create(world_t& world, const std::string& dir, u32 type_hash);
+    // what New > Data makes
+    struct new_t
+    {
+        // 0: nothing picked
+        u32 type_hash = 0;
+        // a copy of this asset; empty: every field at its default for a full type, none for a partial one
+        std::string from;
+    };
+    // the New > Data submenu; a type offers the engine's assets of it under TEMPLATES too
+    inline constexpr std::string_view TEMPLATES = "engine://assets/templates/";
+    new_t new_menu(bool enabled);
+    // New <Label>.data in dir; returns rel or empty
+    std::string create(world_t& world, const std::string& dir, const new_t& what);
 
     // .data sources under root naming an unknown type or field, logged
     void report_unknown(const std::filesystem::path& root);

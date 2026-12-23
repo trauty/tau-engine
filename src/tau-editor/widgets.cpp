@@ -9,6 +9,7 @@
 #include "tau-editor/panels/asset_browser.h"
 #include "tau/asset.h"
 #include "tau/assets/data.h"
+#include "tau/particles/compile.h"
 #include "tau/vfs.h"
 
 #include <algorithm>
@@ -387,6 +388,8 @@ namespace tau::editor::widgets
 
             for (auto& [path, guid] : assets::locations())
             {
+                // an effect's kernels are nobody's to pick
+                if (particles::detail::is_kernels_path(path)) { continue; }
                 if (fits(path, asset_type_hash, data_type)) { asset_picker.candidates.push_back(std::move(path)); }
             }
         }

@@ -15,9 +15,12 @@ namespace tau::reflection
             .value<particle_light_e::ROUND>(tooltip("Brighter on the side the light comes from: smoke, clouds"));
 
         structure<particle_emitter_t>(types, label("Emitter"))
+            .field<&particle_emitter_t::id>(hidden)
+            .field<&particle_emitter_t::at>(hidden)
             .field<&particle_emitter_t::name>()
-            .field<&particle_emitter_t::material>(
-                tooltip("Of a particle class: engine://assets/shaders/sprites.slang or one of the project's"))
+            .field<&particle_emitter_t::material>(tooltip("Without steps: of a particle class, "
+                                                          "engine://assets/shaders/sprites.slang or one of the "
+                                                          "project's"))
             .field<&particle_emitter_t::rate>(min(0.0), units::PER_SECOND, tooltip("Born a second"))
             .field<&particle_emitter_t::burst>(tooltip("Born at once as it starts"))
             .field<&particle_emitter_t::interval>(min(0.0), units::SECONDS,
@@ -32,10 +35,15 @@ namespace tau::reflection
             .field<&particle_emitter_t::light>()
             .field<&particle_emitter_t::full_resolution>(
                 tooltip("Large Round ones keep their detail, as an explosion's. Off: they draw at half resolution, "
-                        "several times as fast"));
+                        "several times as fast"))
+            .field<&particle_emitter_t::spawn>(tooltip("Its steps at a particle's birth, in this order"))
+            .field<&particle_emitter_t::update>(tooltip("Its steps every frame, in this order"))
+            .field<&particle_emitter_t::look>(tooltip("Its steps for how a particle is seen, in this order"));
 
         data_type<particle_effect_t>(types, icon("particles"), tooltip("Particle emitters that play together"))
-            .field<&particle_effect_t::emitters>();
+            .field<&particle_effect_t::emitters>()
+            .field<&particle_effect_t::values>(tooltip("Nodes that give values to the steps"))
+            .field<&particle_effect_t::links>(tooltip("From a value's output to an input"));
 
         component<particle_source_t>(types, icon("particles"),
                                      tooltip("Plays a particle effect from the entity in Play, its +Y is up"))

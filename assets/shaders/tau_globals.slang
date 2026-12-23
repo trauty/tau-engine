@@ -169,11 +169,13 @@ public struct RenderTargetAttribute
 };
 
 [__AttributeUsage(_AttributeTargets.Var)]
+[__AttributeUsage(_AttributeTargets.Param)]
 public struct HiddenAttribute
 {
 };
 
 [__AttributeUsage(_AttributeTargets.Var)]
+[__AttributeUsage(_AttributeTargets.Param)]
 public struct TextureAttribute
 {
 };
@@ -184,6 +186,7 @@ public struct SamplerAttribute
 };
 
 [__AttributeUsage(_AttributeTargets.Var)]
+[__AttributeUsage(_AttributeTargets.Param)]
 public struct ColorAttribute
 {
 };
@@ -197,12 +200,14 @@ public struct RayAlphaAttribute
 };
 
 [__AttributeUsage(_AttributeTargets.Var)]
+[__AttributeUsage(_AttributeTargets.Param)]
 public struct EnumAttribute
 {
     public string labels;
 };
 
 [__AttributeUsage(_AttributeTargets.Var)]
+[__AttributeUsage(_AttributeTargets.Param)]
 public struct RangeAttribute
 {
     public float min;
@@ -210,6 +215,8 @@ public struct RangeAttribute
 };
 
 [__AttributeUsage(_AttributeTargets.Var)]
+[__AttributeUsage(_AttributeTargets.Param)]
+[__AttributeUsage(_AttributeTargets.Function)]
 public struct TooltipAttribute
 {
     public string text;

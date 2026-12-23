@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tau/defines.h"
+#include "tau/nodes/library.h"
 
 #include <filesystem>
 #include <string>
@@ -54,4 +55,9 @@ namespace tau::cooker::shader
     // every file's front end on this thread, every kernel on workers with their own Slang sessions (this thread one of
     // them), largest first by last_ms; each file written as a serial cook would write it
     void cook(const batch_t& batch, std::vector<job_t>& jobs);
+
+    // the [ParticleNode] functions of files under dirs and every file Slang read for them; false: one does not compile
+    // or a function cannot be a node, logged
+    bool read_nodes(const std::vector<std::string>& dirs, const std::vector<std::string>& files,
+                    std::vector<nodes::def_t>& out, std::vector<std::filesystem::path>& dependencies);
 } // namespace tau::cooker::shader
