@@ -177,11 +177,7 @@ namespace tau::particles
 
         void close(state_t& s, u32& ring)
         {
-            if (ring != NONE)
-            {
-                s.rings[ring].closed = true;
-                s.rings[ring].velocity = {};
-            }
+            if (ring != NONE) { s.rings[ring].closed = true; }
             ring = NONE;
         }
 
@@ -579,11 +575,7 @@ namespace tau::particles
                     play.longest = std::max(play.longest, settings.lifetime);
                     if (ring == NONE) { continue; }
                     read_block(s, s.rings[ring], own.block);
-                    if (local)
-                    {
-                        s.rings[ring].to_world = at.to_world;
-                        s.rings[ring].velocity = at.velocity;
-                    }
+                    if (local) { s.rings[ring].to_world = at.to_world; }
                 }
             }
             return more;
@@ -913,7 +905,15 @@ namespace tau::particles
             {
                 ecs::entity_t e = reg.valid(play.entity) ? play.entity : ecs::NULL_ENTITY;
                 while (e != ecs::NULL_ENTITY && e != entity) { e = transform_system::parent(reg, e); }
-                if (e != ecs::NULL_ENTITY) { play.moved = false; }
+                if (e == ecs::NULL_ENTITY) { continue; }
+                play.moved = false;
+                for (const play_t::part_t& part : play.parts)
+                {
+                    for (const play_t::emitter_t& own : part.emitters)
+                    {
+                        if (own.ring != NONE) { s->rings[own.ring].carried = false; }
+                    }
+                }
             }
         }
 

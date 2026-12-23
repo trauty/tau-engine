@@ -254,12 +254,15 @@ namespace tau::renderer::particles
         }
 
         struct update_t
-        { VkDeviceAddress params = 0; };
+        {
+            VkDeviceAddress params = 0;
+            u32 globals_offset = 0;
+        };
 
         void record_update(const graph::record_ctx_t& rc, const void* data)
         {
             const update_t& u = *static_cast<const update_t*>(data);
-            dispatch_runs(rc, graph::pass_list<update_t, run_t>(data), u.params, frame::view_globals_offset(0));
+            dispatch_runs(rc, graph::pass_list<update_t, run_t>(data), u.params, u.globals_offset);
         }
 
         // a list's buffers
@@ -559,12 +562,13 @@ namespace tau::renderer::particles
             const f32 len = length(down);
             gpu::ParticleEmitterData e = {
                 .to_world = to_mat3x4(to_world),
+                .prev_to_world = to_mat3x4(r.local && r.carried ? r.drawn_to_world : to_world),
                 .down = len > 1e-9f ? down * (1.0f / len) : vec3{0.0f, -1.0f, 0.0f},
                 .params = values ? upload_block(values->block) : params_of(k),
                 .slots = s.pages[r.page].address + VkDeviceSize(r.first) * sizeof(gpu::Particle),
                 .field_count = g_field_count,
                 .fields = g_fields,
-                .velocity = r.velocity,
+                .inv_dt = s.owed_dt > 0.0 ? static_cast<f32>(1.0 / std::min(s.owed_dt, MAX_STEP)) : 0.0f,
             };
             if (r.light != particle_light_e::NONE) { e.flags |= TAU_PARTICLE_LIT; }
             if (r.light == particle_light_e::ROUND) { e.flags |= TAU_PARTICLE_ROUND; }
@@ -647,7 +651,7 @@ namespace tau::renderer::particles
         page.address = 0;
     }
 
-    void build(graph::graph_t& g, world_t& world, const frame::render_view_t* camera)
+    void build(graph::graph_t& g, world_t& world, const update_desc_t& desc)
     {
         state_t* s = world_access_t::particles(world);
         if (!s) { return; }
@@ -668,7 +672,7 @@ namespace tau::renderer::particles
         f.glows = false;
         f.half = false;
         f.ring_drawn.assign(s->rings.size(), false);
-        if (camera) { s->camera = camera->position; }
+        if (desc.camera) { s->camera = desc.camera->position; }
 
         const std::span<const gpu::ForceField> fields = force_field_system::fields(world.registry);
         g_field_count = static_cast<u32>(fields.size());
@@ -732,10 +736,14 @@ namespace tau::renderer::particles
             .time = f.time,
             .camera = s->camera,
         };
-        f.update =
-            graph::add_pass(g, "ParticleUpdate", &record_update, update_t{upload_frame_data(&params, sizeof(params))},
-                            std::span<const run_t>(g_runs));
+        f.update = graph::add_pass(g, "ParticleUpdate", &record_update,
+                                   update_t{upload_frame_data(&params, sizeof(params)), desc.globals_offset},
+                                   std::span<const run_t>(g_runs));
         use_pages(g, f.update, *s, f.pages, graph::access_e::STORAGE_READ_WRITE);
+        for (const graph::buffer_h h : {desc.tables.instances, desc.tables.parts, desc.tables.materials})
+        {
+            if (h.valid()) { graph::use(g, f.update, h, graph::access_e::STORAGE_READ); }
+        }
     }
 
     void commit(const graph::graph_t& g, world_t& world)
@@ -748,7 +756,11 @@ namespace tau::renderer::particles
         if (!f) { return; }
         for (u32 i = 0; i < s->rings.size(); i++)
         {
-            if (f->ring_drawn[i]) { s->rings[i].drawn = s->rings[i].head; }
+            if (!f->ring_drawn[i]) { continue; }
+            ring_t& r = s->rings[i];
+            r.drawn = r.head;
+            r.drawn_to_world = r.to_world;
+            r.carried = true;
         }
         std::erase_if(s->births, [&](const birth_t& b) { return f->ring_drawn[b.ring]; });
     }

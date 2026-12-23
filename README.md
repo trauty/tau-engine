@@ -458,7 +458,7 @@ beside Play mutes the editor.
 ### Particles
 
 Smoke, dust and sparks are sprites that live on the GPU: what bears them is on the CPU, nothing
-comes back (they hit nothing and raise no events). Two things make them:
+comes back, so they raise no events. Two things make them:
 
 * **An effect**, a data asset (**New > Data > Particle Effect**: empty, or a copy of the engine's
   smoke, sparks or dust), lists emitters that play together. Each says how many are born a second or
@@ -542,6 +542,30 @@ f32 share; // how much air there is, 0 outside of all fields
 const vec3 air = force_field_system::air_velocity(force_field_system::fields(world.registry), at, share);
 ```
 
+#### Hitting surfaces
+
+By itself a particle passes through everything. A step of **Surfaces** in Update changes that, for
+the emitters that have one:
+
+* **Bounce** leaves a surface with a share of its speed and loses some along it to **Friction**, until
+  it rests. With a bounce of 0 it slides. **Life Lost** is the share of its life each hit costs.
+* **Stick** stays where it hits.
+* **Die** ends there: rain, or sparks that should not lie about.
+
+**Radius** is how far a particle's middle keeps from a surface, times its scale. The value **Surface**
+says how often one hit, whether it is on a surface now and which way that faces: linked to Look's **Lie
+Flat**, leaves settle flat on whatever they land on.
+
+Particles hit what is drawn, glass too, not the colliders of the physics. Fast ones do not pass thin
+walls. On a surface that moves they ride along, and when it goes away they fall. The back of a
+single-sided surface lets them through, and so does a view link.
+
+One that died early keeps its place until its lifetime is over, and is counted as alive in the editor:
+give what dies on a surface no longer a lifetime than its way there needs.
+
+It takes a ray or two for each particle in a frame: for 10,000 in Sponza 0.03 ms on an RTX 4070, on
+cards without ray queries several times that. Emitters without such a step cost nothing more.
+
 #### Snow, rain and dust around the camera
 
 **Stay around the Camera**, a step of Update, keeps an emitter's particles in a box around the camera:
@@ -555,7 +579,8 @@ its own.
 An emitter has four lists of steps, each run from top to bottom:
 
 * **Spawn**, once at a particle's birth: where it is, which way it leaves, how large it is.
-* **Update**, every frame: gravity, drag, turbulence, what changes its speed. The engine then moves it.
+* **Update**, every frame: gravity, drag, turbulence, what changes its speed, what surfaces do to it. The
+  engine then moves it.
 * **Look**, every frame: size, colour, emission, texture, how it is stretched. Nothing it sets is kept.
 * **Pixel**, for every pixel of its sprites, where a texture is not enough; most emitters have none.
 
@@ -679,7 +704,8 @@ public float blink(ParticleFrame f, float per_second = 2.0f)
 ```
 
 What it takes says where it belongs: `inout Particle` makes a step of Update, or of Spawn with an
-`inout ParticleRandom`; `inout ParticleLook` a step of Look, `inout ParticlePixel` one of Pixel; one
+`inout ParticleRandom`; `inout ParticleSurfaces` a step of Update too, `inout ParticleLook` one of
+Look, `inout ParticlePixel` one of Pixel; one
 that changes none of them and returns something, or has `out` parameters, is a value. A value that
 takes the `ParticlePixelInput`, where on the sprite the pixel is, only links to steps of Pixel. All other parameters are its inputs, with their
 defaults, `[Range]`, `[Color]`, `[Texture]`, `[Enum]` and `[Tooltip]` in the editor; a `Curve` or a

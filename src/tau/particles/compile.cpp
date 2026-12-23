@@ -70,9 +70,12 @@ namespace tau::particles::detail
             {"ParticleRandom", "random", true}
         };
         constexpr context_t UPDATE[] = {
-            {"Particle",      "p", true },
-            {"ParticleFrame", "f", false}
+            {"Particle",         "p", true },
+            {"ParticleFrame",    "f", false},
+            {"ParticleSurfaces", "s", true }
         };
+        // of UPDATE: asked for, the kernel looks for surfaces
+        constexpr u32 SURFACES = 1u << 2;
         constexpr context_t LOOK[] = {
             {"Particle",      "p", false},
             {"ParticleFrame", "f", false},
@@ -87,12 +90,13 @@ namespace tau::particles::detail
         // the kernels', then Pixel
         constexpr size_t KERNEL_STAGES = 3;
         const stage_t STAGES[] = {
-            {"public void spawn(inout Particle p, inout ParticleRandom random)",     nullptr,                              nullptr,     SPAWN },
-            {"public void update(inout Particle p, ParticleFrame f)",                nullptr,                              nullptr,     UPDATE},
-            {"public ParticleLook look(Particle p, ParticleFrame f)",                "ParticleLook o = particle_look(p);", "return o;",
-             LOOK                                                                                                                             },
+            {"public void spawn(inout Particle p, inout ParticleRandom random)",                nullptr,                              nullptr,     SPAWN},
+            {"public void update(inout Particle p, ParticleFrame f, inout ParticleSurfaces s)", nullptr,                              nullptr,
+             UPDATE                                                                                                                                     },
+            {"public ParticleLook look(Particle p, ParticleFrame f)",                           "ParticleLook o = particle_look(p);", "return o;",
+             LOOK                                                                                                                                       },
             {"public ParticlePixel pixel(ParticlePixelInput s, ParticleOfPixel at)",
-             "ParticlePixel o = particle_pixel(s);",                                                                       "return o;", PIXEL },
+             "ParticlePixel o = particle_pixel(s);",                                                                                  "return o;", PIXEL},
         };
         static_assert(std::size(LISTS) == std::size(STAGES));
 
@@ -657,22 +661,31 @@ namespace tau::particles::detail
             void kernels()
             {
                 code_t functions;
-                for (size_t i = 0; i < KERNEL_STAGES; i++) { function(i, functions); }
+                bool surfaces = false;
+                for (size_t i = 0; i < KERNEL_STAGES; i++)
+                {
+                    function(i, functions);
+                    surfaces = surfaces || (stage->contexts.data() == UPDATE && (asked & SURFACES) != 0);
+                }
                 fill_fields(0);
 
                 const auto entry = [](std::string_view name, std::string_view call)
                 {
                     return fmt::format("\n[shader(\"compute\")]\n[numthreads({}, 1, 1)]\n"
                                        "void {}(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)\n"
-                                       "{{ {}<Emitter>(gid, lane); }}\n",
+                                       "{{ {}(gid, lane); }}\n",
                                        u32(TAU_PARTICLE_BLOCK), name, call);
                 };
-                const std::string head = fmt::format("{}import tau_particle_sim;\n{}\n"
-                                                     "public struct Emitter : IParticleEmitter\n{{\n{}",
-                                                     GENERATED, imports(), fields);
-                out.kernels = assemble(head, std::move(functions),
-                                       "};\n" + entry(KERNEL_UPDATE, "particle_update") +
-                                           entry(KERNEL_LOOK, "particle_look_group"));
+                const std::string head =
+                    fmt::format("{}{}import tau_particle_sim;\n{}\n"
+                                "public struct Emitter : IParticleEmitter\n{{\n{}",
+                                GENERATED, surfaces ? "import tau_particle_collide;\n" : "", imports(), fields);
+                out.kernels =
+                    assemble(head, std::move(functions),
+                             "};\n" +
+                                 entry(KERNEL_UPDATE, surfaces ? "particle_update<Emitter, ParticleOnSurfaces>"
+                                                               : "particle_update<Emitter, ParticleFree>") +
+                                 entry(KERNEL_LOOK, "particle_look_group<Emitter>"));
                 out.plan.hash = std::max<u64>(hash_string64(out.kernels.text), 1);
             }
 

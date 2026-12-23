@@ -105,6 +105,16 @@ public float3 hit_geo_normal(TraceHit hit)
     return normalize(mul(h.inst.normal, float4(cross(positions[h.v.y] - p0, positions[h.v.z] - p0), 0.0f)));
 }
 
+// how far the hit's point came since last frame with its instance (not by a deformation)
+public float3 hit_moved(TraceHit hit)
+{
+    if ((getBufferAs<Instance>(globals.instances)[hit.instance].flags & TAU_INSTANCE_MOVING) == 0u) { return 0.0f; }
+    const HitTriangle h = hit_triangle(hit.instance, hit.prim, hit.bary);
+    const Buffer<float3> positions = getBufferAs<float3>(h.part.positions);
+    const float4 p = float4(positions[h.v.x] * h.w.x + positions[h.v.y] * h.w.y + positions[h.v.z] * h.w.z, 1.0f);
+    return mul(h.inst.world, p) - mul(h.inst.prev_world, p);
+}
+
 // the first blocker found before tmax (any hit ends the search, not the closest): its distance in t, tmax without one
 public bool trace_occluder(float3 origin, float3 dir, float tmax, uint mask, out float t)
 {

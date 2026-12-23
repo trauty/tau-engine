@@ -85,9 +85,10 @@ namespace tau::particles::detail
         std::array<expiry_t, 32> expiries;
         u32 expiry_first = 0;
         u32 expiry_count = 0;
-        // local: the source's, as last seen; 0 once it bears no more
+        // local: the source's as last seen, and as the GPU last moved them; carried: it came from there, without a jump
         mat4 to_world;
-        vec3 velocity;
+        mat4 drawn_to_world;
+        bool carried = false;
         u32 seed = 0;
     };
 

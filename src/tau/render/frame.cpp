@@ -191,7 +191,9 @@ namespace tau::renderer::frame
             if (g_trim_countdown > 0 && --g_trim_countdown == 0) { graph::trim(g_cache, TRIM_QUIET_FRAMES); }
         }
 
-        // per view globals: MAX_VIEWS_PER_FRAME slots per frame in flight
+        // per view globals: GLOBALS_SLOTS per frame in flight, the last the frame's world's while no view shows it
+        constexpr u32 WORLD_SLOT = MAX_VIEWS_PER_FRAME;
+        constexpr u32 GLOBALS_SLOTS = MAX_VIEWS_PER_FRAME + 1;
         u32 g_globals_stride = 0;
         // frames rendered, for the views' history
         u64 g_frame_number = 0;
@@ -295,7 +297,7 @@ namespace tau::renderer::frame
         }
 
         u32 view_globals_offset_at(u32 view_index)
-        { return (ctx.cur_frame * MAX_VIEWS_PER_FRAME + view_index) * g_globals_stride; }
+        { return (ctx.cur_frame * GLOBALS_SLOTS + view_index) * g_globals_stride; }
 
         gpu::GlobalData* view_globals(u32 view_index)
         { return reinterpret_cast<gpu::GlobalData*>(g_globals_mapped + view_globals_offset_at(view_index)); }
@@ -722,7 +724,7 @@ namespace tau::renderer::frame
         g_globals_stride = static_cast<u32>((sizeof(gpu::GlobalData) + min_alignment - 1) & ~(min_alignment - 1));
 
         void* mapped_global_data;
-        create_mapped_buffer("GlobalData", g_globals_stride * MAX_FRAMES_IN_FLIGHT * MAX_VIEWS_PER_FRAME,
+        create_mapped_buffer("GlobalData", g_globals_stride * MAX_FRAMES_IN_FLIGHT * GLOBALS_SLOTS,
                              VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, g_globals_buffer,
                              g_globals_alloc, mapped_global_data);
 
@@ -1015,6 +1017,22 @@ namespace tau::renderer::frame
         constexpr const char* WORLD_SCOPE = "World";
         constexpr const char* FRAME_SCOPE = "Frame";
 
+        // the globals that lead to a world's tables: its first view's
+        u32 world_slot(u32 world)
+        {
+            const auto view = std::ranges::find(view_world_index, world);
+            return view != view_world_index.end() ? static_cast<u32>(view - view_world_index.begin()) : WORLD_SLOT;
+        }
+
+        void fill_world_tables(gpu::GlobalData& globals, const render_scene_t* rs)
+        {
+            globals.trace_root = rs ? scene::trace_root(*rs) : 0;
+            globals.instances = rs ? table::address(rs->instances, 0) : 0;
+            globals.mesh_parts = geometry::parts_address();
+            globals.material_rows = materials::rows_address();
+            globals.material_heap = material_heap::address();
+        }
+
         // false: it did not compile, the frame records only the fallback
         bool record_world(VkCommandBuffer cmd, const render_view_t* main)
         {
@@ -1055,7 +1073,14 @@ namespace tau::renderer::frame
             for (u32 i = 0; i < g_worlds.size(); i++)
             {
                 const graph::scope_t scope(w, "Particles");
-                particles::build(w, *g_worlds[i].world, i == 0 ? main : &frame_views[g_worlds[i].first_view]);
+                const frame_world_t& fw = g_worlds[i];
+                particles::build(w, *fw.world,
+                                 {
+                                     .camera = i == 0 ? main : &frame_views[fw.first_view],
+                                     .globals_offset = view_globals_offset_at(world_slot(i)),
+                                     .tables = {fw.scene ? scene::instances(*fw.scene) : graph::buffer_h{},
+                                                geometry::parts(w), materials::rows(w)},
+                });
             }
 
             cpu_timers::set(cpu_timers::stage_e::GRAPH_COMPILE);
@@ -1365,15 +1390,12 @@ namespace tau::renderer::frame
                 const frame_world_t& fw = g_worlds[i < view_count ? view_world_index[i] : 0];
                 const render_scene_t* vrs = fw.scene;
                 gpu::GlobalData* globals = view_globals(i);
-                globals->trace_root = vrs ? scene::trace_root(*vrs) : 0;
-                globals->instances = vrs ? table::address(vrs->instances, 0) : 0;
-                globals->mesh_parts = geometry::parts_address();
-                globals->material_rows = materials::rows_address();
-                globals->material_heap = material_heap::address();
+                fill_world_tables(*globals, vrs);
                 fill_view_lighting(*globals, vrs, fw.state->lighting,
                                    i < view_count ? g_view_frames[i].exposure : exposure::values_t{},
                                    i < view_count ? view_settings[i] : world_settings());
             }
+            if (world_slot(0) == WORLD_SLOT) { fill_world_tables(*view_globals(WORLD_SLOT), rs); }
 
             for (view_frame_t& f : g_view_frames)
             {
@@ -1806,6 +1828,7 @@ namespace tau::renderer::frame
         offsets.clear();
         // no view: the first slot zeroed (passes outside the views bind it)
         if (frame_views.empty()) { *view_globals(0) = {}; }
+        if (world_slot(0) == WORLD_SLOT) { *view_globals(WORLD_SLOT) = {}; }
         for (u32 view_idx = 0; view_idx < frame_views.size(); view_idx++)
         {
             offsets[frame_views[view_idx].name_hash] = view_globals_offset_at(view_idx);

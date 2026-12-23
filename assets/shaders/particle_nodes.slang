@@ -138,6 +138,40 @@ public namespace tau_nodes
         if (v > most) { p.velocity *= max(most, 0.0f) / v; }
     }
 
+    // Update: what the scene's surfaces do, wherever in the list; the last of them counts
+
+    [ParticleNode("Surfaces/Bounce")]
+    [Tooltip("Bounces off the scene's surfaces until it rests on one or slides along it")]
+    public void bounce(inout ParticleSurfaces s,
+                       [Range(0.0, 1.0)][Tooltip("The share of its speed it leaves the surface with; 0: it only slides")]
+                       float bounce = 0.4f,
+                       [Range(0.0, 1.0)][Tooltip("How much a surface holds it back: 0 ice, 1 rubber")] float friction = 0.3f,
+                       [Range(0.0, 1.0)][Tooltip("The share of its life a hit costs")] float life_lost = 0.0f,
+                       [Tooltip("Metres its middle keeps from a surface")] float radius = 0.02f)
+    {
+        s.on_hit = PARTICLE_BOUNCE;
+        s.radius = radius;
+        s.bounce = bounce;
+        s.friction = friction;
+        s.life_lost = life_lost;
+    }
+
+    [ParticleNode("Surfaces/Stick")]
+    [Tooltip("Stays where it hits a surface, moves along with it and falls once it is gone")]
+    public void stick(inout ParticleSurfaces s, [Tooltip("Metres its middle keeps from a surface")] float radius = 0.02f)
+    {
+        s.on_hit = PARTICLE_STICK;
+        s.radius = radius;
+    }
+
+    [ParticleNode("Surfaces/Die")]
+    [Tooltip("Ends at the first surface it hits: rain, sparks")]
+    public void die(inout ParticleSurfaces s, [Tooltip("Metres its middle keeps from a surface")] float radius = 0.02f)
+    {
+        s.on_hit = PARTICLE_DIE;
+        s.radius = radius;
+    }
+
     [ParticleNode("Particle/Spin")]
     [Tooltip("Turns either way, each at its own pace")]
     public void spin(inout Particle p, ParticleFrame f, [Salt] uint salt,
@@ -415,6 +449,16 @@ public namespace tau_nodes
              "well inside")]
     public void air(Particle p, ParticleFrame f, out float3 velocity, out float share)
     { velocity = particle_air(p, f, share); }
+
+    [ParticleNode("Values/Surface")]
+    [Tooltip("How often it hit one, whether it rests, slides or sticks on one now, and which way the last one faces: up "
+             "before the first. Needs a step of Surfaces in Update")]
+    public void surface(Particle p, ParticleFrame f, out uint hits, out bool on_one, out float3 normal)
+    {
+        hits = particle_hits(p);
+        on_one = particle_on_surface(p);
+        normal = particle_surface_normal(p, f);
+    }
 
     [ParticleNode("Values/Distance to the Camera")]
     [Tooltip("Metres")]

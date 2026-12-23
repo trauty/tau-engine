@@ -6,6 +6,7 @@ module tau_particle;
 __exported import tau_curve;
 __exported import tau_globals;
 import tau_force_field;
+import tau_gbuffer;
 import tau_math;
 
 #include "tau/rhi/shader_shared.h"
@@ -20,6 +21,7 @@ public static const uint PARTICLE_ORIENTED = TAU_PARTICLE_ORIENTED;
 
 // a function that is a node of the effects' graphs, "Group/Name" in their menus. What it takes says where it fits:
 //   inout Particle                      a step of Update (with ParticleFrame), of Spawn (with inout ParticleRandom), of both
+//   inout ParticleSurfaces              a step of Update: what the scene's surfaces do to it
 //   inout ParticleLook                  a step of Look
 //   inout ParticlePixel                 a step of Pixel (with ParticlePixelInput, and Particle to read)
 //   none, with a result or out ones     a value, for the inputs of others
@@ -103,14 +105,74 @@ public struct ParticleFrame
     public ParticleEmitterData* emitter;
 };
 
+// what becomes of a particle that hits the scene's surfaces (opaque, masked, glass). A step of Update says it, each time:
+// the engine then moves the particle along them, after the last step. Emitters without such a step pass through all
+public struct ParticleSurfaces
+{
+    // PARTICLE_PASS ..
+    public uint on_hit;
+    // metres its middle keeps from a surface, times its scale
+    public float radius;
+    // the share of its speed it keeps away from the surface; too slow to leave it, it stays on it
+    public float bounce;
+    // of the push into the surface, taken from its speed along it
+    public float friction;
+    // the share of its life a hit costs
+    public float life_lost;
+};
+
+// ParticleSurfaces.on_hit
+public static const uint PARTICLE_PASS = 0u;
+public static const uint PARTICLE_BOUNCE = 1u;
+public static const uint PARTICLE_STICK = 2u;
+public static const uint PARTICLE_DIE = 3u;
+
+public ParticleSurfaces particle_surfaces()
+{
+    ParticleSurfaces s;
+    s.on_hit = PARTICLE_PASS;
+    s.radius = 0.02f;
+    s.bounce = 0.0f;
+    s.friction = 0.0f;
+    s.life_lost = 0.0f;
+    return s;
+}
+
+public uint particle_contact(Particle p) { return (p.surface >> TAU_PARTICLE_CONTACT_SHIFT) & 3u; }
+
+// how many surfaces it hit, at most 63
+public uint particle_hits(Particle p) { return p.surface >> TAU_PARTICLE_HITS_SHIFT; }
+// it rests, slides or sticks on one
+public bool particle_on_surface(Particle p) { return particle_contact(p) >= TAU_PARTICLE_CONTACT_RESTING; }
+// of the last one it hit, in the particles' space; up before
+public float3 particle_surface_normal(Particle p, ParticleFrame f)
+{
+    if (particle_hits(p) == 0u) { return -f.down; }
+    return oct_decode(float2(p.surface & 0xFFFu, (p.surface >> 12) & 0xFFFu) * (2.0f / 4095.0f) - 1.0f);
+}
+
+public uint pack_surface(uint hits, uint contact, float3 normal)
+{
+    const uint2 n = uint2(saturate(oct_encode(normal) * 0.5f + 0.5f) * 4095.0f + 0.5f);
+    return (min(hits, TAU_PARTICLE_HITS_MAX) << TAU_PARTICLE_HITS_SHIFT) | (contact << TAU_PARTICLE_CONTACT_SHIFT) |
+           (n.y << 12) | n.x;
+}
+
 // a way or a speed of the world in the particles' space
-float3 to_particles(ParticleEmitterData* e, float3 v)
+public float3 to_particles(ParticleEmitterData* e, float3 v)
 {
     const float3x3 m = (float3x3)e.to_world;
     const float3 x = float3(m[0][0], m[1][0], m[2][0]);
     const float3 y = float3(m[0][1], m[1][1], m[2][1]);
     const float3 z = float3(m[0][2], m[1][2], m[2][2]);
     return mul(v, m) / max(float3(dot(x, x), dot(y, y), dot(z, z)), 1e-12f);
+}
+
+// how fast a place among the particles moves through the world: a local emitter's go with their source
+public float3 particle_space_velocity(ParticleEmitterData* e, float3 position)
+{
+    const float4 p = float4(position, 1.0f);
+    return (mul(e.to_world, p) - mul(e.prev_to_world, p)) * e.inv_dt;
 }
 
 public ParticleFrame particle_frame(ParticleEmitterData* e, float dt, float time, float3 camera)
@@ -131,7 +193,7 @@ public float3 particle_air(Particle p, ParticleFrame f, out float share)
     ParticleEmitterData* e = f.emitter;
     const float3 air = air_velocity((ForceField*)e.fields, e.field_count, mul(e.to_world, float4(p.position, 1.0f)),
                                     share);
-    return share > 0.0f ? to_particles(e, air - e.velocity) : float3(0.0f, 0.0f, 0.0f);
+    return share > 0.0f ? to_particles(e, air - particle_space_velocity(e, p.position)) : float3(0.0f, 0.0f, 0.0f);
 }
 
 public struct ParticleLook

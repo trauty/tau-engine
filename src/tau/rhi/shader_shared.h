@@ -767,6 +767,14 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_PARTICLE_ROUND 2u // brighter towards the light, as a ball
 #define TAU_PARTICLE_PIXEL 4u // its pixels have steps of their own
 #define TAU_PARTICLE_HALF 8u  // its large ones may go into a half-resolution layer
+// Particle.surface: hits << 26, how it stands to the surfaces << 24, the last one's normal (octahedral, 12 bit each)
+#define TAU_PARTICLE_HITS_SHIFT 26u
+#define TAU_PARTICLE_HITS_MAX 63u
+#define TAU_PARTICLE_CONTACT_SHIFT 24u
+#define TAU_PARTICLE_CONTACT_NONE 0u
+#define TAU_PARTICLE_CONTACT_FLYING 1u // went its whole way in the last update
+#define TAU_PARTICLE_CONTACT_RESTING 2u
+#define TAU_PARTICLE_CONTACT_STUCK 3u
 // ParticleSprite.light_dir's top two bits: how it faces
 #define TAU_PARTICLE_BILLBOARD 0u
 #define TAU_PARTICLE_STRETCHED 1u

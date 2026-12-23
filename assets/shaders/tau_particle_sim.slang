@@ -16,10 +16,24 @@ public interface IParticleEmitter
     // the source's frame, for a local emitter and the world's alike: at its origin, +y its up; the engine carries it to
     // the world after. The lifetime is drawn already: shorter counts, longer does not
     void spawn(inout Particle p, inout ParticleRandom random);
-    // the engine then moves it by its velocity; age >= lifetime ends it
-    void update(inout Particle p, ParticleFrame f);
+    // the engine then moves it by its velocity, along the surfaces where s says so; age >= lifetime ends it
+    void update(inout Particle p, ParticleFrame f, inout ParticleSurfaces s);
     ParticleLook look(Particle p, ParticleFrame f);
 }
+
+// what moves the particles after their steps of Update
+public interface IParticleMove
+{
+    // before: its velocity as the steps found it
+    static void move(inout Particle p, ParticleSurfaces s, ParticleFrame f, float3 before);
+}
+
+// nothing is in the way (else tau_particle_collide.slang's)
+public struct ParticleFree : IParticleMove
+{
+    public static void move(inout Particle p, ParticleSurfaces s, ParticleFrame f, float3 before)
+    { p.position += (before + p.velocity) * (0.5f * f.dt); }
+};
 
 ParticleParams* params() { return (ParticleParams*)pc.object_buffer; }
 
@@ -44,6 +58,7 @@ Particle born<E : IParticleEmitter>(E steps, ParticleSpawn* s, uint slot)
     p.rotation = 0.0f;
     p.custom = 0.0f;
     p.seed = pcg_hash(seed ^ 0xA511E9B3u);
+    p.surface = 0u;
     const float lifetime = p.lifetime;
     steps.spawn(p, random);
     p.lifetime = min(p.lifetime, lifetime);
@@ -55,7 +70,7 @@ Particle born<E : IParticleEmitter>(E steps, ParticleSpawn* s, uint slot)
 }
 
 // a kernel of TAU_PARTICLE_BLOCK lanes: the living move and age, this frame's are born
-public void particle_update<E : IParticleEmitter>(uint3 gid, uint lane)
+public void particle_update<E : IParticleEmitter, M : IParticleMove>(uint3 gid, uint lane)
 {
     const ParticleGroup g = ((ParticleGroup*)params().groups)[pc.custom_data + gid.x];
     if (!lane_used(g, lane)) { return; }
@@ -79,8 +94,11 @@ public void particle_update<E : IParticleEmitter>(uint3 gid, uint lane)
     }
     if (dt > 0.0f)
     {
-        steps.update(p, particle_frame(e, dt, params().time, params().camera));
-        p.position += p.velocity * dt;
+        const ParticleFrame f = particle_frame(e, dt, params().time, params().camera);
+        const float3 before = p.velocity;
+        ParticleSurfaces s = particle_surfaces();
+        steps.update(p, f, s);
+        M::move(p, s, f, before);
         p.age += dt;
     }
     // a value that ran away ends it

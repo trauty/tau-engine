@@ -1435,13 +1435,15 @@ namespace tau::gpu
         // the steps' own (Set Number)
         float custom;
         uint seed;
+        uint surface; // TAU_PARTICLE_CONTACT_*, only with a step that looks for surfaces
     };
 
     // a ring of slots as this frame simulates and draws it
     struct ParticleEmitterData
     {
-        // its particles' space to the world
+        // its particles' space to the world, now and when they last moved (a local emitter's goes with its source)
         float3x4 to_world;
+        float3x4 prev_to_world;
         float3 down; // the world's down in its particles' space
         uint flags;  // TAU_PARTICLE_*
         uint64_t params;
@@ -1450,8 +1452,8 @@ namespace tau::gpu
         uint pixel;            // their code's place in the draw shader (particles/pixels.h)
         uint field_count;
         uint64_t fields; // ForceField
-        float3 velocity; // the source's, world: a local emitter's space moves with it
-        uint _pad[3];
+        float inv_dt;    // 1 / the seconds since they last moved, 0: none passed
+        uint _pad;
     };
 
     // particles born since the last frame, in consecutive slots of a ring (wrapping)
@@ -1863,8 +1865,8 @@ namespace tau::gpu
     X(RegionCount, 32)                                                                                                 \
     X(RegionParams, 64)                                                                                                \
     X(ForceField, 144)                                                                                                 \
-    X(Particle, 48)                                                                                                    \
-    X(ParticleEmitterData, 128)                                                                                        \
+    X(Particle, 52)                                                                                                    \
+    X(ParticleEmitterData, 160)                                                                                        \
     X(ParticleSpawn, 96)                                                                                               \
     X(ParticleGroup, 16)                                                                                               \
     X(ParticleParams, 288)                                                                                             \
