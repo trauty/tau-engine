@@ -5,6 +5,7 @@ module tau_particle;
 
 __exported import tau_curve;
 __exported import tau_globals;
+import tau_force_field;
 import tau_math;
 
 #include "tau/rhi/shader_shared.h"
@@ -96,7 +97,42 @@ public struct ParticleFrame
     public float time;
     // the world's down in the particles' space, unit
     public float3 down;
+    // the camera in the particles' space: the view's in look() and pixel(), the world's main one in update()
+    public float3 camera;
+    // the engine's
+    public ParticleEmitterData* emitter;
 };
+
+// a way or a speed of the world in the particles' space
+float3 to_particles(ParticleEmitterData* e, float3 v)
+{
+    const float3x3 m = (float3x3)e.to_world;
+    const float3 x = float3(m[0][0], m[1][0], m[2][0]);
+    const float3 y = float3(m[0][1], m[1][1], m[2][1]);
+    const float3 z = float3(m[0][2], m[1][2], m[2][2]);
+    return mul(v, m) / max(float3(dot(x, x), dot(y, y), dot(z, z)), 1e-12f);
+}
+
+public ParticleFrame particle_frame(ParticleEmitterData* e, float dt, float time, float3 camera)
+{
+    ParticleFrame f;
+    f.dt = dt;
+    f.time = time;
+    f.down = e.down;
+    f.camera = to_particles(e, camera - float3(e.to_world[0].w, e.to_world[1].w, e.to_world[2].w));
+    f.emitter = e;
+    return f;
+}
+
+// the speed of the air at the particle by the world's force fields, in the particles' space; share: how much of it
+// there is, 0 outside of all of them
+public float3 particle_air(Particle p, ParticleFrame f, out float share)
+{
+    ParticleEmitterData* e = f.emitter;
+    const float3 air = air_velocity((ForceField*)e.fields, e.field_count, mul(e.to_world, float4(p.position, 1.0f)),
+                                    share);
+    return share > 0.0f ? to_particles(e, air - e.velocity) : float3(0.0f, 0.0f, 0.0f);
+}
 
 public struct ParticleLook
 {

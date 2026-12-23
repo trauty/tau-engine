@@ -5,6 +5,7 @@
 #include "tau/prefab.h"
 #include "tau/render/scene.h"
 #include "tau/systems/enabled.h"
+#include "tau/systems/force_field.h"
 #include "tau/systems/transform.h"
 #include "tau/world_internal.h"
 
@@ -40,6 +41,7 @@ namespace tau::entity
     void teleport(world_t& world, ecs::entity_t entity)
     {
         particles::detail::teleport(world, entity);
+        force_field_system::teleport(world.registry, entity);
         renderer::scene::teleport(world, entity);
     }
 
@@ -47,6 +49,7 @@ namespace tau::entity
     {
         physics::detail::carry(world, entity, carry);
         particles::detail::teleport(world, entity);
+        force_field_system::teleport(world.registry, entity);
         renderer::scene::teleport(world, entity, carry);
     }
 

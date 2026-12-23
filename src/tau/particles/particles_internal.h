@@ -85,8 +85,9 @@ namespace tau::particles::detail
         std::array<expiry_t, 32> expiries;
         u32 expiry_first = 0;
         u32 expiry_count = 0;
-        // local: the source's, as last seen
+        // local: the source's, as last seen; 0 once it bears no more
         mat4 to_world;
+        vec3 velocity;
         u32 seed = 0;
     };
 
@@ -213,6 +214,8 @@ namespace tau::particles::detail
         u32 next_seed = 0;
         u32 next_play_seed = 0;
         bool full_reported = false;
+        // the main view's, as last drawn
+        vec3 camera;
         // Edit: preview's, for the next update
         std::vector<ecs::entity_t> previewed;
         f64 preview_dt = 0.0;

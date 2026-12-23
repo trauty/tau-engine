@@ -177,7 +177,11 @@ namespace tau::particles
 
         void close(state_t& s, u32& ring)
         {
-            if (ring != NONE) { s.rings[ring].closed = true; }
+            if (ring != NONE)
+            {
+                s.rings[ring].closed = true;
+                s.rings[ring].velocity = {};
+            }
             ring = NONE;
         }
 
@@ -575,7 +579,11 @@ namespace tau::particles
                     play.longest = std::max(play.longest, settings.lifetime);
                     if (ring == NONE) { continue; }
                     read_block(s, s.rings[ring], own.block);
-                    if (local) { s.rings[ring].to_world = at.to_world; }
+                    if (local)
+                    {
+                        s.rings[ring].to_world = at.to_world;
+                        s.rings[ring].velocity = at.velocity;
+                    }
                 }
             }
             return more;

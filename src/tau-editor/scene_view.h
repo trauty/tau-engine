@@ -26,6 +26,7 @@ namespace tau::editor::scene_view
         GI_VOLUMES,
         REFLECTION_PROBES,
         FOG_VOLUMES,
+        FORCE_FIELDS,
         PROFILE_VOLUMES,
         VIEW_LINKS,
         CLIP_PLANES,

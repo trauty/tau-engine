@@ -513,6 +513,43 @@ stops, the particles still alive keep the values they had.
 * **At most 1,048,576** in a world, in blocks of 64 for each emitter. The bytes and counts are in the
   viewport's statistics.
 
+#### Wind and force fields
+
+A **Force Field** (`force_field_t`) is air in motion, in a box or ellipsoid of the entity's scale or
+everywhere, with an edge it fades in over. What it does adds up, and so do fields that overlap:
+
+* **Wind** along the entity's own axes.
+* **Whirl** around its up axis and **Pull** towards its middle, below 0 away from it. With some wind
+  upwards the three are a tornado.
+* **Carry**, the share of the field's own motion the air goes along with: a field on a runner drags
+  the smoke it runs through. After `entity::teleport` nothing is carried along the jump.
+
+One that does none of this holds the air still. All speeds are in metres per second.
+
+Only particles with a **Force Fields** step take part, as the engine's smoke, sparks and dust do. They
+take on the air's speed, never more than that, at the same rate at any frame rate: with a **Follow** of
+1 like a leaf, of 10 like thin smoke. Without a field around them the step changes nothing. The value
+**Air** gives a graph the air's velocity and how much of it there is, for anything else.
+
+Each particle looks at every field: 64 of them cost 0.03 ms with 10,000 particles on an RTX 4070, eight
+less than 0.01 ms. The Gizmos menu shows them all, a selected one with arrows of how the air moves in it. The
+game can ask too:
+
+```cpp
+#include "tau/systems/force_field.h"
+
+f32 share; // how much air there is, 0 outside of all fields
+const vec3 air = force_field_system::air_velocity(force_field_system::fields(world.registry), at, share);
+```
+
+#### Snow, rain and dust around the camera
+
+**Stay around the Camera**, a step of Update, keeps an emitter's particles in a box around the camera:
+one that leaves it on one side comes in on the other, so a few thousand are enough for a whole level.
+Spawn them **In a Box** of the same size. **Fade with Distance** in Look, ending at half the box, hides
+the change of sides. The box is around the main view's camera: the far side of a view link has none of
+its own.
+
 #### Steps and values
 
 An emitter has four lists of steps, each run from top to bottom:
@@ -558,8 +595,8 @@ nodes around it, and every number is edited where it stands.
 The **preview** in the corner plays the open effect alone, over a floor of 1 m squares, in Play too.
 A drag orbits, the wheel zooms, the middle or right button pans, a double click is back at the start;
 each effect keeps its camera while the project is open. Its own corner makes it larger, P hides it.
-The buttons restart and pause the effect, move its source in a circle, lift it 1 m off the floor and
-change the light: emission is in nits, so sparks that glow indoors (500 lux) are pale in daylight
+The buttons restart and pause the effect, move its source in a circle, lift it 1 m off the floor, let
+a wind of 3 m/s blow (for its Force Fields steps) and change the light: emission is in nits, so sparks that glow indoors (500 lux) are pale in daylight
 (100,000 lux). It has no GI and no fog, and uses the effect's own exposed values.
 
 The Inspector shows the selected node with all its values: curves and gradients with their keys, a

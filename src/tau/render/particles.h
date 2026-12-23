@@ -33,8 +33,8 @@ namespace tau::renderer::particles
     bool create_page(tau::particles::detail::page_t& page);
     void destroy_page(tau::particles::detail::page_t& page);
 
-    // the world graph: this frame's births, the others moved on
-    void build(graph::graph_t& g, world_t& world);
+    // the world graph: this frame's births, the others moved on; camera: its main view's, null: it has none this frame
+    void build(graph::graph_t& g, world_t& world, const frame::render_view_t* camera);
     // after it ran: what it did not is done again next frame
     void commit(const graph::graph_t& g, world_t& world);
 

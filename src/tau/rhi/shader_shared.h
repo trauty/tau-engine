@@ -752,6 +752,11 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 // floats of a CurveKey
 #define TAU_CURVE_KEY_FLOATS 5u
 
+// ForceField.shape (force_field_t)
+#define TAU_FORCE_SHAPE_EVERYWHERE 0u
+#define TAU_FORCE_SHAPE_BOX 1u
+#define TAU_FORCE_SHAPE_ELLIPSOID 2u
+
 // particles (render/particles.h): rings of slots, simulated and drawn in blocks
 #define TAU_PARTICLE_BLOCK 64u
 // ParticleGroup.lanes: the first lane | the one past the last << 8

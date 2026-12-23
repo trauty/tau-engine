@@ -10,6 +10,7 @@
 #include "tau/components/clip_plane.h"
 #include "tau/components/decal.h"
 #include "tau/components/fog_volume.h"
+#include "tau/components/force_field.h"
 #include "tau/components/irradiance_volume.h"
 #include "tau/components/light.h"
 #include "tau/components/profile_volume.h"
@@ -23,6 +24,7 @@
 #include "tau/render/frame.h"
 #include "tau/render/overlay.h"
 #include "tau/rhi/shader_shared.h"
+#include "tau/systems/force_field.h"
 #include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
 
@@ -54,6 +56,9 @@ namespace tau::editor::gizmos
         constexpr vec4 FOG_COLOR = {0.85f, 0.85f, 0.9f, 1.0f};
         // where the edge fade reaches full density
         constexpr vec4 FOG_EDGE_COLOR = {0.45f, 0.45f, 0.5f, 1.0f};
+        constexpr vec4 AIR_COLOR = {0.45f, 0.9f, 0.85f, 1.0f};
+        // where the edge fade reaches the whole speed
+        constexpr vec4 AIR_EDGE_COLOR = {0.24f, 0.48f, 0.45f, 1.0f};
         constexpr vec4 PROFILE_COLOR = {0.95f, 0.5f, 0.85f, 1.0f};
         // where the blend ends
         constexpr vec4 PROFILE_BAND_COLOR = {0.5f, 0.28f, 0.45f, 1.0f};
@@ -231,6 +236,61 @@ namespace tau::editor::gizmos
             if (f.edge > 0.0f) { b.add(shape, scaled(m, {inner, inner, inner}), FOG_EDGE_COLOR); }
         }
 
+        // the air at a few places in the shape (around the entity when it is everywhere), an arrow each: its way in a
+        // quarter of a second, no longer than to the next one
+        void draw_air(const gpu::ForceField& field, const mat4& box, overlay_batch_t& b)
+        {
+            constexpr i32 SIDE = 2;
+            constexpr f32 SECONDS = 0.25f;
+            constexpr f32 APART = 1.0f / static_cast<f32>(SIDE + 1);
+            const vec3 size = scale_of(box) * APART;
+            const f32 longest = std::max(0.9f * std::min({size.x, size.y, size.z}), 1e-3f);
+            for (i32 i = 0; i < (2 * SIDE + 1) * (2 * SIDE + 1) * (2 * SIDE + 1); i++)
+            {
+                const i32 n = 2 * SIDE + 1;
+                const vec3 q = vec3{static_cast<f32>(i % n - SIDE), static_cast<f32>(i / n % n - SIDE),
+                                    static_cast<f32>(i / (n * n) - SIDE)} *
+                               APART;
+                const vec3 at = transform_point(box, q);
+                f32 share = 0.0f;
+                const vec3 air = force_field_system::air_velocity({&field, 1}, at, share) * share;
+                const f32 speed = length(air);
+                if (speed < 1e-3f) { continue; }
+                const f32 len = std::min(speed * SECONDS, longest);
+                const vec3 dir = air * (1.0f / speed);
+                const vec3 side =
+                    normalize(cross(dir, std::abs(dir.y) < 0.9f ? vec3{0.0f, 1.0f, 0.0f} : vec3{1.0f, 0.0f, 0.0f}));
+                const vec3 from = at - dir * (0.5f * len);
+                const vec3 tip = at + dir * (0.5f * len);
+                b.line(from, tip, AIR_COLOR);
+                b.line(tip, tip - dir * (0.3f * len) + side * (0.15f * len), AIR_COLOR);
+                b.line(tip, tip - dir * (0.3f * len) - side * (0.15f * len), AIR_COLOR);
+            }
+        }
+
+        void draw_force_field(ecs::registry_t& reg, ecs::entity_t entity, const force_field_t& f, overlay_batch_t& b)
+        {
+            // everywhere: arrows this far around the entity
+            constexpr f32 AROUND = 3.0f;
+            const mat4 m = transform_system::shown_world_matrix(reg, entity);
+            const bool everywhere = f.shape == force_shape_e::EVERYWHERE;
+            if (!everywhere)
+            {
+                const overlay_shape_e shape =
+                    f.shape == force_shape_e::ELLIPSOID ? overlay_shape_e::SPHERE : overlay_shape_e::BOX;
+                const f32 inner = 0.5f * std::clamp(1.0f - f.edge, 0.0f, 1.0f);
+                b.add(shape, scaled(m, HALF_EXTENT), AIR_COLOR);
+                if (f.edge > 0.0f) { b.add(shape, scaled(m, {inner, inner, inner}), AIR_EDGE_COLOR); }
+            }
+            if (std::ranges::find(g_selected, entity) == g_selected.end()) { return; }
+            gpu::ForceField field;
+            if (!force_field_system::describe(f, m, field)) { return; }
+            const mat4 box = everywhere ? trs(translation_of(m), transform_system::shown_world_rotation(reg, entity),
+                                              vec3{AROUND, AROUND, AROUND})
+                                        : scaled(m, HALF_EXTENT);
+            draw_air(field, box, b);
+        }
+
         // a global one covers everything: nothing to draw
         void draw_profile(ecs::registry_t& reg, ecs::entity_t entity, const profile_volume_t& v, overlay_batch_t& b)
         {
@@ -385,6 +445,7 @@ namespace tau::editor::gizmos
             kind<irradiance_volume_t, &draw_gi_volume>(gizmo_e::GI_VOLUMES),
             kind<reflection_probe_t, &draw_probe>(gizmo_e::REFLECTION_PROBES),
             kind<fog_volume_t, &draw_fog>(gizmo_e::FOG_VOLUMES),
+            kind<force_field_t, &draw_force_field>(gizmo_e::FORCE_FIELDS),
             kind<profile_volume_t, &draw_profile>(gizmo_e::PROFILE_VOLUMES),
             kind<view_link_t, &draw_link>(gizmo_e::VIEW_LINKS),
             kind<clip_plane_t, &draw_clip_plane>(gizmo_e::CLIP_PLANES),

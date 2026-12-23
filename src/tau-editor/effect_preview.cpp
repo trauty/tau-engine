@@ -6,6 +6,7 @@
 #include "tau-editor/theme.h"
 #include "tau-editor/widgets.h"
 #include "tau/assets/mesh.h"
+#include "tau/components/force_field.h"
 #include "tau/components/particles.h"
 #include "tau/components/renderer.h"
 #include "tau/entity.h"
@@ -46,6 +47,8 @@ namespace tau::editor::effect_preview
         constexpr f32 RAISED = 1.0f;
         constexpr f32 CIRCLE = 1.0f;
         constexpr f64 ROUND = 3.0;
+        // metres per second
+        constexpr f32 WIND = 3.0f;
 
         struct light_info_t
         {
@@ -77,11 +80,13 @@ namespace tau::editor::effect_preview
             asset_t<mesh_t> floor;
             std::unique_ptr<world_t> world;
             entity_ref_t source;
+            entity_ref_t wind;
             light_e lit = light_e::COUNT;
             std::unordered_map<asset_guid_t, look_t> looks;
             bool paused = false;
             bool moving = false;
             f64 moved = 0.0;
+            bool windy = false;
 
             asset_handle_t effect;
             // drawn this frame, its image's size in pixels
@@ -103,6 +108,7 @@ namespace tau::editor::effect_preview
         {
             g.world.reset();
             g.source = {};
+            g.wind = {};
             g.lit = light_e::COUNT;
         }
 
@@ -115,6 +121,10 @@ namespace tau::editor::effect_preview
             entity::create(*g.world, "Floor").add<mesh_renderer_t>().mesh = g.floor;
             g.source = entity::create(*g.world, "Effect");
             g.source.add<particle_source_t>();
+            g.wind = entity::create(*g.world, "Wind");
+            g.wind.add<force_field_t>() = {
+                .shape = force_shape_e::EVERYWHERE, .wind = {WIND, 0.0f, 0.0f}
+            };
         }
 
         frame::view_desc_t view_of(const look_t& look)
@@ -143,7 +153,7 @@ namespace tau::editor::effect_preview
                                                       theme::radius(theme::radius_e::SMALL));
         }
 
-        constexpr u32 BUTTONS = 5;
+        constexpr u32 BUTTONS = 6;
         void draw_buttons(look_t& look)
         {
             using widgets::button_e;
@@ -171,6 +181,12 @@ namespace tau::editor::effect_preview
             {
                 look.raised = !look.raised;
                 restart();
+            }
+            ImGui::SameLine(0.0f, 0.0f);
+            if (widgets::icon_button("##wind", "force_field", "Wind of 3 m/s, for steps that read the force fields",
+                                     toggled(g.windy), g.windy))
+            {
+                g.windy = !g.windy;
             }
             ImGui::SameLine(0.0f, 0.0f);
             const light_info_t& light = info_of(g.options.light);
@@ -328,6 +344,7 @@ namespace tau::editor::effect_preview
             at = at + vec3{std::cos(turn), 0.0f, std::sin(turn)} * CIRCLE;
         }
         g.source.get<transform_t>().local_position = at;
+        g.wind.set_enabled(g.windy);
         g.source.get<particle_source_t>().effect.handle = g.effect;
         particles::detail::preview(*g.world, {&g.source.id, 1}, dt);
         g.world->update();

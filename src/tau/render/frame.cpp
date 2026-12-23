@@ -1052,10 +1052,10 @@ namespace tau::renderer::frame
                 scene::build(*rs, w);
             }
             particles::begin_frame();
-            for (const frame_world_t& fw : g_worlds)
+            for (u32 i = 0; i < g_worlds.size(); i++)
             {
                 const graph::scope_t scope(w, "Particles");
-                particles::build(w, *fw.world);
+                particles::build(w, *g_worlds[i].world, i == 0 ? main : &frame_views[g_worlds[i].first_view]);
             }
 
             cpu_timers::set(cpu_timers::stage_e::GRAPH_COMPILE);

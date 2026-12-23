@@ -24,6 +24,7 @@
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/rhi/shader_shared.h"
+#include "tau/systems/force_field.h"
 #include "tau/world.h"
 #include "tau/world_internal.h"
 
@@ -134,6 +135,9 @@ namespace tau::renderer::particles
         };
         std::vector<gpu::ParticleEmitterData> g_emitters;
         std::vector<gpu::ParticleSpawn> g_spawns;
+        // the world's force fields
+        VkDeviceAddress g_fields = 0;
+        u32 g_field_count = 0;
         std::vector<entry_t> g_moving;
         std::vector<entry_t> g_seen;
         std::vector<gpu::ParticleGroup> g_groups;
@@ -558,6 +562,9 @@ namespace tau::renderer::particles
                 .down = len > 1e-9f ? down * (1.0f / len) : vec3{0.0f, -1.0f, 0.0f},
                 .params = values ? upload_block(values->block) : params_of(k),
                 .slots = s.pages[r.page].address + VkDeviceSize(r.first) * sizeof(gpu::Particle),
+                .field_count = g_field_count,
+                .fields = g_fields,
+                .velocity = r.velocity,
             };
             if (r.light != particle_light_e::NONE) { e.flags |= TAU_PARTICLE_LIT; }
             if (r.light == particle_light_e::ROUND) { e.flags |= TAU_PARTICLE_ROUND; }
@@ -640,7 +647,7 @@ namespace tau::renderer::particles
         page.address = 0;
     }
 
-    void build(graph::graph_t& g, world_t& world)
+    void build(graph::graph_t& g, world_t& world, const frame::render_view_t* camera)
     {
         state_t* s = world_access_t::particles(world);
         if (!s) { return; }
@@ -661,7 +668,11 @@ namespace tau::renderer::particles
         f.glows = false;
         f.half = false;
         f.ring_drawn.assign(s->rings.size(), false);
+        if (camera) { s->camera = camera->position; }
 
+        const std::span<const gpu::ForceField> fields = force_field_system::fields(world.registry);
+        g_field_count = static_cast<u32>(fields.size());
+        g_fields = fields.empty() || s->rings.empty() ? 0 : upload_frame_data(fields.data(), fields.size_bytes());
         g_emitter_of.assign(s->rings.size(), NONE);
         for (u32 i = 0; i < s->rings.size(); i++)
         {
@@ -719,6 +730,7 @@ namespace tau::renderer::particles
                 g_spawns.empty() ? 0 : upload_frame_data(g_spawns.data(), g_spawns.size() * sizeof(gpu::ParticleSpawn)),
             .dt = static_cast<f32>(std::min(s->owed_dt, MAX_STEP)),
             .time = f.time,
+            .camera = s->camera,
         };
         f.update =
             graph::add_pass(g, "ParticleUpdate", &record_update, update_t{upload_frame_data(&params, sizeof(params))},

@@ -70,6 +70,9 @@ namespace tau::editor::scene_view
                  "selected ones show without it."},
              {"fog_volumes", "Fog Volumes",
                  "Every fog volume's shape and where its edge fade starts; the selected ones show without it."},
+             {"force_fields", "Force Fields",
+                 "Every force field's shape and where its edge fade ends; the selected ones show without it, and how\n"
+                 "the air moves in them."},
              {"profile_volumes", "Profile Volumes",
                  "Every local profile volume's box and where its blend ends; the selected ones show without it."},
              {"view_links", "View Links",

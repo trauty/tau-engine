@@ -83,6 +83,26 @@ public namespace tau_nodes
 
     // Update
 
+    [ParticleNode("Particle/Stay around the Camera")]
+    [Tooltip("What leaves a box around the camera comes back in at its other side: rain, snow, dust in the air. For many "
+             "particles in few cubic metres, wherever the camera goes")]
+    public void around_camera(inout Particle p, ParticleFrame f,
+                              [Tooltip("Metres from side to side")] float3 size = float3(10.0f, 10.0f, 10.0f))
+    {
+        const float3 s = max(size, 1e-3f);
+        p.position -= s * round((p.position - f.camera) / s);
+    }
+
+    [ParticleNode("Forces/Force Fields")]
+    [Tooltip("Carried along by the scene's force fields: wind, whirls, what moves through")]
+    public void force_fields(inout Particle p, ParticleFrame f,
+                             [Tooltip("How fast it takes on the air's speed: 1 a leaf, 10 smoke")] float follow = 3.0f)
+    {
+        float share;
+        const float3 air = particle_air(p, f, share);
+        p.velocity += (air - p.velocity) * (1.0f - exp(-max(follow, 0.0f) * share * f.dt));
+    }
+
     [ParticleNode("Forces/Gravity")]
     [Tooltip("Falls; below 0 it rises")]
     public void gravity(inout Particle p, ParticleFrame f,
@@ -152,6 +172,18 @@ public namespace tau_nodes
     [Tooltip("Covers less and less over the last share of its life")]
     public void fade_out(Particle p, inout ParticleLook o, [Range(0.0, 1.0)] float share = 0.5f)
     { o.opacity *= share > 0.0f ? saturate((1.0f - particle_age(p)) / share) : 1.0f; }
+
+    [ParticleNode("Look/Fade with Distance")]
+    [Tooltip("Covers and glows less the farther it is from the camera; the other way round when it ends before it begins")]
+    public void fade_with_distance(Particle p, inout ParticleLook o, ParticleFrame f,
+                                   [Tooltip("Metres from the camera")] float begin = 4.0f,
+                                   [Tooltip("Metres from the camera: gone")] float end = 5.0f)
+    {
+        const float over = end - begin;
+        const float left = saturate((end - distance(p.position, f.camera)) / (abs(over) < 1e-4f ? 1e-4f : over));
+        o.opacity *= left;
+        o.emission *= left;
+    }
 
     [ParticleNode("Look/Texture")]
     public void set_texture(inout ParticleLook o, [Texture] uint texture = PARTICLE_NO_TEXTURE) { o.texture = texture; }
@@ -377,6 +409,16 @@ public namespace tau_nodes
         velocity = p.velocity;
         speed = length(p.velocity);
     }
+
+    [ParticleNode("Values/Air")]
+    [Tooltip("The air's speed where it is, by the scene's force fields, and how much of it there is: 0 outside of them, 1 "
+             "well inside")]
+    public void air(Particle p, ParticleFrame f, out float3 velocity, out float share)
+    { velocity = particle_air(p, f, share); }
+
+    [ParticleNode("Values/Distance to the Camera")]
+    [Tooltip("Metres")]
+    public float camera_distance(Particle p, ParticleFrame f) { return distance(p.position, f.camera); }
 
     [ParticleNode("Values/Number")]
     [Tooltip("What Set Number gave it")]

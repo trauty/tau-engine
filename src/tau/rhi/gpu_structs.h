@@ -1404,6 +1404,23 @@ namespace tau::gpu
         float4 object_clip;
     };
 
+    // a force field (force_field_t, tau_force_field.slang): how the air moves in its shape, [-1, 1]^3 in its local
+    // frame
+    struct ForceField
+    {
+        float4 world_to_local[3]; // rows
+        // of the air at a point: rows by the way from the center, w: at the center (the wind, the field's own motion)
+        float4 velocity[3];
+        float3 center;
+        float pull; // towards the center, m/s
+        float3 up;
+        float whirl;    // about up, m/s
+        float core;     // metres: from there to the middle whirl and pull go to 0
+        float inv_edge; // 1 / the share of the shape it fades in over
+        uint shape;     // TAU_FORCE_SHAPE_*
+        uint _pad;
+    };
+
     // a particle in its ring's slot (render/particles.h), dead at age >= lifetime; what an emitter's steps see
     // position and velocity in the emitter's space: the world's, or the source's for a local one
     struct Particle
@@ -1431,7 +1448,10 @@ namespace tau::gpu
         uint64_t slots;        // Particle
         uint64_t pixel_params; // of its steps of Pixel (TAU_PARTICLE_PIXEL)
         uint pixel;            // their code's place in the draw shader (particles/pixels.h)
-        uint _pad;
+        uint field_count;
+        uint64_t fields; // ForceField
+        float3 velocity; // the source's, world: a local emitter's space moves with it
+        uint _pad[3];
     };
 
     // particles born since the last frame, in consecutive slots of a ring (wrapping)
@@ -1478,7 +1498,9 @@ namespace tau::gpu
         float dt;
         float time; // seconds of the world's particles
         uint plane_count;
-        uint layered; // bit k: piece k has a half-resolution layer
+        uint layered;  // bit k: piece k has a half-resolution layer
+        float3 camera; // the update's: the world's main view's
+        uint _pad;
     };
 
     // a glass surface the particles are sorted against (transparency.cpp), several where there are too many
@@ -1840,11 +1862,12 @@ namespace tau::gpu
     X(RegionLink, 16)                                                                                                  \
     X(RegionCount, 32)                                                                                                 \
     X(RegionParams, 64)                                                                                                \
+    X(ForceField, 144)                                                                                                 \
     X(Particle, 48)                                                                                                    \
-    X(ParticleEmitterData, 96)                                                                                         \
+    X(ParticleEmitterData, 128)                                                                                        \
     X(ParticleSpawn, 96)                                                                                               \
     X(ParticleGroup, 16)                                                                                               \
-    X(ParticleParams, 272)                                                                                             \
+    X(ParticleParams, 288)                                                                                             \
     X(ParticleSurface, 32)                                                                                             \
     X(ParticleCounters, 1544)                                                                                          \
     X(ParticleSprite, 64)                                                                                              \

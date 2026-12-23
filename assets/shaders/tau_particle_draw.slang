@@ -117,14 +117,7 @@ public struct ParticleOfPixel
         return ((Particle*)emitter.slots)[g.first + sprite % TAU_PARTICLE_BLOCK];
     }
 
-    public ParticleFrame frame()
-    {
-        ParticleFrame f;
-        f.dt = 0.0f;
-        f.time = params().time;
-        f.down = emitter.down;
-        return f;
-    }
+    public ParticleFrame frame() { return particle_frame(emitter, 0.0f, params().time, globals.camera_pos.xyz); }
 };
 
 // an emitter's steps of Pixel, its fields their inputs

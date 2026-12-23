@@ -18,8 +18,10 @@
 #include "tau/systems/animation.h"
 #include "tau/systems/camera.h"
 #include "tau/systems/enabled.h"
+#include "tau/systems/force_field.h"
 #include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
+#include "tau/time.h"
 #include "tau/tween.h"
 #include "tau/ui/ui_internal.h"
 
@@ -206,6 +208,7 @@ namespace tau
 
         animation_system::after_transforms(registry);
         camera_system::update(registry);
+        force_field_system::update(registry, is_simulating ? frame_tick.dt : static_cast<f32>(time::get_dt()));
         particles::detail::update(*this);
 
         cpu_timers::set(cpu_timers::stage_e::SCENE_SYNC);

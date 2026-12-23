@@ -29,15 +29,6 @@ bool lane_used(ParticleGroup g, uint lane)
     return lane >= (g.lanes & mask) && lane < ((g.lanes >> TAU_PARTICLE_LANE_BITS) & mask);
 }
 
-ParticleFrame particle_frame(ParticleEmitterData* e, float dt)
-{
-    ParticleFrame f;
-    f.dt = dt;
-    f.time = params().time;
-    f.down = e.down;
-    return f;
-}
-
 // born in the source's frame, carried to the particles' space
 Particle born<E : IParticleEmitter>(E steps, ParticleSpawn* s, uint slot)
 {
@@ -88,7 +79,7 @@ public void particle_update<E : IParticleEmitter>(uint3 gid, uint lane)
     }
     if (dt > 0.0f)
     {
-        steps.update(p, particle_frame(e, dt));
+        steps.update(p, particle_frame(e, dt, params().time, params().camera));
         p.position += p.velocity * dt;
         p.age += dt;
     }
@@ -197,7 +188,7 @@ uint look_at<E : IParticleEmitter>(ParticleParams* pp, ParticleGroup g, uint lan
     const Particle p = ((Particle*)e.slots)[g.first + lane];
     if (!(p.age < p.lifetime)) { return TAU_PARTICLE_KEY_NONE; }
 
-    ParticleLook l = particle_params<E>(e.params).look(p, particle_frame(e, 0.0f));
+    ParticleLook l = particle_params<E>(e.params).look(p, particle_frame(e, 0.0f, pp.time, globals.camera_pos.xyz));
     l.opacity = saturate(l.opacity);
     l.size *= p.scale;
     if ((l.opacity <= 0.0f && all(l.emission <= 0.0f)) || !(l.size.x > 0.0f) || !(l.size.y > 0.0f))
