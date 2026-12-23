@@ -16,7 +16,7 @@ namespace tau::nodes
     namespace
     {
         constexpr u32 MAGIC = 0x444f4e54; // "TNOD"
-        constexpr u32 VERSION = 1;
+        constexpr u32 VERSION = 2;
 
         library_t g_library;
 
@@ -25,6 +25,7 @@ namespace tau::nodes
             out.write(static_cast<u32>(pins.size()));
             for (const pin_t& p : pins)
             {
+                out.write(p.type);
                 out.str(p.member.name);
                 out.write(p.member.type);
                 out.write(p.member.edit);
@@ -39,10 +40,11 @@ namespace tau::nodes
         bool read_pins(byte_reader_t& in, std::vector<pin_t>& pins)
         {
             u32 count = 0;
-            if (!in.read(count) || !in.fits(count, 44)) { return false; }
+            if (!in.read(count) || !in.fits(count, 45)) { return false; }
             pins.resize(count);
             for (pin_t& p : pins)
             {
+                in.read(p.type);
                 in.str(p.member.name);
                 in.read(p.member.type);
                 in.read(p.member.edit);
@@ -55,6 +57,22 @@ namespace tau::nodes
             return in.ok;
         }
     } // namespace
+
+    type_e type_of(const shader_member_t& member)
+    {
+        if (member.edit == shader_member_edit_e::TEXTURE) { return type_e::TEXTURE; }
+        switch (member.type)
+        {
+        case shader_member_type_e::FLOAT: return type_e::FLOAT;
+        case shader_member_type_e::FLOAT2: return type_e::FLOAT2;
+        case shader_member_type_e::FLOAT3: return type_e::FLOAT3;
+        case shader_member_type_e::FLOAT4: return type_e::FLOAT4;
+        case shader_member_type_e::INT: return type_e::INT;
+        case shader_member_type_e::UINT: return type_e::UINT;
+        case shader_member_type_e::BOOL: return type_e::BOOL;
+        default: return type_e::ANY;
+        }
+    }
 
     const def_t* library_t::find(std::string_view type) const
     {
@@ -133,6 +151,7 @@ namespace tau::nodes
         library_t out;
         out.defs = std::move(functions);
         std::ranges::move(detail::maths(), std::back_inserter(out.defs));
+        std::ranges::move(detail::frame_nodes(), std::back_inserter(out.defs));
         std::ranges::sort(out.defs, {}, &def_t::type);
         out.version = ++version;
         return out;

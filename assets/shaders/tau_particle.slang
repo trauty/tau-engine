@@ -3,6 +3,7 @@
 // and draws the sprites; most classes need no pixel code, one that does implements IParticlePixel
 module tau_particle;
 
+__exported import tau_curve;
 __exported import tau_globals;
 import tau_math;
 
@@ -20,7 +21,8 @@ public static const uint PARTICLE_ORIENTED = TAU_PARTICLE_ORIENTED;
 //   inout Particle                      a step of Update (with ParticleFrame), of Spawn (with inout ParticleRandom), of both
 //   inout ParticleLook                  a step of Look
 //   neither, with a result or out ones  a value, for the inputs of others
-// every other parameter is an input: its default, [Range], [Color], [Texture], [Enum], [Tooltip] are the editor's
+// every other parameter is an input: its default, [Range], [Color], [Texture], [Enum], [Tooltip] are the editor's; a
+// Curve or a Gradient is one too, its keys set in the graph
 [__AttributeUsage(_AttributeTargets.Function)]
 public struct ParticleNodeAttribute
 {

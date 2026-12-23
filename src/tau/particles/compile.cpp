@@ -1,12 +1,16 @@
 #include "tau/particles/compile.h"
 
+#include "tau/curve.h"
 #include "tau/hash.h"
 #include "tau/nodes/library.h"
+#include "tau/nodes/program.h"
+#include "tau/nodes/types.h"
 #include "tau/particles/effect.h"
 #include "tau/rhi/shader_shared.h"
 #include "tau/vfs.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <fmt/format.h>
 #include <optional>
@@ -24,10 +28,14 @@ namespace tau::particles::detail
         using nodes::def_t;
         using nodes::link_t;
         using nodes::node_t;
+        using nodes::passed_t;
         using nodes::pin_t;
-        using type_e = shader_member_type_e;
+        using nodes::program_builder_t;
+        using nodes::type_e;
 
         constexpr std::string_view KERNELS_DIR = ".particles/";
+        // a bit each in program_t::uses
+        constexpr size_t MAX_INPUTS = 64;
 
         // what a list of steps works on: the generated function's arguments
         struct context_t
@@ -69,52 +77,96 @@ namespace tau::particles::detail
              "return o;",                                                                                                                 &particle_emitter_t::look, LOOK  },
         };
 
-        u32 width(type_e type)
+        struct setting_name_t
         {
-            switch (type)
-            {
-            case type_e::FLOAT2: return 2;
-            case type_e::FLOAT3: return 3;
-            case type_e::FLOAT4: return 4;
-            default: return 1;
-            }
-        }
+            std::string_view name;
+            f32 settings_t::* value;
+        };
+        // particle_emitter_t's, that a link may set
+        constexpr setting_name_t SETTINGS[] = {
+            {"rate",            &settings_t::rate           },
+            {"burst",           &settings_t::burst          },
+            {"interval",        &settings_t::interval       },
+            {"lifetime",        &settings_t::lifetime       },
+            {"lifetime_random", &settings_t::lifetime_random},
+            {"delay",           &settings_t::delay          },
+            {"duration",        &settings_t::duration       },
+        };
 
-        type_e floats(u32 count)
-        {
-            constexpr type_e OF[] = {type_e::FLOAT, type_e::FLOAT2, type_e::FLOAT3, type_e::FLOAT4};
-            return OF[std::clamp(count, 1u, 4u) - 1];
-        }
-
-        const char* name_of(type_e type)
-        {
-            switch (type)
-            {
-            case type_e::FLOAT: return "float";
-            case type_e::FLOAT2: return "float2";
-            case type_e::FLOAT3: return "float3";
-            case type_e::FLOAT4: return "float4";
-            case type_e::INT: return "int";
-            case type_e::UINT: return "uint";
-            case type_e::BOOL: return "bool";
-            default: return "?";
-            }
-        }
-
-        // nullopt: does not fit
-        std::optional<std::string> convert(const std::string& code, type_e from, type_e to)
+        // of types that fit
+        std::string convert(const std::string& code, type_e from, type_e to)
         {
             if (from == to) { return code; }
-            const u32 a = width(from);
-            const u32 b = width(to);
+            const u32 a = nodes::width(from);
+            const u32 b = nodes::width(to);
             if (a == 1 && b == 1)
             {
                 return to == type_e::BOOL ? fmt::format("({} != 0)", code) : fmt::format("{}({})", name_of(to), code);
             }
             if (a == 1) { return fmt::format("{}(float({}))", name_of(to), code); }
-            if (a == 3 && b == 4) { return fmt::format("float4({}, 1.0f)", code); }
-            if (a == 4 && b == 3) { return fmt::format("{}.xyz", code); }
-            return std::nullopt;
+            if (a == 3) { return fmt::format("float4({}, 1.0f)", code); }
+            return fmt::format("{}.xyz", code);
+        }
+
+        // a field's bytes in the parameters
+        u32 stored_size(type_e type)
+        {
+            switch (type)
+            {
+            case type_e::TEXTURE: return 4;
+            case type_e::CURVE:
+            case type_e::GRADIENT: return 12;
+            default: return 4 * nodes::width(type);
+            }
+        }
+
+        // over what is there; true: keys were added, those there before are left behind
+        bool store(block_t& block, u32 offset, type_e type, const passed_t& value)
+        {
+            u8* to = block.bytes.data() + offset;
+            const vec4& n = value.number;
+            const auto put = [to](const auto& v) { std::memcpy(to, &v, sizeof(v)); };
+            switch (type)
+            {
+            case type_e::BOOL: put(n.x != 0.0f ? 1u : 0u); break;
+            case type_e::UINT: put(static_cast<u32>(std::clamp(n.x, 0.0f, 4294967040.0f))); break;
+            case type_e::INT: put(static_cast<i32>(std::clamp(n.x, -2147483648.0f, 2147483520.0f))); break;
+            case type_e::TEXTURE:
+            {
+                put(u32(TAU_BINDLESS_NONE));
+                const auto ref = std::ranges::find(block.textures, offset, &block_t::texture_ref_t::offset);
+                if (ref == block.textures.end()) { block.textures.push_back({offset, value.texture}); }
+                else
+                {
+                    ref->texture = value.texture;
+                }
+                break;
+            }
+            case type_e::CURVE:
+            case type_e::GRADIENT:
+            {
+                const curve_t* curve = type == type_e::CURVE ? value.curve : nullptr;
+                const gradient_t* gradient = type == type_e::GRADIENT ? value.gradient : nullptr;
+                const u32 count = static_cast<u32>(curve ? curve->keys.size() : gradient ? gradient->keys.size() : 0);
+                auto ref = std::ranges::find(block.curves, offset, &block_t::curve_ref_t::offset);
+                if (ref == block.curves.end()) { ref = block.curves.insert(ref, {.offset = offset}); }
+                const bool grows = count > ref->count;
+                if (grows)
+                {
+                    ref->first = static_cast<u32>(block.keys.size());
+                    block.keys.resize(block.keys.size() + count * TAU_CURVE_KEY_FLOATS);
+                }
+                ref->count = count;
+                f32* keys = block.keys.data() + ref->first;
+                if (curve) { curves::write_keys(*curve, keys); }
+                if (gradient) { curves::write_keys(*gradient, keys); }
+                const u32 stored[] = {0, 0, count};
+                put(stored);
+                return grows;
+            }
+            default: std::memcpy(to, &n, 4 * static_cast<size_t>(nodes::width(type))); break;
+            }
+            return false;
         }
 
         // one of a node's outputs in the generated code
@@ -124,12 +176,35 @@ namespace tau::particles::detail
             type_e type = type_e::FLOAT;
         };
 
+        // the output of a link to something that is the same for all particles
+        std::optional<program_builder_t::made_t> frame_output(program_builder_t& frame, const link_t& link,
+                                                              std::vector<issue_t>& issues)
+        {
+            if (!frame.per_frame(link.from))
+            {
+                const node_t* node = frame.node_of(link.from);
+                const def_t* def = node ? frame.library.find(node->type) : nullptr;
+                nodes::add_issue(
+                    issues, link.to,
+                    !node  ? fmt::format("What {} was linked to is gone", link.input)
+                    : !def ? fmt::format("There is no node {}: renamed or removed?", node->type)
+                           : fmt::format("{} is the same for all particles: {} differs from one to the next, or "
+                                         "needs its own result",
+                                         link.input, def->label));
+                return std::nullopt;
+            }
+            const std::optional<program_builder_t::made_t> made = frame.output(link);
+            if (made && nodes::width(made->type) == 0 && !frame.input_of(link.from)) { return std::nullopt; }
+            return made;
+        }
+
         struct compiler_t
         {
             const particle_effect_t& effect;
             const particle_emitter_t& emitter;
             const nodes::library_t& library;
             compiled_t& out;
+            program_builder_t frame;
 
             std::unordered_map<u32, const node_t*> nodes = {};
             std::unordered_set<u32> taken = {};
@@ -149,11 +224,10 @@ namespace tau::particles::detail
             std::vector<u32> open = {};
             u32 variables = 0;
 
-            void issue(u32 node, std::string text) const
-            {
-                const auto same = [&](const issue_t& i) { return i.node == node && i.text == text; };
-                if (std::ranges::none_of(out.issues, same)) { out.issues.push_back({node, std::move(text)}); }
-            }
+            void issue(u32 node, std::string text) const { nodes::add_issue(out.issues, node, std::move(text)); }
+
+            void misfit(u32 node, const pin_t& pin, type_e takes, type_e gets) const
+            { issue(node, fmt::format("{} takes a {}, not a {}", pin.member.name, name_of(takes), name_of(gets))); }
 
             void line(u32 node, std::string_view text)
             {
@@ -161,151 +235,124 @@ namespace tau::particles::detail
                 body_lines.push_back(node);
             }
 
-            template <typename T>
-            u32 put(T value)
-            {
-                const u32 at = static_cast<u32>(out.params.size());
-                out.params.resize(at + sizeof(T));
-                std::memcpy(out.params.data() + at, &value, sizeof(T));
-                return at;
-            }
-
-            // an input nothing is linked to: a field of the parameters (scalar layout: one after the other)
-            made_t field(const node_t& node, u32 input, const pin_t& pin, type_e type)
+            // an input that is the same for all particles, a field of the parameters (scalar layout: one after the
+            // other); fed: what sets it, else its own value does. The code is the same either way
+            made_t field(const node_t& node, u32 input, const pin_t& pin, type_e type,
+                         const std::optional<program_builder_t::made_t>& fed)
             {
                 const u64 key = (static_cast<u64>(node.id) << 32) | input;
                 if (const auto it = values.find(key); it != values.end()) { return it->second; }
 
-                static const u32 number_field = reflection_index("number");
-                static const u32 texture_field = reflection_index("texture");
-                const auto set = std::ranges::find(node.values, pin.member.name, &nodes::value_t::input);
-                const bool has = set != node.values.end();
-                const vec4 number = has && set->set.has(number_field) ? set->number : pin.initial;
+                block_t& block = out.plan.block;
+                const u32 offset = static_cast<u32>(block.bytes.size());
+                block.bytes.resize(offset + stored_size(type));
+                passed_t value = {.number = pin.initial};
+                if (const nodes::value_t* set = nodes::find(node.values, pin.member.name))
+                {
+                    const vec4 number = set->set.has(nodes::value_t::NUMBER) ? set->number : pin.initial;
+                    value = nodes::passed(*set);
+                    value.number = number;
+                }
+                store(block, offset, type, value);
+                if (fed) { out.plan.feeds.push_back({fed->from, fed->type, type, offset}); }
 
-                made_t field = {fmt::format("v{}", field_count++), type};
+                const std::string name = fmt::format("v{}", field_count++);
+                made_t one = {name, type};
                 const char* stored = name_of(type);
-                if (pin.member.edit == shader_member_edit_e::TEXTURE)
+                if (type == type_e::BOOL)
                 {
-                    const u32 at = put<u32>(TAU_BINDLESS_NONE);
-                    if (has && set->set.has(texture_field) && set->texture.is_valid())
-                    {
-                        out.textures.push_back({at, set->texture});
-                    }
-                }
-                else if (type == type_e::BOOL)
-                {
-                    put<u32>(number.x != 0.0f ? 1u : 0u);
                     stored = "uint";
+                    one.code = fmt::format("({} != 0u)", name);
                 }
-                else if (type == type_e::UINT)
+                else if (type == type_e::TEXTURE) { stored = "uint"; }
+                else if (nodes::width(type) == 0)
                 {
-                    put<u32>(static_cast<u32>(std::clamp(number.x, 0.0f, 4294967040.0f)));
+                    stored = "uint3";
+                    one.code = fmt::format("{}({})", name_of(type), name);
                 }
-                else if (type == type_e::INT)
-                {
-                    put<i32>(static_cast<i32>(std::clamp(number.x, -2147483648.0f, 2147483520.0f)));
-                }
-                else
-                {
-                    const f32 all[] = {number.x, number.y, number.z, number.w};
-                    for (u32 i = 0; i < width(type); i++) { put<f32>(all[i]); }
-                }
-                fields += fmt::format("    {} {};\n", stored, field.code);
-                if (type == type_e::BOOL) { field.code = fmt::format("({} != 0u)", field.code); }
-                values.emplace(key, field);
-                return field;
+                fields += fmt::format("    {} {};\n", stored, name);
+                values.emplace(key, one);
+                return one;
             }
 
-            static u32 reflection_index(std::string_view name)
-            {
-                const reflection::type_t& type = *reflection::type_of<nodes::value_t>();
-                const auto it = std::ranges::find_if(type.fields, [name](const auto& f) { return name == f.name; });
-                return static_cast<u32>(it - type.fields.begin());
-            }
+            const link_t* link_to(const node_t& node, const pin_t& pin) const
+            { return frame.link_to(node.id, pin.member.name); }
 
-            const link_t* link_to(const node_t& node, const std::string& input) const
+            // what an input is linked to, one of the two; neither after an issue
+            struct linked_t
             {
-                const auto it = std::ranges::find_if(effect.links, [&](const link_t& l)
-                                                     { return l.to == node.id && l.input == input; });
-                return it != effect.links.end() ? &*it : nullptr;
-            }
+                std::optional<program_builder_t::made_t> fed;
+                std::optional<made_t> made;
 
-            // what is linked to an input; nullopt: nothing, or an issue
-            std::optional<made_t> linked(const node_t& node, const pin_t& pin)
+                type_e type() const { return fed ? fed->type : made->type; }
+                explicit operator bool() const { return fed || made; }
+            };
+
+            linked_t linked(const node_t& node, const pin_t& pin, const link_t& link)
             {
-                const link_t* link = link_to(node, pin.member.name);
-                if (!link) { return std::nullopt; }
-                if (pin.member.edit == shader_member_edit_e::TEXTURE)
-                {
-                    issue(node.id, fmt::format("{} takes a texture, not a value", pin.member.name));
-                    return std::nullopt;
-                }
-                const auto source = std::ranges::find(effect.values, link->from, &node_t::id);
-                if (source == effect.values.end())
+                if (frame.per_frame(link.from)) { return {.fed = frame.output(link)}; }
+                const node_t* source = frame.node_of(link.from);
+                if (!source)
                 {
                     issue(node.id, fmt::format("What {} was linked to is gone", pin.member.name));
-                    return std::nullopt;
+                    return {};
                 }
                 const std::vector<made_t>* outputs = value(*source);
-                if (!outputs) { return std::nullopt; }
+                if (!outputs) { return {}; }
                 const def_t& def = *library.find(source->type);
                 const auto name = [](const pin_t& p) -> const std::string& { return p.member.name; };
-                const auto output = std::ranges::find(def.outputs, link->output, name);
+                const auto output = std::ranges::find(def.outputs, link.output, name);
                 if (output == def.outputs.end())
                 {
-                    issue(node.id, fmt::format("{} has no output {}", def.label, link->output));
-                    return std::nullopt;
+                    issue(node.id, fmt::format("{} has no output {}", def.label, link.output));
+                    return {};
                 }
-                return (*outputs)[static_cast<size_t>(output - def.outputs.begin())];
+                return {.made = (*outputs)[static_cast<size_t>(output - def.outputs.begin())]};
             }
 
-            // an input's code as its type; empty after an issue
-            std::string input(const node_t& node, u32 index, const pin_t& pin, type_e type)
+            // the code of what is linked to an input, as its type
+            std::string read(const node_t& node, u32 index, const pin_t& pin, type_e type, const linked_t& from)
             {
-                const size_t issues = out.issues.size();
-                const std::optional<made_t> from = linked(node, pin);
-                if (out.issues.size() != issues) { return {}; }
-                if (!from) { return field(node, index, pin, type).code; }
-                const std::optional<std::string> code = convert(from->code, from->type, type);
-                if (!code)
+                if (!nodes::fits(from.type(), type))
                 {
-                    issue(node.id,
-                          fmt::format("{} takes a {}, not a {}", pin.member.name, name_of(type), name_of(from->type)));
+                    misfit(node.id, pin, type, from.type());
+                    return "0";
                 }
-                return code.value_or(std::string{});
+                if (from.fed) { return field(node, index, pin, type, from.fed).code; }
+                return convert(from.made->code, from.made->type, type);
+            }
+
+            // an input's code as its type
+            std::string input(const node_t& node, u32 index, const pin_t& pin)
+            {
+                const link_t* link = link_to(node, pin);
+                if (!link) { return field(node, index, pin, pin.type, {}).code; }
+                const linked_t from = linked(node, pin, *link);
+                return from ? read(node, index, pin, pin.type, from) : "0";
             }
 
             std::vector<made_t> maths(const node_t& node, const def_t& def)
             {
-                std::vector<std::optional<made_t>> links;
+                std::vector<linked_t> links;
                 u32 widest = 1;
                 for (const pin_t& pin : def.inputs)
                 {
-                    links.push_back(linked(node, pin));
-                    if (links.back() && pin.member.type == type_e::UNKNOWN)
+                    const link_t* link = link_to(node, pin);
+                    links.push_back(link ? linked(node, pin, *link) : linked_t{});
+                    if (links.back() && pin.type == type_e::ANY)
                     {
-                        widest = std::max(widest, width(links.back()->type));
+                        widest = std::max(widest, nodes::width(links.back().type()));
                     }
                 }
                 const auto type_of = [&](const pin_t& pin)
-                { return pin.member.type == type_e::UNKNOWN ? floats(widest) : pin.member.type; };
+                { return pin.type == type_e::ANY ? nodes::floats(widest) : pin.type; };
 
                 std::vector<std::string> inputs;
                 for (u32 i = 0; i < def.inputs.size(); i++)
                 {
                     const pin_t& pin = def.inputs[i];
-                    if (!links[i])
-                    {
-                        inputs.push_back(field(node, i, pin, type_of(pin)).code);
-                        continue;
-                    }
-                    const std::optional<std::string> code = convert(links[i]->code, links[i]->type, type_of(pin));
-                    if (!code)
-                    {
-                        issue(node.id, fmt::format("{} takes a {}, not a {}", pin.member.name, name_of(type_of(pin)),
-                                                   name_of(links[i]->type)));
-                    }
-                    inputs.push_back(code.value_or("0"));
+                    inputs.push_back(links[i] ? read(node, i, pin, type_of(pin), links[i])
+                                              : field(node, i, pin, type_of(pin), {}).code);
                 }
 
                 std::vector<made_t> outputs;
@@ -342,13 +389,12 @@ namespace tau::particles::detail
                     {
                     case arg_e::INPUT:
                     {
-                        const pin_t& pin = def.inputs[arg.pin];
-                        code = input(node, arg.pin, pin, pin.member.type);
+                        code = input(node, arg.pin, def.inputs[arg.pin]);
                         break;
                     }
                     case arg_e::OUTPUT:
                     {
-                        const made_t one = {fmt::format("n{}", variables++), def.outputs[arg.pin].member.type};
+                        const made_t one = {fmt::format("n{}", variables++), def.outputs[arg.pin].type};
                         line(node.id, fmt::format("{} {};", name_of(one.type), one.code));
                         code = one.code;
                         outputs[arg.pin] = one;
@@ -400,7 +446,7 @@ namespace tau::particles::detail
                 if (takes(def, "Particle")) { return true; }
                 for (const pin_t& pin : def.inputs)
                 {
-                    const link_t* link = link_to(node, pin.member.name);
+                    const link_t* link = link_to(node, pin);
                     if (link && made.contains(link->from)) { return true; }
                 }
                 return false;
@@ -423,6 +469,12 @@ namespace tau::particles::detail
                     issue(node.id, fmt::format("{} needs its own result", def->label));
                     return nullptr;
                 }
+                if (!def->in_shaders())
+                {
+                    issue(node.id,
+                          fmt::format("{} is the same for all particles, what is linked to it is not", def->label));
+                    return nullptr;
+                }
 
                 const size_t issues = out.issues.size();
                 open.push_back(node.id);
@@ -434,7 +486,7 @@ namespace tau::particles::detail
                     const std::string args = arguments(node, *def, outputs);
                     if (def->returns)
                     {
-                        outputs[0] = {fmt::format("n{}", variables++), def->outputs[0].member.type};
+                        outputs[0] = {fmt::format("n{}", variables++), def->outputs[0].type};
                         line(node.id, fmt::format("const {} {} = {}({});", name_of(outputs[0].type), outputs[0].code,
                                                   def->call, args));
                     }
@@ -480,12 +532,39 @@ namespace tau::particles::detail
                         for (const node_t& node : e.*s.steps) { take(node.id); }
                     }
                 }
-                for (const node_t& node : effect.values) { take(node.id); }
+                for (const node_t& node : effect.nodes) { take(node.id); }
+                for (const particle_child_t& c : effect.effects) { take(c.id); }
+                for (const nodes::input_t& i : effect.inputs) { take(i.id); }
+                if (effect.inputs.size() > MAX_INPUTS)
+                {
+                    issue(effect.inputs[MAX_INPUTS].id, fmt::format("More than {} exposed values", MAX_INPUTS));
+                }
+            }
+
+            // the emitter's own inputs
+            void settings()
+            {
+                for (const link_t& link : effect.links)
+                {
+                    if (link.to != emitter.id) { continue; }
+                    const auto setting = std::ranges::find(SETTINGS, link.input, &setting_name_t::name);
+                    if (setting == std::end(SETTINGS))
+                    {
+                        issue(emitter.id, fmt::format("An emitter has no input {}", link.input));
+                        continue;
+                    }
+                    if (const auto from = frame_output(frame, link, out.issues))
+                    {
+                        out.plan.setting_feeds.push_back({from->from, from->type, setting->value});
+                    }
+                }
             }
 
             void run()
             {
                 check_ids();
+                out.plan.settings = settings_of(emitter);
+                settings();
                 std::string functions;
                 std::vector<u32> function_lines;
                 const auto text = [&](std::string_view t)
@@ -515,9 +594,9 @@ namespace tau::particles::detail
                 }
                 if (!out.issues.empty()) { return; }
 
-                if (out.params.empty())
+                if (out.plan.block.bytes.empty())
                 {
-                    put<u32>(0);
+                    out.plan.block.bytes.resize(sizeof(u32));
                     fields += "    uint none;\n";
                 }
                 std::ranges::sort(modules);
@@ -536,15 +615,73 @@ namespace tau::particles::detail
                              entry(KERNEL_LOOK, "particle_look_group");
                 out.lines.assign(static_cast<size_t>(std::ranges::count(head, '\n')), 0);
                 out.lines.insert(out.lines.end(), function_lines.begin(), function_lines.end());
-                out.hash = std::max<u64>(hash_string64(out.source), 1);
+                out.plan.hash = std::max<u64>(hash_string64(out.source), 1);
+
+                // as the exposed values are until something sets them
+                std::vector<passed_t> inputs;
+                for (const nodes::input_t& i : effect.inputs) { inputs.push_back(nodes::passed(i)); }
+                std::vector<passed_t> registers;
+                nodes::run(out.plan.frame, inputs, {}, registers);
+                feed(out.plan, registers, out.plan.block);
+                feed(out.plan, registers, out.plan.settings);
             }
         };
     } // namespace
 
+    settings_t settings_of(const particle_emitter_t& e)
+    { return {e.rate, static_cast<f32>(e.burst), e.interval, e.lifetime, e.lifetime_random, e.delay, e.duration}; }
+
+    bool feed(const plan_t& plan, std::span<const nodes::passed_t> registers, block_t& block)
+    {
+        bool grew = false;
+        for (const plan_t::feed_t& f : plan.feeds)
+        {
+            const passed_t& from = registers[f.from];
+            if (f.is == f.as)
+            {
+                grew = store(block, f.offset, f.as, from) || grew;
+                continue;
+            }
+            store(block, f.offset, f.as, {.number = nodes::converted(from.number, f.is, f.as)});
+        }
+        return grew;
+    }
+
+    void feed(const plan_t& plan, std::span<const nodes::passed_t> registers, settings_t& settings)
+    {
+        for (const plan_t::setting_feed_t& f : plan.setting_feeds)
+        {
+            const f32 value = nodes::converted(registers[f.from].number, f.is, type_e::FLOAT).x;
+            settings.*f.to = std::isfinite(value) ? value : 0.0f;
+        }
+    }
+
     compiled_t compile(const particle_effect_t& effect, u32 emitter, const nodes::library_t& library)
     {
         compiled_t out;
-        compiler_t{.effect = effect, .emitter = effect.emitters[emitter], .library = library, .out = out}.run();
+        compiler_t{
+            .effect = effect,
+            .emitter = effect.emitters[emitter],
+            .library = library,
+            .out = out,
+            .frame = {library, effect.inputs, effect.nodes, effect.links, out.plan.frame, out.issues},
+        }
+            .run();
+        return out;
+    }
+
+    child_plan_t compile_child(const particle_effect_t& effect, u32 child, const nodes::library_t& library)
+    {
+        child_plan_t out;
+        program_builder_t frame = {library, effect.inputs, effect.nodes, effect.links, out.frame, out.issues};
+        for (const link_t& link : effect.links)
+        {
+            if (link.to != effect.effects[child].id) { continue; }
+            if (const auto made = frame_output(frame, link, out.issues))
+            {
+                out.feeds.push_back({link.input, made->from, made->type});
+            }
+        }
         return out;
     }
 
@@ -560,7 +697,9 @@ namespace tau::particles::detail
             ids.push_back(&e.id);
             for (const stage_t& s : STAGES) { add(e.*s.steps); }
         }
-        add(effect.values);
+        add(effect.nodes);
+        for (particle_child_t& c : effect.effects) { ids.push_back(&c.id); }
+        for (nodes::input_t& i : effect.inputs) { ids.push_back(&i.id); }
 
         u32 last = 0;
         for (const u32* id : ids) { last = std::max(last, *id); }

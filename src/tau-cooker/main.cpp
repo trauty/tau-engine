@@ -793,7 +793,7 @@ namespace
         const std::vector<std::string> files = tau::cooker::graphs::node_files(run.env);
         std::string names;
         for (const std::string& path : files) { names += tau::cooker::vfs_of(run.env, path) + "\n"; }
-        const std::string identity = "nodes1." + tau::cooker::shader::identity();
+        const std::string identity = "nodes2." + tau::cooker::shader::identity();
 
         std::error_code ec;
         std::string bytes;

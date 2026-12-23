@@ -2,7 +2,9 @@
 
 #include "tau/assets/data.h"
 #include "tau/components/particles.h"
+#include "tau/hash.h"
 #include "tau/log.h"
+#include "tau/nodes/program.h"
 #include "tau/particles/particles_internal.h"
 #include "tau/particles/programs.h"
 #include "tau/profiling.h"
@@ -139,6 +141,40 @@ namespace tau::particles
             return index;
         }
 
+        u32 open_block(state_t& s)
+        {
+            const auto hole = std::ranges::find(s.blocks, false, &own_block_t::used);
+            const u32 index = static_cast<u32>(hole - s.blocks.begin());
+            own_block_t& b = hole != s.blocks.end() ? *hole : s.blocks.emplace_back();
+            b.used = true;
+            b.written = true;
+            b.rings = 0;
+            return index;
+        }
+
+        // gone once no ring reads it either
+        void leave_block(state_t& s, u32& block)
+        {
+            if (block == NONE) { return; }
+            own_block_t& b = s.blocks[block];
+            b.written = false;
+            b.used = b.rings != 0;
+            block = NONE;
+        }
+
+        void read_block(state_t& s, ring_t& r, u32 block)
+        {
+            if (r.block == block) { return; }
+            if (r.block != NONE)
+            {
+                own_block_t& before = s.blocks[r.block];
+                before.rings--;
+                before.used = before.written || before.rings != 0;
+            }
+            r.block = block;
+            if (block != NONE) { s.blocks[block].rings++; }
+        }
+
         void close(state_t& s, u32& ring)
         {
             if (ring != NONE) { s.rings[ring].closed = true; }
@@ -172,21 +208,13 @@ namespace tau::particles
             r.expiry_count++;
         }
 
-        // where and how an emitter's particles are born
-        struct origin_t
-        {
-            mat4 to_world;
-            vec3 velocity;
-            f32 scale = 1.0f;
-        };
-
         // count particles from `at` on, step apart; blocks: the ring's size when it has to be made. A ring that is too
         // small plays out beside a larger one
-        void bear(state_t& s, u32& ring, const particle_emitter_t& e, u32 program, bool local, u32 blocks,
-                  const origin_t& from, u32 count, f64 at, f64 step)
+        void bear(state_t& s, u32& ring, const particle_emitter_t& e, const settings_t& settings, u32 program,
+                  bool local, u32 blocks, const placed_t& from, u32 count, f64 at, f64 step)
         {
             if (count == 0) { return; }
-            const f32 lifetime = std::max(e.lifetime, MIN_LIFETIME);
+            const f32 lifetime = std::max(settings.lifetime, MIN_LIFETIME);
             if (ring != NONE)
             {
                 const ring_t& r = s.rings[ring];
@@ -229,7 +257,7 @@ namespace tau::particles
                 .velocity = local ? vec3{} : from.velocity,
                 .scale = from.scale,
                 .lifetime = lifetime,
-                .lifetime_random = std::clamp(e.lifetime_random, 0.0f, 1.0f),
+                .lifetime_random = std::clamp(settings.lifetime_random, 0.0f, 1.0f),
             });
             r.head += count;
             add_expiry(r, at + step * (count - 1) + lifetime + DEATH_SLACK, lifetime);
@@ -238,32 +266,37 @@ namespace tau::particles
         u32 scaled(u32 burst, f32 amount)
         { return static_cast<u32>(std::lround(static_cast<f64>(burst) * std::clamp(amount, 0.0f, 1e6f))); }
 
+        // a burst's count as a graph gives it
+        u32 whole(f32 count) { return static_cast<u32>(std::lround(std::clamp(count, 0.0f, 1e7f))); }
+
         // the most alive at once
-        u32 blocks_of(const particle_emitter_t& e, f32 amount)
+        u32 blocks_of(const settings_t& e, f32 amount)
         {
             const f64 lifetime = std::max(e.lifetime, MIN_LIFETIME) + DEATH_SLACK;
             f64 alive = std::max(e.rate * amount, 0.0f) * (lifetime * 1.1 + world_t::MAX_FRAME_DT);
             const f64 bursts = e.interval > 0.0f ? std::floor(lifetime / e.interval) + 2.0 : 1.0;
-            alive += scaled(e.burst, amount) * bursts;
+            alive += scaled(whole(e.burst), amount) * bursts;
             return blocks_for(alive + 1.0);
         }
 
         // the emitter's births over the next dt of its time; false: it has no more to come
-        bool run_emitter(state_t& s, const play_t& play, play_t::emitter_t& own, const particle_emitter_t& e, u32& ring,
-                         bool local, const origin_t& from, f64 dt)
+        bool run_emitter(state_t& s, const play_t& play, play_t::emitter_t& own, const particle_emitter_t& emitter,
+                         const settings_t& e, u32& ring, bool local, const placed_t& from, f64 dt)
         {
             const bool placed = play.entity != ecs::NULL_ENTITY;
             const bool forever = e.duration <= 0.0f;
-            const f64 start = std::max(e.delay, 0.0f);
+            const f64 start = from.delay + std::max(e.delay, 0.0f);
             const f64 end = start + std::max(e.duration, 0.0f);
             const f64 before = own.time;
             const f64 now = before + dt;
             own.time = now;
             if (now < start) { return true; }
+            own.begun = true;
             const f64 until = forever ? now : std::min(now, end);
 
-            const u32 blocks = blocks_of(e, play.amount);
-            if (e.burst > 0)
+            const u32 blocks = blocks_of(e, from.amount);
+            const u32 burst = whole(e.burst);
+            if (burst > 0)
             {
                 u32 due = 1;
                 if (e.interval > 0.0f && (placed || !forever))
@@ -275,13 +308,13 @@ namespace tau::particles
                 for (; own.bursts < due; own.bursts++)
                 {
                     const f64 at = start + own.bursts * static_cast<f64>(std::max(e.interval, 0.0f));
-                    bear(s, ring, e, own.program, local, blocks, from, scaled(e.burst, play.amount),
+                    bear(s, ring, emitter, e, own.program, local, blocks, from, scaled(burst, from.amount),
                          s.time - std::max(now - at, 0.0), 0.0);
                 }
             }
             // without a source to stop it: for a duration only
             const bool rated = e.rate > 0.0f && (placed || !forever);
-            const f64 rate = static_cast<f64>(e.rate) * std::max(play.amount, 0.0f);
+            const f64 rate = static_cast<f64>(e.rate) * std::max(from.amount, 0.0f);
             if (rated && rate > 0.0)
             {
                 const f64 active = until - std::max(before, start);
@@ -292,11 +325,12 @@ namespace tau::particles
                     own.owed = static_cast<f32>(owed - std::floor(owed));
                     const f64 step = 1.0 / rate;
                     const f64 last = s.time - (now - until) - own.owed * step;
-                    bear(s, ring, e, own.program, local, blocks, from, count, last - (count - 1.0) * step, step);
+                    bear(s, ring, emitter, e, own.program, local, blocks, from, count, last - (count - 1.0) * step,
+                         step);
                 }
             }
             if (!forever) { return now < end; }
-            return placed && (rated || (e.burst > 0 && e.interval > 0.0f));
+            return placed && (rated || (burst > 0 && e.interval > 0.0f));
         }
 
         u32& shared_ring(state_t& s, asset_handle_t effect, u32 emitter)
@@ -308,43 +342,274 @@ namespace tau::particles
             return s.shared.emplace_back(shared_ring_t{effect, emitter, NONE}).ring;
         }
 
-        // false: every emitter came to its end
-        bool run(state_t& s, play_t& play, const particle_effect_t& effect, f64 dt)
+        u32 version_of(asset_handle_t effect)
         {
-            const bool placed = play.entity != ecs::NULL_ENTITY;
-            // edited while it plays
-            for (size_t i = effect.emitters.size(); i < play.emitters.size(); i++)
-            {
-                if (placed) { close(s, play.emitters[i].ring); }
-            }
-            play.emitters.resize(effect.emitters.size());
+            const data_asset_t* asset = assets::get(asset_t<data_asset_t>{effect});
+            return asset ? asset->version : 0;
+        }
 
-            const origin_t from = {play.to_world, play.velocity, play.scale};
-            const data_asset_t* asset = assets::get(asset_t<data_asset_t>{play.effect});
-            const u32 version = asset ? asset->version : 0;
-            bool more = false;
-            for (u32 i = 0; i < effect.emitters.size(); i++)
+        const particle_effect_t* effect_of(asset_handle_t effect)
+        { return data::get(data_ref_t<particle_effect_t>{effect}); }
+
+        void add_parts(std::vector<play_t::part_t>& parts, play_t::part_t part)
+        {
+            constexpr size_t MOST = 64;
+            const u32 index = static_cast<u32>(parts.size());
+            part.version = version_of(part.effect);
+            const play_t::part_t& added = parts.emplace_back(std::move(part));
+            const asset_handle_t self = added.effect;
+            const u32 version = added.version;
+            const u64 path = added.path;
+            const particle_effect_t* effect = effect_of(self);
+            if (!effect) { return; }
+            for (u32 i = 0; i < effect->effects.size(); i++)
             {
-                const particle_emitter_t& e = effect.emitters[i];
-                play_t::emitter_t& own = play.emitters[i];
-                const bool steps = e.has_steps();
-                own.program = steps ? update_program(play.effect, version, effect, i, own.program) : NONE;
-                if (steps ? !program(own.program).playable() : !renderer::particles::usable(e.material))
+                const particle_child_t& c = effect->effects[i];
+                if (!c.effect.is_valid()) { continue; }
+                const u32 child = update_child(self, version, *effect, i, NONE);
+                bool circle = false;
+                for (u32 p = index; p != NONE; p = parts[p].parent)
                 {
-                    // still loading, or its kernels are being built: a source waits, a burst's is over
-                    more = more || (placed && (steps || e.material.is_valid()));
+                    circle = circle || parts[p].effect == c.effect.handle;
+                }
+                if (circle || parts.size() >= MOST)
+                {
+                    report_child(child, *effect, i,
+                                 circle ? "It plays the effect around it" : "Too many effects inside each other");
                     continue;
                 }
-                u32& ring = placed ? own.ring : shared_ring(s, play.effect, i);
-                more = run_emitter(s, play, own, e, ring, placed && e.local, from, dt) || more;
+                add_parts(parts, {.effect = c.effect.handle,
+                                  .path = hash_bytes64(path, &c.id, sizeof(c.id)),
+                                  .parent = index,
+                                  .entry = i,
+                                  .child = child});
+            }
+        }
+
+        void leave(state_t& s, play_t::emitter_t& e)
+        {
+            close(s, e.ring);
+            leave_block(s, e.block);
+        }
+
+        // again when one of its effects changed, those still there go on
+        void find_parts(state_t& s, play_t& play)
+        {
+            const auto same = [](const play_t::part_t& p) { return p.version == version_of(p.effect); };
+            if (!play.parts.empty() && std::ranges::all_of(play.parts, same)) { return; }
+            std::vector<play_t::part_t> before = std::exchange(play.parts, {});
+            add_parts(play.parts, {.effect = play.effect});
+            for (play_t::part_t& p : before)
+            {
+                const auto now = std::ranges::find_if(play.parts, [&](const play_t::part_t& n)
+                                                      { return n.path == p.path && n.effect == p.effect; });
+                if (now != play.parts.end()) { now->emitters = std::move(p.emitters); }
+                else
+                {
+                    for (play_t::emitter_t& e : p.emitters) { leave(s, e); }
+                }
+            }
+        }
+
+        // the effect's exposed values: those of the list, by name, else its own
+        void add_inputs(state_t& s, placed_t& at, const std::vector<nodes::value_t>& values)
+        {
+            at.inputs = static_cast<u32>(s.inputs.size());
+            for (size_t i = 0; i < at.effect->inputs.size(); i++)
+            {
+                const nodes::input_t& input = at.effect->inputs[i];
+                const nodes::value_t* v = values.empty() || i >= 64 ? nullptr : nodes::find(values, input.name);
+                if (v && v->set.has(nodes::field_of(input.type)))
+                {
+                    s.inputs.push_back(nodes::passed(*v));
+                    at.set |= u64(1) << i;
+                }
+                else
+                {
+                    s.inputs.push_back(nodes::passed(input));
+                }
+            }
+        }
+
+        // where a part is, what its exposed values are; those around it are placed
+        void place(state_t& s, const play_t& play, const play_t::part_t& part,
+                   const std::vector<nodes::value_t>& values)
+        {
+            placed_t at;
+            at.effect = effect_of(part.effect);
+            if (part.parent == NONE)
+            {
+                at.to_world = play.to_world;
+                at.velocity = play.velocity;
+                at.scale = play.scale;
+                at.amount = play.amount;
+                at.moment = {.seconds = play.time, .velocity = play.velocity, .seed = play.seed};
+                if (at.effect) { add_inputs(s, at, values); }
+                s.placed.push_back(at);
+                return;
+            }
+
+            const placed_t& around = s.placed[part.parent];
+            const particle_child_t& c = around.effect->effects[part.entry];
+            const quat turn = quat_from_euler_xyz(c.rotation * radians(1.0f));
+            at.to_world = around.to_world * trs(c.offset, turn, vec3{c.scale, c.scale, c.scale});
+            at.velocity = around.velocity;
+            at.scale = around.scale * c.scale;
+            at.amount = around.amount * c.amount;
+            at.delay = around.delay + std::max(c.delay, 0.0f);
+            at.moment = {.seconds = std::max(play.time - at.delay, 0.0),
+                         .velocity = play.velocity,
+                         .seed = static_cast<u32>(hash_bytes64(part.path, &play.seed, sizeof(play.seed)))};
+            if (at.effect)
+            {
+                add_inputs(s, at, c.values);
+                const child_plan_t& plan = child(part.child);
+                if (!plan.feeds.empty())
+                {
+                    const std::span<const nodes::passed_t> given =
+                        std::span(s.inputs).subspan(around.inputs, around.effect->inputs.size());
+                    nodes::run(plan.frame, given, around.moment, s.registers);
+                }
+                for (const child_plan_t::feed_t& f : plan.feeds)
+                {
+                    const auto input = std::ranges::find(at.effect->inputs, f.input, &nodes::input_t::name);
+                    const size_t i = static_cast<size_t>(input - at.effect->inputs.begin());
+                    if (input == at.effect->inputs.end() || i >= 64) { continue; }
+                    const nodes::type_e type = nodes::type_of(input->type);
+                    if (!nodes::fits(f.is, type)) { continue; }
+                    nodes::passed_t value = s.registers[f.from];
+                    value.number = nodes::converted(value.number, f.is, type);
+                    s.inputs[at.inputs + i] = value;
+                    at.set |= u64(1) << i;
+                }
+            }
+            s.placed.push_back(at);
+        }
+
+        // an emitter's own block and what its settings are linked to
+        void feed_emitter(state_t& s, const placed_t& at, play_t::emitter_t& own, settings_t& settings)
+        {
+            const program_t& p = program(own.program);
+            if (!p.plan.differs(at.set))
+            {
+                leave_block(s, own.block);
+                for (const plan_t::setting_feed_t& f : p.plan.setting_feeds) { settings.*f.to = p.plan.settings.*f.to; }
+            }
+            else
+            {
+                nodes::run(p.plan.frame, std::span(s.inputs).subspan(at.inputs, at.effect->inputs.size()), at.moment,
+                           s.registers);
+                feed(p.plan, s.registers, settings);
+                if (p.plan.feeds.empty()) { leave_block(s, own.block); }
+                else
+                {
+                    if (own.block == NONE) { own.block = open_block(s); }
+                    own_block_t& b = s.blocks[own.block];
+                    const auto begin = [&]
+                    {
+                        b.made = p.made;
+                        b.hash = p.plan.hash;
+                        b.block = p.plan.block;
+                    };
+                    const bool there = b.made == p.made;
+                    if (!there) { begin(); }
+                    if (feed(p.plan, s.registers, b.block) && there)
+                    {
+                        begin();
+                        feed(p.plan, s.registers, b.block);
+                    }
+                }
+            }
+            // when it is on holds from its start
+            for (const plan_t::setting_feed_t& f : p.plan.setting_feeds)
+            {
+                const bool holds =
+                    f.to == &settings_t::delay || f.to == &settings_t::duration || f.to == &settings_t::interval;
+                if (own.begun && holds) { settings.*f.to = own.began.*f.to; }
+            }
+            if (!own.begun) { own.began = settings; }
+        }
+
+        // false: every emitter came to its end. values: set over the effect's exposed ones
+        bool run(state_t& s, play_t& play, const std::vector<nodes::value_t>& values, f64 dt)
+        {
+            const bool placed = play.entity != ecs::NULL_ENTITY;
+            find_parts(s, play);
+            play.time += dt;
+            s.placed.clear();
+            s.inputs.clear();
+            bool more = false;
+            for (play_t::part_t& part : play.parts)
+            {
+                place(s, play, part, values);
+                const placed_t& at = s.placed.back();
+                if (!at.effect)
+                {
+                    more = more || placed;
+                    continue;
+                }
+                const std::vector<particle_emitter_t>& emitters = at.effect->emitters;
+                // edited while it plays
+                for (size_t i = emitters.size(); i < part.emitters.size(); i++) { leave(s, part.emitters[i]); }
+                part.emitters.resize(emitters.size());
+                for (u32 i = 0; i < emitters.size(); i++)
+                {
+                    const particle_emitter_t& e = emitters[i];
+                    play_t::emitter_t& own = part.emitters[i];
+                    const bool steps = e.has_steps();
+                    own.program = steps ? update_program(part.effect, part.version, *at.effect, i, own.program) : NONE;
+                    if (steps ? !program(own.program).playable() : !renderer::particles::usable(e.material))
+                    {
+                        // still loading, or its kernels are being built: a source waits, a burst's is over
+                        more = more || (placed && (steps || e.material.is_valid()));
+                        continue;
+                    }
+                    if (play.ending && own.block == NONE) { continue; }
+                    settings_t settings = settings_of(e);
+                    if (steps) { feed_emitter(s, at, own, settings); }
+                    if (play.ending) { continue; }
+                    play.by_moment = play.by_moment || (steps && program(own.program).plan.frame.moment);
+                    // a burst's with values of its own can't share
+                    u32& ring = placed || own.block != NONE ? own.ring : shared_ring(s, part.effect, i);
+                    const bool local = placed && e.local;
+                    more = run_emitter(s, play, own, e, settings, ring, local, at, dt) || more;
+                    play.longest = std::max(play.longest, settings.lifetime);
+                    if (ring == NONE) { continue; }
+                    read_block(s, s.rings[ring], own.block);
+                    if (local) { s.rings[ring].to_world = at.to_world; }
+                }
             }
             return more;
         }
 
         void stop(state_t& s, play_t& play)
         {
-            if (play.entity == ecs::NULL_ENTITY) { return; }
-            for (play_t::emitter_t& e : play.emitters) { close(s, e.ring); }
+            for (play_t::part_t& p : play.parts)
+            {
+                for (play_t::emitter_t& e : p.emitters) { leave(s, e); }
+            }
+        }
+
+        // it bears no more; true: it stays, for those alive whose values go by the moment
+        bool end(state_t& s, play_t& play)
+        {
+            bool stays = false;
+            for (play_t::part_t& p : play.parts)
+            {
+                for (play_t::emitter_t& e : p.emitters)
+                {
+                    close(s, e.ring);
+                    if (e.block != NONE && s.blocks[e.block].rings != 0 && program(e.program).plan.frame.moment)
+                    {
+                        stays = true;
+                        continue;
+                    }
+                    leave_block(s, e.block);
+                }
+            }
+            play.entity = ecs::NULL_ENTITY;
+            play.ending = stays;
+            return stays;
         }
 
         // a source's play over the next dt; null: its effect is not there
@@ -352,19 +617,21 @@ namespace tau::particles
                             bool& more)
         {
             ecs::registry_t& reg = world.registry;
-            const particle_effect_t* effect = data::get(source.effect);
-            if (!effect) { return nullptr; }
+            if (!data::get(source.effect)) { return nullptr; }
             play_ref_t* ref = reg.try_get<play_ref_t>(entity);
+            const auto started = [&]
+            { return play_t{.entity = entity, .effect = source.effect.handle, .seed = s.next_play_seed++}; };
             if (ref && s.plays[ref->index].effect != source.effect.handle)
             {
                 // the old one plays out
-                stop(s, s.plays[ref->index]);
-                s.plays[ref->index] = {.entity = entity, .effect = source.effect.handle};
+                play_t before = std::exchange(s.plays[ref->index], started());
+                before.seen = true;
+                if (end(s, before)) { s.plays.push_back(std::move(before)); }
             }
             if (!ref)
             {
                 ref = &reg.emplace<play_ref_t>(entity, static_cast<u32>(s.plays.size()));
-                s.plays.push_back({.entity = entity, .effect = source.effect.handle});
+                s.plays.push_back(started());
             }
             play_t& play = s.plays[ref->index];
             const mat4 now = transform_system::shown_world_matrix(reg, entity);
@@ -380,11 +647,8 @@ namespace tau::particles
             // its first frame bears what comes at once
             const f64 step = play.started ? dt : 0.0;
             play.started = true;
-            more = run(s, play, *effect, step);
-            for (const play_t::emitter_t& e : play.emitters)
-            {
-                if (e.ring != NONE && s.rings[e.ring].local) { s.rings[e.ring].to_world = now; }
-            }
+            more = run(s, play, source.values, step);
+            if (play.by_moment) { play.values = source.values; }
             return &play;
         }
 
@@ -403,17 +667,6 @@ namespace tau::particles
             }
         }
 
-        // the longest of the effect's particles
-        f64 longest_life(const particle_effect_t& effect)
-        {
-            f64 out = 0.0;
-            for (const particle_emitter_t& e : effect.emitters)
-            {
-                out = std::max(out, static_cast<f64>(std::max(e.lifetime, MIN_LIFETIME)));
-            }
-            return out;
-        }
-
         void update_previewed(world_t& world, state_t& s, f64 dt)
         {
             constexpr f64 REST = 0.5;
@@ -427,13 +680,16 @@ namespace tau::particles
                 if (!play || more) { continue; }
                 if (play->again_at == 0.0)
                 {
-                    play->again_at = s.time + std::min(longest_life(*data::get(source->effect)), 60.0) + REST;
+                    play->again_at = s.time + std::clamp(static_cast<f64>(play->longest), 0.0, 60.0) + REST;
                 }
                 else if (s.time >= play->again_at)
                 {
                     stop(s, *play);
-                    play->emitters.clear();
+                    play->parts.clear();
                     play->started = false;
+                    play->time = 0.0;
+                    play->longest = 0.0f;
+                    play->seed = s.next_play_seed++;
                     play->again_at = 0.0;
                 }
             }
@@ -455,10 +711,9 @@ namespace tau::particles
 
         void start_bursts(state_t& s)
         {
-            for (const burst_t& b : s.bursts)
+            for (burst_t& b : s.bursts)
             {
-                const particle_effect_t* effect = data::get(b.effect);
-                if (!effect) { continue; }
+                if (!data::get(b.effect)) { continue; }
                 play_t play = {
                     .effect = b.effect.handle,
                     .to_world = frame_of(b.desc),
@@ -467,19 +722,23 @@ namespace tau::particles
                     .amount = b.desc.amount,
                     .seen = true,
                     .started = true,
+                    .seed = s.next_play_seed++,
+                    .values = std::move(b.desc.values),
                 };
-                if (run(s, play, *effect, 0.0)) { s.plays.push_back(std::move(play)); }
+                if (run(s, play, play.values, 0.0) || end(s, play)) { s.plays.push_back(std::move(play)); }
             }
             s.bursts.clear();
         }
 
+        // and those at their end whose values go on
         void update_bursts(state_t& s, f64 dt)
         {
             for (play_t& play : s.plays)
             {
                 if (play.entity != ecs::NULL_ENTITY) { continue; }
-                const particle_effect_t* effect = data::get(data_ref_t<particle_effect_t>{play.effect});
-                play.seen = effect && run(s, play, *effect, dt);
+                const bool more =
+                    data::get(data_ref_t<particle_effect_t>{play.effect}) && run(s, play, play.values, dt);
+                play.seen = more || end(s, play);
             }
         }
 
@@ -495,8 +754,14 @@ namespace tau::particles
                     i++;
                     continue;
                 }
+                const ecs::entity_t entity = play.entity;
+                if (reg.valid(entity)) { reg.remove<play_ref_t>(entity); }
+                if (entity != ecs::NULL_ENTITY && end(s, play))
+                {
+                    i++;
+                    continue;
+                }
                 stop(s, play);
-                if (reg.valid(play.entity)) { reg.remove<play_ref_t>(play.entity); }
                 if (i + 1 != s.plays.size())
                 {
                     play = std::move(s.plays.back());
@@ -529,6 +794,7 @@ namespace tau::particles
                 if (shared != s.shared.end()) { s.shared.erase(shared); }
                 else if (!r.closed) { continue; }
                 give_back(s.pages[r.page], {r.first / BLOCK, r.capacity / BLOCK});
+                read_block(s, r, NONE);
                 r = {};
             }
             for (page_t& p : s.pages)
@@ -552,6 +818,8 @@ namespace tau::particles
         s->bursts.push_back({effect, desc});
     }
 
+    void set(particle_source_t& source, nodes::value_t value) { nodes::set(source.values, std::move(value)); }
+
     stats_t stats(const world_t& world)
     {
         stats_t out;
@@ -564,12 +832,19 @@ namespace tau::particles
             out.alive += static_cast<u32>(r.head - r.tail);
         }
         out.slots = total_blocks(*s) * BLOCK;
-        out.playing = static_cast<u32>(s->plays.size());
+        out.playing = static_cast<u32>(std::ranges::count(s->plays, false, &play_t::ending));
         return out;
     }
 
     namespace detail
     {
+        const own_block_t* block_of(const state_t& s, const ring_t& ring)
+        {
+            // laid out for another graph: that one's play is over
+            const bool fits = ring.block != NONE && s.blocks[ring.block].hash == program(ring.program).plan.hash;
+            return fits ? &s.blocks[ring.block] : nullptr;
+        }
+
         void update(world_t& world)
         {
             state_t*& s = world_access_t::particles(world);
@@ -580,6 +855,7 @@ namespace tau::particles
                 ZoneScopedN("Particles");
                 s->time += s->preview_dt;
                 s->owed_dt += s->preview_dt;
+                update_bursts(*s, s->preview_dt);
                 update_previewed(world, *s, s->preview_dt);
                 drop_plays(world, *s);
                 retire_dead(*s);

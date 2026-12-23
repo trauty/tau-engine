@@ -119,15 +119,15 @@ namespace tau::cooker::graphs
                     }
                     if (code.source.empty()) { continue; }
 
-                    const auto same = std::ranges::find(out, code.hash, &kernels_t::hash);
+                    const auto same = std::ranges::find(out, code.plan.hash, &kernels_t::hash);
                     if (same != out.end())
                     {
                         same->named = same->named || is_named;
                         continue;
                     }
-                    kernels_t k = {.hash = code.hash,
-                                   .source = folder(env) + "/" + assets::guid_text(code.hash) + ".slang",
-                                   .vfs_path = compile::kernels_path(env.name_space, code.hash),
+                    kernels_t k = {.hash = code.plan.hash,
+                                   .source = folder(env) + "/" + assets::guid_text(code.plan.hash) + ".slang",
+                                   .vfs_path = compile::kernels_path(env.name_space, code.plan.hash),
                                    .effect = path,
                                    .named = is_named};
                     std::error_code ec;

@@ -751,6 +751,9 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 // SkinParams.flags
 #define TAU_SKIN_FIRST 1u // the copy holds nothing yet: the previous pose takes this one
 
+// floats of a CurveKey
+#define TAU_CURVE_KEY_FLOATS 5u
+
 // particles (render/particles.h): rings of slots, simulated and drawn in blocks
 #define TAU_PARTICLE_BLOCK 64u
 // ParticleGroup.lanes: the first lane | the one past the last << 8

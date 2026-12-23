@@ -1,14 +1,18 @@
 #include "particle_edit.h"
 
 #include "imgui.h"
+#include "tau-editor/curve_edit.h"
 #include "tau-editor/data_edit.h"
 #include "tau-editor/editor_context.h"
 #include "tau-editor/icons.h"
 #include "tau-editor/panels/inspector.h"
 #include "tau-editor/scene_edit.h"
 #include "tau-editor/widgets.h"
+#include "tau/assets/data.h"
+#include "tau/assets/texture.h"
 #include "tau/components/particles.h"
 #include "tau/ecs.h"
+#include "tau/nodes/graph.h"
 #include "tau/particles/compile.h"
 #include "tau/particles/effect.h"
 #include "tau/particles/particles.h"
@@ -18,7 +22,9 @@
 #include "tau/time.h"
 #include "tau/world.h"
 
+#include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tau::editor::particle_edit
@@ -47,6 +53,149 @@ namespace tau::editor::particle_edit
             ImGui::TextDisabled("%u alive", stats.alive);
         }
 
+        // an exposed value by its type, of an input or set over it; true: changed
+        template <typename T>
+        bool draw_input_value(world_t& world, const char* label, const nodes::input_t& input, T& v)
+        {
+            using nodes::input_e;
+            const f32 lo = input.range.x;
+            const f32 hi = input.range.y;
+            const bool ranged = hi > lo;
+            const auto numbers = [&](i32 count)
+            {
+                const std::string id = widgets::label_column(label);
+                return ranged
+                           ? ImGui::SliderScalarN(id.c_str(), ImGuiDataType_Float, &v.number.x, count, &lo, &hi, "%.3g")
+                           : ImGui::DragScalarN(id.c_str(), ImGuiDataType_Float, &v.number.x, count, 0.01f, nullptr,
+                                                nullptr, "%.3g");
+            };
+            switch (input.type)
+            {
+            case input_e::NUMBER: return numbers(1);
+            case input_e::VECTOR2: return numbers(2);
+            case input_e::VECTOR3: return numbers(3);
+            case input_e::WHOLE:
+            {
+                i32 whole = static_cast<i32>(v.number.x);
+                const std::string id = widgets::label_column(label);
+                const bool changed =
+                    ranged ? ImGui::SliderInt(id.c_str(), &whole, static_cast<i32>(lo), static_cast<i32>(hi))
+                           : ImGui::DragInt(id.c_str(), &whole, 0.1f);
+                if (changed) { v.number.x = static_cast<f32>(whole); }
+                return changed;
+            }
+            case input_e::SWITCH:
+            {
+                bool on = v.number.x != 0.0f;
+                const bool changed = widgets::checkbox(widgets::label_column(label).c_str(), &on);
+                if (changed) { v.number.x = on ? 1.0f : 0.0f; }
+                return changed;
+            }
+            case input_e::COLOR: return widgets::color_edit(label, &v.number.x, 4);
+            case input_e::TEXTURE:
+            {
+                asset_handle_t picked = v.texture.handle;
+                if (!widgets::asset_slot(world, label, get_type_id<texture_t>(), v.texture.handle, picked, "##texture"))
+                {
+                    return false;
+                }
+                v.texture = asset_t<texture_t>{picked};
+                return true;
+            }
+            case input_e::CURVE: return curve_edit::draw(world, label, v.curve);
+            case input_e::GRADIENT: return curve_edit::draw(world, label, v.gradient);
+            }
+            return false;
+        }
+
+        // an effect's exposed values as they are set over its own; true: changed
+        bool draw_values(world_t& world, data_ref_t<particle_effect_t> of, std::vector<nodes::value_t>& values)
+        {
+            const particle_effect_t* effect = data::get(of);
+            if (!effect) { return false; }
+            bool changed = false;
+            const auto row = [&](const char* label, bool set, const auto& draw, const char* reset)
+            {
+                ImGui::PushID(label);
+                if (ImGui::BeginTable("##value", 2))
+                {
+                    ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
+                    ImGui::TableSetupColumn("reset", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    if (set) { panels::mark_override(); }
+                    draw();
+                    ImGui::TableNextColumn();
+                    if (set && widgets::icon_button("##reset", "reset", reset))
+                    {
+                        std::erase_if(values, [&](const nodes::value_t& v) { return v.input == label; });
+                        changed = true;
+                    }
+                    ImGui::EndTable();
+                }
+                ImGui::PopID();
+            };
+
+            for (const nodes::input_t& input : effect->inputs)
+            {
+                const nodes::value_t::field_e field = nodes::field_of(input.type);
+                const nodes::value_t* set = nodes::find(values, input.name);
+                if (set && !set->set.has(field)) { set = nullptr; }
+                row(
+                    input.name.c_str(), set != nullptr,
+                    [&]
+                    {
+                        nodes::value_t v;
+                        if (set) { v = *set; }
+                        else
+                        {
+                            v.input = input.name;
+                            v.set.add(nodes::value_t::INPUT);
+                            v.set.add(field);
+                            v.number = input.number;
+                            v.texture = input.texture;
+                            v.curve = input.curve;
+                            v.gradient = input.gradient;
+                        }
+                        ImGui::BeginGroup();
+                        const bool edited = draw_input_value(world, input.name.c_str(), input, v);
+                        ImGui::EndGroup();
+                        const bool plot = input.type == nodes::input_e::CURVE || input.type == nodes::input_e::GRADIENT;
+                        if (!plot) { widgets::field_tooltip(input.tooltip.c_str()); }
+                        if (!edited) { return; }
+                        nodes::set(values, std::move(v));
+                        changed = true;
+                    },
+                    "Reset: the effect's own");
+            }
+            // of another effect, or renamed
+            for (size_t i = 0; i < values.size(); i++)
+            {
+                const std::string name = values[i].input;
+                const auto known = std::ranges::find(effect->inputs, name, &nodes::input_t::name);
+                if (known != effect->inputs.end() && values[i].set.has(nodes::field_of(known->type))) { continue; }
+                row(
+                    name.c_str(), true,
+                    [&]
+                    {
+                        widgets::label_column(name.c_str());
+                        ImGui::AlignTextToFramePadding();
+                        ImGui::TextDisabled("Not in the effect");
+                    },
+                    "Remove");
+            }
+            return changed;
+        }
+
+        // the effect's own value, by the type beside it
+        bool draw_number(world_t& world, reflection::ref_t object, const reflection::field_t& field)
+        {
+            nodes::input_t& input = *object.as<nodes::input_t>();
+            const bool changed = draw_input_value(world, field.label, input, input);
+            widgets::field_tooltip(reflection::tooltip_of(field));
+            return changed;
+        }
+
         std::vector<std::string> source_notes(world_t& world, ecs::entity_t entity)
         {
             const particle_source_t& source = world.registry.get<particle_source_t>(entity);
@@ -59,6 +208,19 @@ namespace tau::editor::particle_edit
     {
         panels::add_component_footer(reflection::type_hash<particle_source_t>(), &source_footer);
         panels::add_component_notes(reflection::type_hash<particle_source_t>(), &source_notes);
+        panels::add_field_drawer(reflection::type_hash<particle_source_t>(), hash_string("values"),
+                                 [](world_t& world, reflection::ref_t object, const reflection::field_t&)
+                                 {
+                                     particle_source_t& source = *object.as<particle_source_t>();
+                                     return draw_values(world, source.effect, source.values);
+                                 });
+        panels::add_field_drawer(reflection::type_hash<particle_child_t>(), hash_string("values"),
+                                 [](world_t& world, reflection::ref_t object, const reflection::field_t&)
+                                 {
+                                     particle_child_t& child = *object.as<particle_child_t>();
+                                     return draw_values(world, child.effect, child.values);
+                                 });
+        panels::add_field_drawer(reflection::type_hash<nodes::input_t>(), hash_string("number"), &draw_number);
         data_edit::add({.type_hash = reflection::type_hash<particle_effect_t>(),
                         .before_store = [](void* value)
                         { particles::detail::give_ids(*static_cast<particle_effect_t*>(value)); }});

@@ -2,59 +2,140 @@
 
 #include "tau/asset.h"
 #include "tau/defines.h"
+#include "tau/nodes/program.h"
+#include "tau/nodes/types.h"
 
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace tau
 {
+    struct particle_child_t;
     struct particle_effect_t;
+    struct particle_emitter_t;
     struct texture_t;
 } // namespace tau
 namespace tau::nodes { struct library_t; }
 
-// an emitter's graph as Slang: its nodes and links are the code, every value a field of its parameters. The cooker
-// builds the code's kernels, named by its hash; the engine makes the same code to find them and fills the parameters,
-// so a changed value needs no build and emitters that differ in values only share theirs
+// an emitter's graph as Slang: the nodes and links that differ from particle to particle are the code, every other
+// value a field of its parameters. The cooker builds the code's kernels, named by its hash; the engine makes the same
+// code to find them and fills the parameters, so a changed value needs no build, nor one that a source or the game
+// sets, and emitters that differ in values only share theirs
 namespace tau::particles::detail
 {
+    using nodes::issue_t;
+
     // the generated code's entries
     inline constexpr std::string_view KERNEL_UPDATE = "cs_update";
     inline constexpr std::string_view KERNEL_LOOK = "cs_look";
 
-    struct issue_t
-    {
-        // the node or the emitter at fault
-        u32 node = 0;
-        std::string text;
-    };
-
-    struct compiled_t
+    // the parameters as the kernels read them, but for what is only known as they are uploaded
+    struct block_t
     {
         struct texture_ref_t
         {
-            // into params, the uint of its bindless id
+            // into bytes, the uint of its bindless id
             u32 offset = 0;
             asset_t<texture_t> texture;
         };
+        struct curve_ref_t
+        {
+            // into bytes, the uint3 a Curve or a Gradient is made of
+            u32 offset = 0;
+            // into keys
+            u32 first = 0;
+            u32 count = 0;
+        };
 
+        std::vector<u8> bytes;
+        std::vector<f32> keys;
+        std::vector<texture_ref_t> textures;
+        std::vector<curve_ref_t> curves;
+    };
+
+    // when an emitter bears how many
+    struct settings_t
+    {
+        f32 rate = 0.0f;
+        f32 burst = 0.0f;
+        f32 interval = 0.0f;
+        f32 lifetime = 0.0f;
+        f32 lifetime_random = 0.0f;
+        f32 delay = 0.0f;
+        f32 duration = 0.0f;
+    };
+    settings_t settings_of(const particle_emitter_t& emitter);
+
+    // what an emitter's graph does but for its kernels
+    struct plan_t
+    {
+        struct feed_t
+        {
+            // the frame's register
+            u32 from = 0;
+            nodes::type_e is = nodes::type_e::FLOAT;
+            nodes::type_e as = nodes::type_e::FLOAT;
+            // into the block
+            u32 offset = 0;
+        };
+        struct setting_feed_t
+        {
+            u32 from = 0;
+            nodes::type_e is = nodes::type_e::FLOAT;
+            f32 settings_t::* to = nullptr;
+        };
+
+        // the kernels', 0: none
+        u64 hash = 0;
+        // both with the exposed values as the effect has them, at its start
+        block_t block;
+        settings_t settings;
+        nodes::program_t frame;
+        std::vector<feed_t> feeds;
+        std::vector<setting_feed_t> setting_feeds;
+
+        // whether what sets these exposed values (a bit each) needs a block and settings of its own
+        bool differs(u64 set) const { return frame.moment || (frame.uses & set) != 0; }
+    };
+    // a plan's block and settings after its frame ran into registers; block: the plan's or one fed before, true: a
+    // curve got more keys than it had, the old ones are left behind
+    bool feed(const plan_t& plan, std::span<const nodes::passed_t> registers, block_t& block);
+    void feed(const plan_t& plan, std::span<const nodes::passed_t> registers, settings_t& settings);
+
+    struct compiled_t
+    {
         // empty with issues
         std::string source;
-        u64 hash = 0;
         // each source line's node, 0: none
         std::vector<u32> lines;
-        std::vector<u8> params;
-        // those set, all others hold none
-        std::vector<texture_ref_t> textures;
+        plan_t plan;
         std::vector<issue_t> issues;
     };
 
     // of an emitter with steps
     TAU_ENGINE_API compiled_t compile(const particle_effect_t& effect, u32 emitter, const nodes::library_t& library);
 
-    // a new id for every emitter and node without one or with another's (the later in the lists); links keep to the
-    // first
+    // what an effect gives one it plays
+    struct child_plan_t
+    {
+        struct feed_t
+        {
+            // the exposed value's name
+            std::string input;
+            u32 from = 0;
+            nodes::type_e is = nodes::type_e::FLOAT;
+        };
+
+        nodes::program_t frame;
+        std::vector<feed_t> feeds;
+        std::vector<issue_t> issues;
+    };
+    child_plan_t compile_child(const particle_effect_t& effect, u32 child, const nodes::library_t& library);
+
+    // a new id for every emitter, node, effect and exposed value without one or with another's (the later in the
+    // lists); links keep to the first
     TAU_ENGINE_API void give_ids(particle_effect_t& effect);
 
     // the path its cooked kernels go by, as if the code were an asset of the namespace; no source is there

@@ -277,6 +277,7 @@ namespace tau::reflection
             reflect_input(types);
             reflect_audio(types);
             reflect_audio_source(types);
+            reflect_curves(types);
             reflect_nodes(types);
             reflect_particles(types);
             reflect_ui(types);

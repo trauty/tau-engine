@@ -4,6 +4,8 @@
 #include "tau/defines.h"
 #include "tau/ecs_fwd.h"
 #include "tau/math.h"
+#include "tau/nodes/program.h"
+#include "tau/particles/compile.h"
 #include "tau/particles/effect.h"
 #include "tau/particles/particles.h"
 
@@ -49,6 +51,19 @@ namespace tau::particles::detail
         u64 end = 0;
     };
 
+    // an emitter's parameters where they are not its program's: set by its source or its burst, or by the moment
+    struct own_block_t
+    {
+        bool used = false;
+        // a play writes it every frame; how many rings read it
+        bool written = false;
+        u32 rings = 0;
+        // program_t::made it is laid out for, that plan's hash
+        u32 made = 0;
+        u64 hash = 0;
+        block_t block;
+    };
+
     struct ring_t
     {
         bool used = false;
@@ -57,6 +72,8 @@ namespace tau::particles::detail
         // an emitter's with steps (programs.h), else its material's class
         u32 program = NONE;
         asset_t<material_t> material;
+        // into state_t::blocks, NONE: the program's
+        u32 block = NONE;
         bool local = false;
         particle_light_e light = particle_light_e::ROUND;
         bool full_resolution = false;
@@ -100,6 +117,11 @@ namespace tau::particles::detail
         {
             u32 ring = NONE;
             u32 program = NONE;
+            // into state_t::blocks, NONE: the program's
+            u32 block = NONE;
+            // whether it started, what it started with
+            bool begun = false;
+            settings_t began;
             // seconds since the effect's start; stands while its material is not there yet
             f64 time = 0.0;
             // of the next one by the rate; the first comes at once
@@ -107,7 +129,22 @@ namespace tau::particles::detail
             u32 bursts = 0;
         };
 
-        // none: a burst's emitters that go on for a while
+        // the effect, or one it plays
+        struct part_t
+        {
+            asset_handle_t effect;
+            // data_asset_t::version, 0: not there
+            u32 version = 0;
+            // the ids of the entries down to it, 0: the effect itself
+            u64 path = 0;
+            // the part around it and its entry there, programs.h's plan of that
+            u32 parent = NONE;
+            u32 entry = 0;
+            u32 child = NONE;
+            std::vector<emitter_t> emitters;
+        };
+
+        // none: a burst's emitters that go on for a while, or an ending one
         ecs::entity_t entity = ecs::NULL_ENTITY;
         asset_handle_t effect;
         // the source's place as last seen; a burst's
@@ -119,9 +156,36 @@ namespace tau::particles::detail
         bool moved = false;
         bool seen = false;
         bool started = false;
+        // some of its values go by the moment
+        bool by_moment = false;
+        // bears no more: here for those values of the ones alive
+        bool ending = false;
+        // seconds since its start
+        f64 time = 0.0;
+        u32 seed = 0;
+        // the longest of its particles
+        f32 longest = 0.0f;
         // a preview at its end: when it starts over
         f64 again_at = 0.0;
-        std::vector<emitter_t> emitters;
+        // a burst's; by_moment: the source's as last seen
+        std::vector<nodes::value_t> values;
+        // each after the one around it
+        std::vector<part_t> parts;
+    };
+
+    // a play's part in this frame
+    struct placed_t
+    {
+        const particle_effect_t* effect = nullptr;
+        mat4 to_world;
+        vec3 velocity;
+        f32 scale = 1.0f;
+        f32 amount = 1.0f;
+        f64 delay = 0.0;
+        nodes::moment_t moment;
+        // its exposed values: from here on in state_t::inputs, those not the effect's own a bit each
+        u32 inputs = 0;
+        u64 set = 0;
     };
 
     // the ring every burst of an effect's emitter goes into
@@ -149,12 +213,22 @@ namespace tau::particles::detail
         std::vector<play_t> plays;
         std::vector<shared_ring_t> shared;
         std::vector<burst_t> bursts;
+        std::vector<own_block_t> blocks;
         u32 next_seed = 0;
+        u32 next_play_seed = 0;
         bool full_reported = false;
         // Edit: preview's, for the next update
         std::vector<ecs::entity_t> previewed;
         f64 preview_dt = 0.0;
+
+        // of the play being run
+        std::vector<placed_t> placed;
+        std::vector<nodes::passed_t> inputs;
+        std::vector<nodes::passed_t> registers;
     };
+
+    // null: the ring reads its program's
+    const own_block_t* block_of(const state_t& s, const ring_t& ring);
 
     // after the world's transforms: what this frame bears, what is dead
     void update(world_t& world);

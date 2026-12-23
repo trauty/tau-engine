@@ -3,26 +3,37 @@
 #include "tau/assets/shader.h"
 #include "tau/defines.h"
 #include "tau/math.h"
+#include "tau/nodes/types.h"
 
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
-// the kinds of nodes: Slang functions the cooker found ([ParticleNode], tau_particle.slang), and the maths, which the
-// CPU knows too
+// the kinds of nodes: Slang functions the cooker found ([ParticleNode], tau_particle.slang), the maths, which the CPU
+// knows too, and those only the CPU knows
 namespace tau::nodes
 {
+    struct call_t;
+    // a node on the CPU (program.h)
+    using evaluate_fn_t = void (*)(const call_t&);
+
     // beside the class list (assets/class_list_format.h)
     inline constexpr std::string_view LIBRARY_FILE = "nodes.taunodes";
     // the maths' types: "math.add"
     inline constexpr std::string_view MATH_MODULE = "math";
+    // what is the same for a whole frame: "frame.time"
+    inline constexpr std::string_view FRAME_MODULE = "frame";
     // the output a function returns
     inline constexpr std::string_view RESULT = "result";
 
+    // of a shader's parameter
+    TAU_ENGINE_API type_e type_of(const shader_member_t& member);
+
     struct pin_t
     {
-        // type UNKNOWN: as wide as what is linked to the node (maths)
+        type_e type = type_e::ANY;
+        // its name, how it is edited
         shader_member_t member;
         // an input's while it has no value
         vec4 initial;
@@ -68,15 +79,19 @@ namespace tau::nodes
 
         // the maths: an expression per output, {0} its first input
         std::vector<std::string> code;
+        // the maths and those only the CPU knows; whether it reads the moment
+        evaluate_fn_t evaluate = nullptr;
+        bool moment = false;
 
         bool is_math() const { return !code.empty(); }
+        bool in_shaders() const { return is_math() || !module.empty(); }
         // changes what it is handed: it stands in a list of steps, the others are values
         bool is_step() const { return outputs.empty(); }
     };
 
     struct library_t
     {
-        // by type, the maths among them
+        // by type
         std::vector<def_t> defs;
         // another one for each load
         u32 version = 0;
@@ -87,7 +102,7 @@ namespace tau::nodes
     // the functions of a cooked library
     TAU_ENGINE_API std::vector<u8> write_functions(std::span<const def_t> functions);
     TAU_ENGINE_API bool read_functions(std::span<const u8> bytes, std::vector<def_t>& out);
-    // with the maths
+    // with the engine's own
     TAU_ENGINE_API library_t make_library(std::vector<def_t> functions);
 
     // the project's, else the engine's: after the cooked trees are mounted (render/classes.h), and when a cook changed

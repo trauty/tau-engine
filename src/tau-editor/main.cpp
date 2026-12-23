@@ -6,6 +6,7 @@
 #include "tau-editor/asset_files.h"
 #include "tau-editor/asset_watch.h"
 #include "tau-editor/commands.h"
+#include "tau-editor/curve_edit.h"
 #include "tau-editor/data_edit.h"
 #include "tau-editor/editor_camera.h"
 #include "tau-editor/editor_context.h"
@@ -355,6 +356,7 @@ int main(int argc, char** argv)
     tau::editor::data_edit::init(editor_ctx);
     tau::editor::import_edit::init(editor_ctx);
     tau::editor::sound_edit::init(editor_ctx);
+    tau::editor::curve_edit::init();
     tau::editor::particle_edit::init(editor_ctx);
     tau::editor::mixer_edit::init(editor_ctx);
     tau::editor::ui_edit::init(editor_ctx);

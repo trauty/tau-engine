@@ -42,7 +42,9 @@
 namespace tau::renderer::particles
 {
     using tau::particles::detail::birth_t;
+    using tau::particles::detail::block_t;
     using tau::particles::detail::NONE;
+    using tau::particles::detail::own_block_t;
     using tau::particles::detail::page_t;
     using tau::particles::detail::ring_t;
     using tau::particles::detail::state_t;
@@ -204,6 +206,27 @@ namespace tau::renderer::particles
             return g_known.emplace_back(known_t{.program = r.program, .kernels = kernels_of(p.update, p.look)});
         }
 
+        VkDeviceAddress upload_block(const block_t& block)
+        {
+            g_block = block.bytes;
+            for (const block_t::texture_ref_t& t : block.textures)
+            {
+                // none until it is loaded
+                const texture_t* texture = assets::get(t.texture);
+                if (texture) { std::memcpy(g_block.data() + t.offset, &texture->bindless_id, sizeof(u32)); }
+            }
+            if (!block.keys.empty())
+            {
+                const VkDeviceAddress keys = upload_frame_data(block.keys.data(), block.keys.size() * sizeof(f32));
+                for (const block_t::curve_ref_t& c : block.curves)
+                {
+                    const VkDeviceAddress first = keys + c.first * sizeof(f32);
+                    std::memcpy(g_block.data() + c.offset, &first, sizeof(first));
+                }
+            }
+            return upload_frame_data(g_block.data(), g_block.size());
+        }
+
         VkDeviceAddress params_of(known_t& k)
         {
             if (k.params != 0) { return k.params; }
@@ -213,15 +236,7 @@ namespace tau::renderer::particles
                 k.params = upload_frame_data(mat->data.data(), mat->data.size());
                 return k.params;
             }
-            const tau::particles::detail::program_t& p = tau::particles::detail::program(k.program);
-            g_block = p.params;
-            for (const auto& t : p.textures)
-            {
-                // none until it is loaded
-                const texture_t* texture = assets::get(t.texture);
-                if (texture) { std::memcpy(g_block.data() + t.offset, &texture->bindless_id, sizeof(u32)); }
-            }
-            k.params = upload_frame_data(g_block.data(), g_block.size());
+            k.params = upload_block(tau::particles::detail::program(k.program).plan.block);
             return k.params;
         }
 
@@ -559,6 +574,7 @@ namespace tau::renderer::particles
             known_t& k = know(r);
             if (k.kernels == NONE) { return NONE; }
             const bool own = k.program == NONE;
+            const own_block_t* values = tau::particles::detail::block_of(s, r);
             const mat4 to_world = r.local ? r.to_world : mat4{};
             vec3 down = {0.0f, -1.0f, 0.0f};
             if (r.local) { down = transform_dir(transpose(r.to_world), down); }
@@ -566,7 +582,7 @@ namespace tau::renderer::particles
             gpu::ParticleEmitterData e = {
                 .to_world = to_mat3x4(to_world),
                 .down = len > 1e-9f ? down * (1.0f / len) : vec3{0.0f, -1.0f, 0.0f},
-                .params = params_of(k),
+                .params = values ? upload_block(values->block) : params_of(k),
                 .slots = s.pages[r.page].address + VkDeviceSize(r.first) * sizeof(gpu::Particle),
                 .particle_class = own ? k.particle_class : 0,
             };

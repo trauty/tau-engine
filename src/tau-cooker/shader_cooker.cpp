@@ -2447,6 +2447,7 @@ namespace tau::cooker::shader
                 nodes::pin_t& pin = out.outputs.emplace_back();
                 pin.member.name = nodes::RESULT;
                 pin.member.type = classify_member(result);
+                pin.type = nodes::type_of(pin.member);
                 if (pin.member.type == shader_member_type_e::UNKNOWN) { return fail("returns no number or vector"); }
                 out.returns = true;
             }
@@ -2462,8 +2463,23 @@ namespace tau::cooker::shader
 
                 if (type->getKind() == slang::TypeReflection::Kind::Struct)
                 {
-                    arg.kind = nodes::arg_e::CONTEXT;
                     arg.type = type->getName() ? type->getName() : "";
+                    const bool curve = arg.type == nodes::name_of(nodes::type_e::CURVE);
+                    if (curve || arg.type == nodes::name_of(nodes::type_e::GRADIENT))
+                    {
+                        if (inout || output)
+                        {
+                            return fail("gives a " + arg.type + ": only numbers and vectors go on");
+                        }
+                        nodes::pin_t& pin = out.inputs.emplace_back();
+                        pin.type = curve ? nodes::type_e::CURVE : nodes::type_e::GRADIENT;
+                        bool ray_alpha = false;
+                        pin.member.name = var->getName() ? var->getName() : "";
+                        read_member_attributes(var, pin.member, name + "." + pin.member.name, ray_alpha);
+                        arg.pin = static_cast<u32>(out.inputs.size() - 1);
+                        continue;
+                    }
+                    arg.kind = nodes::arg_e::CONTEXT;
                     arg.written = inout;
                     if (output) { return fail("gives a " + arg.type + ": only numbers and vectors go on"); }
                     changes = changes || (inout && arg.type != "ParticleRandom");
@@ -2476,11 +2492,12 @@ namespace tau::cooker::shader
                 if (pin.member.type == shader_member_type_e::UNKNOWN || inout)
                 {
                     return fail("has the parameter " + pin.member.name +
-                                ": an input is a float, float2 to float4, int, uint or bool");
+                                ": an input is a float, float2 to float4, int, uint, bool, Curve or Gradient");
                 }
                 if (output)
                 {
                     arg.kind = nodes::arg_e::OUTPUT;
+                    pin.type = nodes::type_of(pin.member);
                     arg.pin = static_cast<u32>(out.outputs.size());
                     out.outputs.push_back(std::move(pin));
                     continue;
@@ -2499,6 +2516,7 @@ namespace tau::cooker::shader
                 }
                 bool ray_alpha = false;
                 read_member_attributes(var, pin.member, name + "." + pin.member.name, ray_alpha);
+                pin.type = nodes::type_of(pin.member);
                 pin.initial = pin_default(var, pin.member.type);
                 arg.pin = static_cast<u32>(out.inputs.size());
                 out.inputs.push_back(std::move(pin));

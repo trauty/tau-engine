@@ -2,6 +2,7 @@
 
 #include "tau/assets/material.h"
 #include "tau/components/reflect.h"
+#include "tau/nodes/graph.h"
 #include "tau/particles/effect.h"
 #include "tau/reflection.h"
 
@@ -40,9 +41,24 @@ namespace tau::reflection
             .field<&particle_emitter_t::update>(tooltip("Its steps every frame, in this order"))
             .field<&particle_emitter_t::look>(tooltip("Its steps for how a particle is seen, in this order"));
 
+        structure<particle_child_t>(types, label("Effect"))
+            .field<&particle_child_t::id>(hidden)
+            .field<&particle_child_t::at>(hidden)
+            .field<&particle_child_t::name>()
+            .field<&particle_child_t::effect>()
+            .field<&particle_child_t::offset>(units::METRES)
+            .field<&particle_child_t::rotation>(units::DEGREES)
+            .field<&particle_child_t::scale>(min(0.001), tooltip("Of sizes, distances and speeds"))
+            .field<&particle_child_t::amount>(min(0.0), tooltip("Of its emitters' rates and bursts"))
+            .field<&particle_child_t::delay>(min(0.0), units::SECONDS, tooltip("From this effect's start to its own"))
+            .field<&particle_child_t::values>(tooltip("Its exposed values, where nothing is linked to them"));
+
         data_type<particle_effect_t>(types, icon("particles"), tooltip("Particle emitters that play together"))
+            .field<&particle_effect_t::inputs>(
+                label("Exposed Values"), tooltip("What a source, the game or an effect that plays this one may set"))
             .field<&particle_effect_t::emitters>()
-            .field<&particle_effect_t::values>(tooltip("Nodes that give values to the steps"))
+            .field<&particle_effect_t::effects>(tooltip("Other effects, played along"))
+            .field<&particle_effect_t::nodes>(tooltip("Nodes that give values to steps, emitters and effects"))
             .field<&particle_effect_t::links>(tooltip("From a value's output to an input"));
 
         component<particle_source_t>(types, icon("particles"),
@@ -51,6 +67,7 @@ namespace tau::reflection
             .field<&particle_source_t::playing>(
                 tooltip("Starts with Play. Set by the game to start and stop it: what lives plays out. An effect that "
                         "comes to its end turns it off"))
-            .field<&particle_source_t::amount>(min(0.0), tooltip("Of its emitters' rates and bursts"));
+            .field<&particle_source_t::amount>(min(0.0), tooltip("Of its emitters' rates and bursts"))
+            .field<&particle_source_t::values>(tooltip("The effect's exposed values set here"));
     }
 } // namespace tau::reflection

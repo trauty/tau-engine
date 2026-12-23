@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tau/asset.h"
+#include "tau/assets/data.h"
 #include "tau/defines.h"
 #include "tau/math.h"
 #include "tau/nodes/graph.h"
@@ -26,7 +27,8 @@ namespace tau
     // ([ParticleNode], tau_particle.slang); without any its material's [ParticleClass] does all three
     struct TAU_ENGINE_API particle_emitter_t
     {
-        // its own in the effect, never 0, unlike every node's too
+        // its own in the effect, never 0, unlike every node's too: links to it set rate .. duration, by values that are
+        // the same for all its particles
         u32 id = 0;
         // on the canvas
         vec2 at;
@@ -58,12 +60,39 @@ namespace tau
         bool has_steps() const { return !spawn.empty() || !update.empty() || !look.empty(); }
     };
 
+    struct particle_effect_t;
+
+    // another effect played along
+    struct TAU_ENGINE_API particle_child_t
+    {
+        // as an emitter's: links to it set the effect's exposed values by their names
+        u32 id = 0;
+        vec2 at;
+        std::string name;
+        data_ref_t<particle_effect_t> effect;
+        // its place in this one's
+        vec3 offset;
+        // degrees
+        vec3 rotation;
+        // of sizes, distances and speeds
+        f32 scale = 1.0f;
+        // of its emitters' rates and bursts
+        f32 amount = 1.0f;
+        // seconds from this one's start
+        f32 delay = 0.0f;
+        // its exposed values, where nothing is linked to them
+        std::vector<nodes::value_t> values;
+    };
+
     // emitters that play together: a data asset, played by a particle_source_t or particles::burst
     struct TAU_ENGINE_API particle_effect_t
     {
+        // the exposed values: a source, a burst or an effect around it sets them by name
+        std::vector<nodes::input_t> inputs;
         std::vector<particle_emitter_t> emitters;
-        // values for the inputs of steps and of each other, whichever emitter's
-        std::vector<nodes::node_t> values;
+        std::vector<particle_child_t> effects;
+        // values for the inputs of steps, emitters, effects and of each other
+        std::vector<nodes::node_t> nodes;
         std::vector<nodes::link_t> links;
     };
 } // namespace tau

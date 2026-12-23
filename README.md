@@ -462,7 +462,8 @@ comes back (they hit nothing and raise no events). Two things make them:
 
 * **An effect**, a data asset (**New > Data > Particle Effect**: empty, or a copy of the engine's
   smoke, sparks or dust), lists emitters that play together. Each says how many are born a second or
-  at once, how long they live, when it starts and ends, and in steps what its particles do.
+  at once, how long they live, when it starts and ends, and in steps what its particles do. It may
+  hold other effects too.
 * **A Particle Source** (`particle_source_t`) plays an effect from its entity in Play, +Y its up.
 
 In Edit the selected sources play, and those below a selected entity: whatever their `playing`,
@@ -478,6 +479,17 @@ What only happens once needs no entity:
 
 particles::burst(world, splinters, {.at = hit.point, .up = hit.normal}); // a data_ref_t<particle_effect_t>
 ```
+
+An effect's **exposed values** are what a source, a burst or an effect around it may change, by name:
+
+```cpp
+particles::set(source, "heat", 0.7f);                                     // the particle_source_t, from the next frame on
+particles::set(source, "tint", vec4{1.0f, 0.4f, 0.1f, 1.0f});
+particles::burst(world, splinters, {.at = hit.point, .values = {{"heat", 0.7f}}});
+```
+
+The Inspector lists them on the source, each with a button back to the effect's own. When a source
+stops, the particles still alive keep the values they had.
 
 * **Light**: each particle is lit once a frame at its centre, by every light, their shadows and
   the GI, and fogged there. `Round` keeps the light's direction, so smoke is brighter towards it;
@@ -518,6 +530,38 @@ builds when the effect is saved, a fraction of a second for each emitter; until 
 effect goes on as it was. Emitters whose graphs differ in numbers only share their shaders. What is
 wrong with a graph (a missing node, a link in a circle) is logged with its emitter and node.
 
+#### Values that are the same for all particles
+
+An exposed value (in the effect's **Exposed Values**: a name, a type, what it is until it is set)
+links like a node. So do **Effect Time**, **Source Motion** (its velocity and speed), **Random per
+Effect** (another number each time it starts), and maths on any of these. They are worked out once a
+frame on the CPU:
+
+* An emitter's rate, burst, lifetime, delay, duration and interval can be linked to them too, the
+  last three as they are when the emitter starts. What differs from particle to particle can't.
+* Exposing a value, linking it in place of a number, setting it: none needs new shaders.
+* Sources that set none share the effect's values, one that does costs about 0.1 us more a frame.
+
+#### Curves and gradients
+
+A `curve_t` is a value along something by a few keys, a `gradient_t` a colour with its opacity: inputs
+of nodes (**Curve over Life**, **Gradient over Life**), exposed values, and fields of any component or
+data asset, read with `at(x)`. In the editor drag a key, double-click to add one, right-click for its
+shape or to remove it. A key is smooth (never past its neighbours' values), linear, a step, or free
+with slopes of its own. Shaders read the same keys, nothing is baked:
+
+```slang
+[ParticleNode("Forces/Lift")]
+public void lift(inout Particle p, ParticleFrame f, Curve over_life)
+{ p.velocity.y += over_life.at(particle_age(p)) * f.dt; }
+```
+
+#### Effects inside effects
+
+An effect's **Effects** play along with it, each with an offset, rotation, scale, amount and delay, and
+its exposed values set there or linked to the outer one's. An explosion can be made of the smoke and
+the sparks there are. One that would hold itself is left out and logged; 64 at most in one play.
+
 #### Nodes of one's own
 
 A node is a Slang function in any `.slang` file in `assets/`, here `forces.slang`:
@@ -539,8 +583,9 @@ public float blink(ParticleFrame f, float per_second = 2.0f)
 What it takes says where it belongs: `inout Particle` makes a step of Update, or of Spawn with an
 `inout ParticleRandom`; `inout ParticleLook` a step of Look; one that changes neither and returns
 something, or has `out` parameters, is a value. All other parameters are its inputs, with their
-defaults, `[Range]`, `[Color]`, `[Texture]`, `[Enum]` and `[Tooltip]` in the editor. Its name in a graph
-is the file's and the function's (`forces.attract`), so renaming either loses it there.
+defaults, `[Range]`, `[Color]`, `[Texture]`, `[Enum]` and `[Tooltip]` in the editor; a `Curve` or a
+`Gradient` may be one. Its name in a graph is the file's and the function's (`forces.attract`), so
+renaming either loses it there.
 `tau_particle.slang` has the whole contract, `particle_nodes.slang` the engine's nodes.
 
 #### Classes

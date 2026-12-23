@@ -74,6 +74,21 @@ namespace tau::editor::panels
 
         std::vector<slot_labels_t> g_slot_labels;
 
+        struct field_drawer_t
+        {
+            u32 type_id = 0;
+            u32 field_id = 0;
+            field_drawer_fn_t draw = nullptr;
+        };
+        std::vector<field_drawer_t> g_field_drawers;
+
+        struct type_drawer_t
+        {
+            u32 type_id = 0;
+            type_drawer_fn_t draw = nullptr;
+        };
+        std::vector<type_drawer_t> g_type_drawers;
+
         struct component_notes_t
         {
             u32 type_id = 0;
@@ -807,6 +822,11 @@ namespace tau::editor::panels
                 g_watch_lists--;
                 return changed;
             }
+            if (const auto own = std::ranges::find(g_type_drawers, type.hash, &type_drawer_t::type_id);
+                own != g_type_drawers.end())
+            {
+                return own->draw(world, label, data);
+            }
             if (type.kind == kind_e::STRUCT)
             {
                 // a partial one with nothing set starts folded
@@ -862,17 +882,17 @@ namespace tau::editor::panels
             return changed;
         }
 
-        void mark_override()
-        {
-            const ImVec2 at = ImGui::GetCursorScreenPos();
-            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(at.x - 6.0f, at.y + 1.0f),
-                                                      ImVec2(at.x - 3.0f, at.y + ImGui::GetFrameHeight() - 1.0f),
-                                                      theme::color(theme::color_e::INFO_TEXT));
-        }
-
         bool draw_one_field(tau::world_t& world, const reflection::type_t& owner_type, void* object,
                             const reflection::field_t& field)
         {
+            for (const field_drawer_t& own : g_field_drawers)
+            {
+                if (own.type_id == owner_type.hash && own.field_id == field.id)
+                {
+                    return own.draw(world, {&owner_type, object}, field);
+                }
+            }
+
             const reflection::type_t& type = *field.type;
             // an accessor's value goes through a copy, written back on a change
             reflection::value_t copy;
@@ -1160,6 +1180,19 @@ namespace tau::editor::panels
 
     void add_slot_labels(u32 type_id, u32 field_id, slot_labels_fn_t labels)
     { g_slot_labels.push_back({type_id, field_id, labels}); }
+
+    void add_field_drawer(u32 type_id, u32 field_id, field_drawer_fn_t draw)
+    { g_field_drawers.push_back({type_id, field_id, draw}); }
+
+    void add_type_drawer(u32 type_id, type_drawer_fn_t draw) { g_type_drawers.push_back({type_id, draw}); }
+
+    void mark_override()
+    {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(at.x - 6.0f, at.y + 1.0f),
+                                                  ImVec2(at.x - 3.0f, at.y + ImGui::GetFrameHeight() - 1.0f),
+                                                  theme::color(theme::color_e::INFO_TEXT));
+    }
 
     void add_component_notes(u32 type_id, notes_fn_t notes) { g_notes.push_back({type_id, notes}); }
 

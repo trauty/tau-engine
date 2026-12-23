@@ -201,6 +201,14 @@ public namespace tau_nodes
                                   [Color] float4 death = float4(1.0f, 1.0f, 1.0f, 0.0f))
     { return lerp(birth, death, particle_age(p)); }
 
+    [ParticleNode("Values/Curve over Life")]
+    [Tooltip("The curve's value, from its birth at 0 to its death at 1")]
+    public float curve_over_life(Particle p, Curve curve) { return curve.at(particle_age(p)); }
+
+    [ParticleNode("Values/Gradient over Life")]
+    [Tooltip("The gradient's colour, from its birth at 0 to its death at 1")]
+    public float4 gradient_over_life(Particle p, Gradient gradient) { return gradient.at(particle_age(p)); }
+
     [ParticleNode("Values/Random")]
     [Tooltip("A number between the two, each particle its own for life")]
     public float random_number(Particle p, [Salt] uint salt, float least, float most = 1.0f)

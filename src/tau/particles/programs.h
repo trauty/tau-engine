@@ -6,7 +6,6 @@
 #include "tau/rhi/pipelines.h"
 
 #include <string>
-#include <vector>
 
 namespace tau { struct particle_effect_t; }
 
@@ -23,27 +22,31 @@ namespace tau::particles::detail
         u32 version = 0;
         u32 library = 0;
 
-        // what runs, 0: nothing yet
-        u64 hash = 0;
+        // what runs, hash 0: nothing yet; made: another number for each plan of any program
+        plan_t plan;
+        u32 made = 0;
         renderer::pipelines::pipeline_h update;
         renderer::pipelines::pipeline_h look;
-        std::vector<u8> params;
-        std::vector<compiled_t::texture_ref_t> textures;
 
-        // waits for its kernels, 0: none does; pipelines::version() as they were last looked for
-        u64 next_hash = 0;
+        // waits for its kernels, hash 0: none does; pipelines::version() as they were last looked for
+        plan_t next;
         u64 looked = 0;
-        std::vector<u8> next_params;
-        std::vector<compiled_t::texture_ref_t> next_textures;
         // the issues last logged
         std::string said;
 
-        bool playable() const { return hash != 0; }
+        bool playable() const { return plan.hash != 0; }
     };
 
     // the program of an emitter with steps, brought up to date; last: the one this returned before, NONE at first. It
     // stays until clear_programs, whatever becomes of the effect
     u32 update_program(asset_handle_t asset, u32 version, const particle_effect_t& effect, u32 emitter, u32 last);
     const program_t& program(u32 index);
+
+    // the same of what an effect gives one it plays
+    u32 update_child(asset_handle_t asset, u32 version, const particle_effect_t& effect, u32 child, u32 last);
+    const child_plan_t& child(u32 index);
+    // it is left out: a circle, too many. Logged once for a version of the effect
+    void report_child(u32 index, const particle_effect_t& effect, u32 child, std::string why);
+
     void clear_programs();
 } // namespace tau::particles::detail

@@ -2,7 +2,10 @@
 
 #include "tau/assets/data.h"
 #include "tau/defines.h"
+#include "tau/nodes/graph.h"
 #include "tau/particles/effect.h"
+
+#include <vector>
 
 namespace tau
 {
@@ -16,5 +19,7 @@ namespace tau
         bool playing = true;
         // of its emitters' rates and bursts
         f32 amount = 1.0f;
+        // the effect's exposed values set here, by name (particles::set)
+        std::vector<nodes::value_t> values;
     };
 } // namespace tau
