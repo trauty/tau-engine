@@ -26,6 +26,9 @@ namespace tau::editor::asset_watch
     // .meta changed, or a new source: cooked and reloaded
     void cook_edited(std::span<const std::filesystem::path> sources);
 
+    // the graphs of the particle effects as they are in the editor, saved or not (every cook takes them along)
+    void cook_graphs();
+
     // on the caller: the running cook's process, then everything queued; blocks the UI
     void flush();
     // on the caller, for a new asset needed right away: waits for the running cook's process (its reloads come at the

@@ -30,14 +30,14 @@ namespace tau::editor::data_edit
         void (*draw_inspector)(world_t& world, editor_context_t& ctx, asset_handle_t handle) = nullptr;
         // an edited value before it goes into the asset, to put right what an edit of single fields leaves
         void (*before_store)(void* value) = nullptr;
-        // what is wrong with a value, shown above its fields
-        std::vector<std::string> (*notes)(asset_handle_t handle, const void* value) = nullptr;
     };
     void add(const type_editor_t& editor);
 
     // a loaded asset's value to edit in place, then store(); the same one until the asset changes elsewhere (undo, a
     // reload), a frame that does not ask for it or its types go. Empty: not loaded, of no known type
     reflection::ref_t value_of(asset_handle_t handle);
+    // what its source would hold if it were saved now; empty: not loaded
+    std::string text_of(asset_handle_t handle);
     // the value into the asset; its undo step is the caller's (history::watch before and edited after, or begin / end)
     void store(asset_handle_t handle);
 

@@ -51,18 +51,6 @@ namespace tau::editor::panels
 {
     namespace
     {
-        i32 string_resize_cb(ImGuiInputTextCallbackData* data)
-        {
-            if (data->EventFlag == ImGuiInputTextFlags_CallbackResize)
-            {
-                std::string* str = static_cast<std::string*>(data->UserData);
-                str->resize(data->BufTextLen);
-                data->Buf = str->data();
-            }
-
-            return 0;
-        }
-
         using reflection::kind_e;
 
         struct slot_labels_t
@@ -849,17 +837,7 @@ namespace tau::editor::panels
             }
             else if (type.kind == kind_e::STRING)
             {
-                std::string& target = *static_cast<std::string*>(data);
-                std::string str = target;
-                if (str.capacity() < 32) { str.reserve(32); }
-
-                const std::string id = widgets::label_column(label);
-                if (ImGui::InputText(id.c_str(), str.data(), str.capacity() + 1, ImGuiInputTextFlags_CallbackResize,
-                                     string_resize_cb, &str))
-                {
-                    target = std::string(str.data());
-                    changed = true;
-                }
+                changed = widgets::text_edit(label, *static_cast<std::string*>(data));
             }
             else if (type.kind == kind_e::ENTITY)
             {

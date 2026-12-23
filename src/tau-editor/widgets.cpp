@@ -36,6 +36,8 @@ namespace tau::editor::widgets
         f32 g_value_x = 0.0f;
         std::string g_cut_label;
         i32 g_cut_frame = -1;
+        // push_row_end's
+        f32 g_row_end = 0.0f;
     } // namespace
 
     void push_button_colors(button_e kind)
@@ -264,6 +266,23 @@ namespace tau::editor::widgets
         return clicked;
     }
 
+    void push_row_end(f32 width)
+    {
+        IM_ASSERT(g_row_end == 0.0f);
+        ImGuiWindow* window = ImGui::GetCurrentWindow();
+        window->WorkRect.Max.x -= width;
+        window->ContentRegionRect.Max.x -= width;
+        g_row_end = width;
+    }
+
+    void pop_row_end()
+    {
+        ImGuiWindow* window = ImGui::GetCurrentWindow();
+        window->WorkRect.Max.x += g_row_end;
+        window->ContentRegionRect.Max.x += g_row_end;
+        g_row_end = 0.0f;
+    }
+
     std::string label_column(const char* label)
     {
         const char* end = ImGui::FindRenderedTextEnd(label);
@@ -273,7 +292,7 @@ namespace tau::editor::widgets
         const f32 left = window->WorkRect.Min.x;
         const f32 right = window->WorkRect.Max.x;
         const f32 em = ImGui::GetFontSize();
-        const f32 column = std::min((right - left) * theme::label_share(), theme::LABEL_MAX_EM * em);
+        const f32 column = std::min((right + g_row_end - left) * theme::label_share(), theme::LABEL_MAX_EM * em);
         const ImVec2 pos = ImGui::GetCursorScreenPos();
         const f32 value_x = std::round(std::max(left + column, pos.x + style.ItemInnerSpacing.x));
         const f32 label_right = value_x - style.ItemInnerSpacing.x;
@@ -305,6 +324,29 @@ namespace tau::editor::widgets
     }
 
     f32 value_column_x() { return g_value_x; }
+
+    bool text_edit(const char* label, std::string& text, u32 lines)
+    {
+        const auto resize = [](ImGuiInputTextCallbackData* data)
+        {
+            std::string& to = *static_cast<std::string*>(data->UserData);
+            to.resize(static_cast<size_t>(data->BufTextLen));
+            data->Buf = to.data();
+            return 0;
+        };
+        std::string now = text;
+        if (now.capacity() < 32) { now.reserve(32); }
+        const std::string id = label_column(label);
+        constexpr ImGuiInputTextFlags FLAGS = ImGuiInputTextFlags_CallbackResize;
+        const f32 height =
+            static_cast<f32>(lines) * ImGui::GetTextLineHeight() + 2.0f * ImGui::GetStyle().FramePadding.y;
+        const bool changed =
+            lines > 1 ? ImGui::InputTextMultiline(id.c_str(), now.data(), now.capacity() + 1, {-FLT_MIN, height},
+                                                  FLAGS | ImGuiInputTextFlags_WordWrap, resize, &now)
+                      : ImGui::InputText(id.c_str(), now.data(), now.capacity() + 1, FLAGS, resize, &now);
+        if (changed) { text = now.c_str(); }
+        return changed;
+    }
 
     void warning(const std::string& text)
     {

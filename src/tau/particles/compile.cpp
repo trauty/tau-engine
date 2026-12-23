@@ -567,6 +567,7 @@ namespace tau::particles::detail
                 for (const node_t& node : effect.nodes) { take(node.id); }
                 for (const particle_child_t& c : effect.effects) { take(c.id); }
                 for (const nodes::input_t& i : effect.inputs) { take(i.id); }
+                for (const nodes::group_t& g : effect.groups) { take(g.id); }
                 if (effect.inputs.size() > MAX_INPUTS)
                 {
                     issue(effect.inputs[MAX_INPUTS].id, fmt::format("More than {} exposed values", MAX_INPUTS));
@@ -808,6 +809,7 @@ namespace tau::particles::detail
         add(effect.nodes);
         for (particle_child_t& c : effect.effects) { ids.push_back(&c.id); }
         for (nodes::input_t& i : effect.inputs) { ids.push_back(&i.id); }
+        for (nodes::group_t& g : effect.groups) { ids.push_back(&g.id); }
 
         u32 last = 0;
         for (const u32* id : ids) { last = std::max(last, *id); }
@@ -817,6 +819,23 @@ namespace tau::particles::detail
             if (*id == 0 || taken.contains(*id)) { *id = ++last; }
             taken.insert(*id);
         }
+    }
+
+    const node_t* node_of(const particle_effect_t& effect, u32 id)
+    {
+        const auto in = [id](const std::vector<node_t>& list)
+        {
+            const auto it = std::ranges::find(list, id, &node_t::id);
+            return it != list.end() ? &*it : nullptr;
+        };
+        for (const particle_emitter_t& e : effect.emitters)
+        {
+            for (const list_t& l : LISTS)
+            {
+                if (const node_t* node = in(e.*l.steps)) { return node; }
+            }
+        }
+        return in(effect.nodes);
     }
 
     std::string place_of(const particle_effect_t& effect, u32 id, const nodes::library_t& library)
@@ -859,6 +878,10 @@ namespace tau::particles::detail
         for (size_t i = 0; i < effect.inputs.size(); i++)
         {
             if (effect.inputs[i].id == id) { return "Exposed Values > " + name(effect.inputs[i].name, "Input", i); }
+        }
+        for (size_t i = 0; i < effect.groups.size(); i++)
+        {
+            if (effect.groups[i].id == id) { return name(effect.groups[i].name, "Group", i); }
         }
         return {};
     }

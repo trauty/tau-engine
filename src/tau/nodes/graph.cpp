@@ -41,6 +41,22 @@ namespace tau::nodes
         return it != values.end() ? &*it : nullptr;
     }
 
+    const value_t* find(const std::vector<value_t>& values, const input_t& input)
+    {
+        const value_t* found = find(values, input.name);
+        for (size_t i = 0; !found && i < input.former.size(); i++) { found = find(values, input.former[i]); }
+        return found;
+    }
+
+    const input_t* input_of(std::span<const input_t> inputs, std::string_view name)
+    {
+        const auto now = std::ranges::find(inputs, name, &input_t::name);
+        if (now != inputs.end()) { return &*now; }
+        const auto once = std::ranges::find_if(inputs, [name](const input_t& i)
+                                               { return std::ranges::find(i.former, name) != i.former.end(); });
+        return once != inputs.end() ? &*once : nullptr;
+    }
+
     void set(std::vector<value_t>& values, value_t value)
     {
         const auto it = std::ranges::find(values, value.input, &value_t::input);
@@ -87,10 +103,17 @@ namespace tau::reflection
             .field<&nodes::link_t::output>()
             .field<&nodes::link_t::to>()
             .field<&nodes::link_t::input>();
+        structure<nodes::group_t>(types, label("Group"))
+            .field<&nodes::group_t::id>(hidden)
+            .field<&nodes::group_t::name>()
+            .field<&nodes::group_t::comment>()
+            .field<&nodes::group_t::tint>(label("Colour"))
+            .field<&nodes::group_t::nodes>(hidden);
         structure<nodes::input_t>(types, label("Exposed Value"))
             .field<&nodes::input_t::id>(read_only)
             .field<&nodes::input_t::at>(hidden)
             .field<&nodes::input_t::name>(tooltip("What sources and the game know it by"))
+            .field<&nodes::input_t::former>(hidden)
             .field<&nodes::input_t::tooltip>()
             .field<&nodes::input_t::type>()
             .field<&nodes::input_t::number>(visible_if<&has_numbers>, tooltip("Until a source sets it"))

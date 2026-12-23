@@ -6,6 +6,7 @@
 #include "tau/particles/effect.h"
 
 #include <filesystem>
+#include <functional>
 #include <span>
 #include <string>
 #include <vector>
@@ -22,6 +23,8 @@ namespace tau::cooker::graphs
         std::string vfs_path;
         // among the run's named sources
         bool named = false;
+        // from cook_env_t::unsaved: the editor shows what is wrong with it
+        bool unsaved = false;
         particle_effect_t effect;
     };
 
@@ -85,13 +88,19 @@ namespace tau::cooker::graphs
         std::string effect;
         u32 node = 0;
         std::string text;
+        // the code's that did not compile
+        u64 code = 0;
 
         bool operator==(const issue_t&) const = default;
     };
     // of a kernels' source that did not compile, for each emitter it is of
-    std::vector<issue_t> issues_of(const graphs_t& graphs, const code_t& code, const std::string& diagnostics);
-    // the shader of Pixel did not: the emitters at fault leave it, or go back to what is kept of them; cooked: what the
-    // last one that did has. Empty: none is
-    std::vector<issue_t> drop_failed(const cook_env_t& env, graphs_t& graphs, const std::string& diagnostics,
-                                     std::span<const u64> cooked);
+    std::vector<issue_t> issues_of(const graphs_t& graphs, const nodes::library_t& library, const code_t& code,
+                                   const std::string& diagnostics);
+
+    // compiles sources on their own: what the compiler has against each, empty: nothing
+    using compile_fn_t = std::function<std::vector<std::string>(std::span<const std::string> sources)>;
+    // the shader of Pixel did not: the emitters at fault leave it, or go back to what is kept of them. Where the
+    // compiler does not say whose fault it is, each is compiled alone
+    std::vector<issue_t> drop_failed(const cook_env_t& env, const nodes::library_t& library, graphs_t& graphs,
+                                     const std::string& diagnostics, const compile_fn_t& compile);
 } // namespace tau::cooker::graphs

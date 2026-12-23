@@ -98,6 +98,9 @@ namespace tau::editor::commands
         // all while none is selected
         FRAME_NODES,
         ARRANGE_NODES,
+        // a frame around them
+        GROUP_NODES,
+        UNGROUP_NODES,
 
         // value: the debug view
         DEBUG_VIEW,

@@ -146,19 +146,24 @@ namespace tau::editor::data_edit
             return true;
         }
 
+        std::string file_text(const held_t& held, asset_guid_t guid)
+        {
+            const nlohmann::json out = {
+                {"guid",   assets::guid_text(guid)},
+                {"type",   held.type_name         },
+                {"fields", held.fields            },
+            };
+            return out.dump(4) + '\n';
+        }
+
         bool write(asset_handle_t handle, fs::path& out_source)
         {
             const held_t* held = held_of(handle);
             const fs::path target = held ? asset_files::source_for_writing(handle) : fs::path{};
             if (target.empty()) { return false; }
 
-            const nlohmann::json out = {
-                {"guid",   assets::guid_text(asset_sources::guid_for_writing(target.string()))},
-                {"type",   held->type_name                                                    },
-                {"fields", held->fields                                                       },
-            };
-
-            if (!os::write_file_atomic(target, out.dump(4) + '\n')) { return false; }
+            const std::string text = file_text(*held, asset_sources::guid_for_writing(target.string()));
+            if (!os::write_file_atomic(target, text)) { return false; }
             out_source = target;
             return true;
         }
@@ -239,11 +244,6 @@ namespace tau::editor::data_edit
             if (held == nullptr) { return; }
 
             const reflection::ref_t object = value_of(handle);
-            if (const type_editor_t* editor = editor_of(asset->type_hash); editor && editor->notes && object.data)
-            {
-                for (const std::string& line : editor->notes(handle, object.data)) { widgets::warning(line); }
-            }
-
             const history::target_t target = history::asset_target(get_type_id<data_asset_t>(), handle);
             history::watch(world, target);
 
@@ -310,6 +310,12 @@ namespace tau::editor::data_edit
             shown.version = asset->version;
         }
         return shown.value.ref();
+    }
+
+    std::string text_of(asset_handle_t handle)
+    {
+        const held_t* held = held_of(handle);
+        return held ? file_text(*held, handle.guid) : std::string();
     }
 
     void store(asset_handle_t handle)

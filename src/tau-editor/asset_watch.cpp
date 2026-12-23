@@ -101,6 +101,8 @@ namespace tau::editor::asset_watch
             std::string open_scene; // as a vfs name
             // a shader is gone: it may have been a material class, a full cook rescans the list
             bool full_cook = false;
+            // unsaved effects need code
+            bool graphs = false;
 
             // the one cook of this editor: every create, save and outside edit goes through it
             std::future<cook_outcome_t> cook;
@@ -211,10 +213,12 @@ namespace tau::editor::asset_watch
 
         // runs off the main thread: engine edits first, into the editor's own engine tree
         // then the project, given the engine files too so only assets that read them are recooked
-        // full: the whole project instead of the named files (they are part of it)
+        // full: the whole project instead of the named files (they are part of it); graphs: with no files too
         cook_outcome_t cook_batch(std::vector<fs::path> game_files, std::vector<fs::path> engine_files,
                                   std::unordered_set<std::string> saved, std::vector<std::string> reload_always,
-                                  bool full, std::shared_ptr<tau::os::process_cancel_t> cancel)
+                                  bool full, bool graphs, bool engine_graphs,
+                                  std::vector<asset_cook::unsaved_t> unsaved,
+                                  std::shared_ptr<tau::os::process_cancel_t> cancel)
         {
             cook_outcome_t outcome;
             outcome.saved = std::move(saved);
@@ -242,11 +246,14 @@ namespace tau::editor::asset_watch
                 outcome.locations.insert(outcome.locations.end(), report.locations.begin(), report.locations.end());
             };
 
-            if (!engine_files.empty())
+            if (!engine_files.empty() || engine_graphs)
             {
                 asset_cook::cook_report_t report;
                 std::string err;
-                if (!asset_cook::cook_engine_assets(engine_files, err, &report, cancel.get())) { note_error(err); }
+                if (!asset_cook::cook_engine_assets(engine_files, err, &report, cancel.get(), unsaved))
+                {
+                    note_error(err);
+                }
                 take(report, tau::vfs::ENGINE_NS);
             }
 
@@ -259,17 +266,17 @@ namespace tau::editor::asset_watch
             {
                 asset_cook::cook_report_t report;
                 std::string err;
-                if (!asset_cook::cook_project(asset_cook::project_file(), err, cancel.get(), &report))
+                if (!asset_cook::cook_project(asset_cook::project_file(), err, cancel.get(), &report, unsaved))
                 {
                     note_error(err);
                 }
                 take(report, tau::vfs::GAME_NS);
             }
-            else if (!project_batch.empty())
+            else if (!project_batch.empty() || graphs)
             {
                 asset_cook::cook_report_t report;
                 std::string err;
-                if (!asset_cook::cook_assets(project_batch, err, &report, cancel.get())) { note_error(err); }
+                if (!asset_cook::cook_assets(project_batch, err, &report, cancel.get(), unsaved)) { note_error(err); }
                 take(report, tau::vfs::GAME_NS);
             }
 
@@ -454,11 +461,12 @@ namespace tau::editor::asset_watch
         // blocks the caller: cook_now, and saves while no project is watched
         void cook_on_caller(std::vector<fs::path> files)
         {
+            if (files.empty()) { return; }
             asset_files::write_pending_map(true);
 
             asset_cook::cook_report_t report;
             std::string err;
-            if (!asset_cook::cook_assets(files, err, &report))
+            if (!asset_cook::cook_assets(files, err, &report, nullptr, particle_edit::unsaved()))
             {
                 TAU_LOG_ERROR("ASSET_WATCH", "Could not cook: {}", err);
             }
@@ -512,7 +520,16 @@ namespace tau::editor::asset_watch
             g_state.saved.clear();
 
             const bool full = std::exchange(g_state.full_cook, false);
-            if (game_files.empty() && engine_files.empty() && !full) { return; }
+            const bool graphs = std::exchange(g_state.graphs, false);
+            if (game_files.empty() && engine_files.empty() && !full && !graphs) { return; }
+
+            std::vector<asset_cook::unsaved_t> unsaved = particle_edit::unsaved();
+            const bool engine_graphs = graphs && std::ranges::any_of(unsaved,
+                                                                     [](const asset_cook::unsaved_t& u)
+                                                                     {
+                                                                         const root_t* root = root_for(u.source);
+                                                                         return root && root->is_engine;
+                                                                     });
 
             for (const std::vector<fs::path>* files : {&game_files, &engine_files})
             {
@@ -521,7 +538,8 @@ namespace tau::editor::asset_watch
 
             g_state.cook_cancel = std::make_shared<tau::os::process_cancel_t>();
             g_state.cook = std::async(std::launch::async, &cook_batch, std::move(game_files), std::move(engine_files),
-                                      std::move(saved), std::move(reload_always), full, g_state.cook_cancel);
+                                      std::move(saved), std::move(reload_always), full, graphs, engine_graphs,
+                                      std::move(unsaved), g_state.cook_cancel);
             if (wait) { finish_cook(); }
         }
     } // namespace
@@ -569,6 +587,8 @@ namespace tau::editor::asset_watch
             }
         }
     }
+
+    void cook_graphs() { g_state.graphs = g_state.running; }
 
     void flush()
     {

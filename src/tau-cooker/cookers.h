@@ -33,6 +33,8 @@ namespace tau::cooker
         std::unordered_map<std::string, scanned_class_t> class_names;
         // the class structs in id order: what generic entries are specialised for
         std::vector<std::string> class_order;
+        // particle effects edited in the editor and not saved, by source: their graphs are read from here
+        std::unordered_map<std::string, nlohmann::json> unsaved;
     };
 
     struct cook_result_t

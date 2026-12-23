@@ -96,6 +96,8 @@ namespace tau::particles
             return it != g_set.pixels.end() ? static_cast<u32>(it - g_set.pixels.begin()) : NO_PLACE;
         }
 
+        bool is_cooked(u64 pixel) { return std::ranges::find(g_cooked.set.pixels, pixel) != g_cooked.set.pixels.end(); }
+
         const pixel_pipelines_t& pixel_pipelines() { return g_pipelines; }
 
         void clear_pixels()

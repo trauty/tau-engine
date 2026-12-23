@@ -37,6 +37,8 @@ namespace tau::particles::detail
     // in the shader that draws, NONE: not (yet)
     inline constexpr u32 NO_PLACE = UINT32_MAX;
     u32 pixel_place(u64 pixel);
+    // in the set that was read last: it draws, or will
+    TAU_ENGINE_API bool is_cooked(u64 pixel);
 
     struct pixel_pipelines_t
     {

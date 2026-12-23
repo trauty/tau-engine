@@ -124,6 +124,13 @@ namespace tau::particles::detail
         return index;
     }
 
+    bool has_kernels(u64 hash)
+    {
+        pipelines::pipeline_h update;
+        pipelines::pipeline_h look;
+        return find_kernels(hash, update, look);
+    }
+
     const program_t& program(u32 index) { return g_programs[index]; }
 
     u32 update_child(asset_handle_t asset, u32 version, const particle_effect_t& effect, u32 child, u32 last)

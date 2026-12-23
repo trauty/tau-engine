@@ -5,6 +5,7 @@
 #include "tau/nodes/program.h"
 
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -15,8 +16,8 @@ namespace tau
     struct particle_effect_t;
 } // namespace tau
 
-// particle effects in Edit: the selected sources and those below selected entities play, on repeat; what is wrong with
-// an effect's graphs is above its fields
+// particle effects in Edit: the selected sources, those below selected entities and those of the open graph play, on
+// repeat; what is wrong with an effect's graphs; a changed graph's code is built while the effect is not saved yet
 namespace tau::editor::particle_edit
 {
     void init(editor_context_t& ctx);
@@ -27,6 +28,13 @@ namespace tau::editor::particle_edit
     std::vector<nodes::issue_t> issues_of(const particle_effect_t& effect);
     // with what the last cooks had against it, kept while it stays as it is
     const std::vector<nodes::issue_t>& check(asset_handle_t handle, const particle_effect_t& effect);
+    // the same, a line each with the node's place
+    std::vector<std::string> notes(asset_handle_t handle, const particle_effect_t& effect);
+
+    // the code of a changed graph is not there yet: a cook will bring it, or has something against it
+    bool is_building();
+    // the effects with unsaved edits, for a cook
+    std::vector<asset_cook::unsaved_t> unsaved();
 
     // what the compiler had against the graphs of a tree, in place of what it had before
     void cooked(std::string_view name_space, std::span<const asset_cook::graph_issue_t> issues);

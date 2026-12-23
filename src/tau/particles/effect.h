@@ -91,5 +91,7 @@ namespace tau
         // values for the inputs of steps, emitters, effects and of each other
         std::vector<nodes::node_t> nodes;
         std::vector<nodes::link_t> links;
+        // of emitters, effects, nodes and exposed values
+        std::vector<nodes::group_t> groups;
     };
 } // namespace tau

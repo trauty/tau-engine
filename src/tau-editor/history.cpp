@@ -665,7 +665,8 @@ namespace tau::editor::history
     {
         for (const held_t& h : held)
         {
-            if (h.state.empty()) { continue; }
+            // nothing took it back: no new version of what is being edited
+            if (h.state.empty() || capture(world, h.target) == h.state) { continue; }
 
             apply(world,
                   {

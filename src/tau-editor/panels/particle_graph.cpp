@@ -28,6 +28,7 @@
 #include <functional>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -82,6 +83,8 @@ namespace tau::editor::panels
             vec2 menu_at;
             // the pointer in the graph while it is over the canvas
             std::optional<vec2> pointer;
+            // the Inspector goes to what is selected
+            bool inspect = false;
         };
         state_t g;
 
@@ -159,6 +162,7 @@ namespace tau::editor::panels
                 if (effect_edit::find(id).kind != kind_e::STEP) { g.view.raise(id); }
             }
             g.view.selected = std::move(ids);
+            g.inspect = true;
         }
 
         void add(world_t& world, const choice_t& c)
@@ -173,6 +177,7 @@ namespace tau::editor::panels
             case kind_e::INPUT:
                 id = g.end ? effect_edit::expose(world, *g.end, g.at) : effect_edit::add_input(world, c.input, g.at);
                 break;
+            case kind_e::GROUP:
             case kind_e::NONE: break;
             }
             if (id != 0) { show_new({id}); }
@@ -225,7 +230,7 @@ namespace tau::editor::panels
                 const auto draw = [&]
                 {
                     ImGui::BeginGroup();
-                    const bool changed = node_edit::draw_value(world, p, node);
+                    const bool changed = node_edit::draw_value(world, p, node, true);
                     ImGui::EndGroup();
                     const bool plot = p.type == type_e::CURVE || p.type == type_e::GRADIENT;
                     if (!plot && !p.member.tooltip.empty()) { widgets::field_tooltip(p.member.tooltip.c_str()); }
@@ -341,7 +346,7 @@ namespace tau::editor::panels
             const particle_effect_t* played = data::get(c.effect);
             for (const nodes::input_t& input : played ? std::span(played->inputs) : std::span<const nodes::input_t>())
             {
-                const nodes::value_t* set = nodes::find(c.values, input.name);
+                const nodes::value_t* set = nodes::find(c.values, input);
                 if (set && !set->set.has(nodes::field_of(input.type))) { set = nullptr; }
                 const auto draw = [&]
                 {
@@ -425,6 +430,19 @@ namespace tau::editor::panels
             canvas::end_node();
         }
 
+        void draw_groups()
+        {
+            for (const nodes::group_t& group : effect().groups)
+            {
+                const std::string label = effect_edit::label_of(group.id);
+                canvas::group(group.id, {.label = label,
+                                         .name = &group.name,
+                                         .comment = group.comment,
+                                         .color = node_edit::color_of(group.tint),
+                                         .nodes = group.nodes});
+            }
+        }
+
         void draw_nodes(world_t& world)
         {
             struct drawn_t
@@ -454,6 +472,7 @@ namespace tau::editor::panels
                 case kind_e::NODE: draw_value_node(world, e.nodes[n.index]); break;
                 case kind_e::INPUT: draw_exposed(world, e.inputs[n.index]); break;
                 case kind_e::STEP:
+                case kind_e::GROUP:
                 case kind_e::NONE: break;
                 }
             }
@@ -469,7 +488,8 @@ namespace tau::editor::panels
         {
             if (e.moved)
             {
-                g.after = [by = *e.moved](world_t& world) { effect_edit::move(world, g.view.selected, by); };
+                g.after = [by = *e.moved, into = e.into](world_t& world)
+                { effect_edit::move(world, g.view.selected, by, into); };
             }
             if (e.linked || e.unlinked)
             {
@@ -488,6 +508,7 @@ namespace tau::editor::panels
                 g.after = [id = e.node, name = *e.renamed](world_t& world) { effect_edit::rename(world, id, name); };
             }
             if (e.loose) { search_values(e.at, e.loose); }
+            g.inspect = g.inspect || e.picked;
             if (e.menu)
             {
                 g.open_menu = true;
@@ -570,6 +591,12 @@ namespace tau::editor::panels
                 {
                     commands::menu_item(ctx, command_e::RENAME_NODE);
                 }
+                if (f.kind != kind_e::GROUP) { commands::menu_item(ctx, command_e::GROUP_NODES); }
+                if (effect_edit::is_grouped(f.kind == kind_e::STEP ? 0 : g.menu_node))
+                {
+                    commands::menu_item(ctx, command_e::UNGROUP_NODES);
+                }
+                ImGui::Separator();
                 commands::menu_item(ctx, command_e::DUPLICATE_NODES);
                 commands::menu_item(ctx, command_e::CUT_NODES);
                 commands::menu_item(ctx, command_e::COPY_NODES);
@@ -588,6 +615,27 @@ namespace tau::editor::panels
             return g.pointer.value_or(vec2{g.view.corner.x + 160.0f, g.view.corner.y + 120.0f});
         }
 
+        void draw_problems()
+        {
+            const std::vector<nodes::issue_t>& issues = particle_edit::check(effect_edit::effect(), effect());
+            if (issues.empty()) { return; }
+            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Text, theme::color_vec(theme::color_e::WARNING_TEXT));
+            const std::string label = std::to_string(issues.size()) + (issues.size() == 1 ? " problem" : " problems");
+            if (ImGui::Button(icons::label("console.warning", label).c_str())) { show_node(issues.front().node); }
+            ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered())
+            {
+                std::string text;
+                for (const nodes::issue_t& i : issues)
+                {
+                    const std::string place = particles::detail::place_of(effect(), i.node, nodes::library());
+                    text += (text.empty() ? "" : "\n") + (place.empty() ? i.text : place + ": " + i.text);
+                }
+                ImGui::SetTooltip("%s", text.c_str());
+            }
+        }
+
         void draw_bar(const editor_context_t& ctx)
         {
             using commands::command_e;
@@ -602,26 +650,13 @@ namespace tau::editor::panels
             ImGui::AlignTextToFramePadding();
             ImGui::TextDisabled("%s", percent.c_str());
 
-            const std::vector<nodes::issue_t>& issues = particle_edit::check(effect_edit::effect(), effect());
-            if (issues.empty()) { return; }
-            ImGui::SameLine();
-            ImGui::PushStyleColor(ImGuiCol_Text, theme::color_vec(theme::color_e::WARNING_TEXT));
-            const std::string label = std::to_string(issues.size()) + (issues.size() == 1 ? " problem" : " problems");
-            if (ImGui::Button(icons::label("console.warning", label).c_str()))
+            draw_problems();
+            if (particle_edit::is_building())
             {
-                g.view.select(issues.front().node);
-                g.view.show_selected();
-            }
-            ImGui::PopStyleColor();
-            if (ImGui::IsItemHovered())
-            {
-                std::string text;
-                for (const nodes::issue_t& i : issues)
-                {
-                    const std::string place = particles::detail::place_of(effect(), i.node, nodes::library());
-                    text += (text.empty() ? "" : "\n") + (place.empty() ? i.text : place + ": " + i.text);
-                }
-                ImGui::SetTooltip("%s", text.c_str());
+                ImGui::SameLine();
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextDisabled("Building ...");
+                if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Until then it plays as it last did"); }
             }
         }
 
@@ -651,6 +686,7 @@ namespace tau::editor::panels
             canvas::begin(g.view, "##canvas");
             g.pointer.reset();
             if (ImGui::IsWindowHovered()) { g.pointer = canvas::to_graph(ImGui::GetMousePos()); }
+            draw_groups();
             draw_nodes(world);
             take_events(canvas::end());
             draw_menu(ctx);
@@ -735,8 +771,12 @@ namespace tau::editor::panels
                         g.view.clear_selection();
                         for (const auto& [id, rect] : g.view.rects)
                         {
-                            if (!rect.part) { g.view.selected.push_back(id); }
+                            const bool node = rect.kind == canvas::canvas_t::rect_e::NODE;
+                            if (node) { g.view.selected.push_back(id); }
                         }
+                        if (!effect_edit::sync()) { return; }
+                        for (const nodes::group_t& group : effect().groups) { g.view.selected.push_back(group.id); }
+                        g.inspect = true;
                     });
         set_command(command_e::RENAME_NODE, "rename_node", "Rename", nullptr, {ImGuiKey_F2}, SOME,
                     [](world_t&, editor_context_t&, const request_t&)
@@ -757,6 +797,25 @@ namespace tau::editor::panels
                         g.view.reset();
                         g.view.selected = selected;
                     });
+        set_command(command_e::GROUP_NODES, "group_nodes", "Group", nullptr, {ImGuiMod_Ctrl | ImGuiKey_G}, SOME,
+                    [](world_t& world, editor_context_t&, const request_t&)
+                    {
+                        if (!effect_edit::sync()) { return; }
+                        const u32 id = effect_edit::group(world, g.view.selected);
+                        if (id == 0) { return; }
+                        std::vector<u32> ids = effect().groups.back().nodes;
+                        ids.push_back(id);
+                        show_new(std::move(ids));
+                        g.view.rename(id, "");
+                    });
+        set_command(
+            command_e::UNGROUP_NODES, "ungroup_nodes", "Ungroup", nullptr,
+            {ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_G}, [](const editor_context_t&)
+            { return shown() && std::ranges::any_of(g.view.selected, &effect_edit::is_grouped); },
+            [](world_t& world, editor_context_t&, const request_t&)
+            {
+                if (effect_edit::sync()) { effect_edit::ungroup(world, g.view.selected); }
+            });
         set_command(command_e::DESELECT_NODES, "deselect_nodes", "Deselect", nullptr, {ImGuiKey_Escape}, OPEN,
                     [](world_t&, editor_context_t&, const request_t&)
                     {
@@ -795,6 +854,20 @@ namespace tau::editor::panels
             const auto after = std::exchange(g.after, nullptr);
             if (effect_edit::sync()) { after(world); }
         }
+        if (std::exchange(g.inspect, false) && handle.is_valid())
+        {
+            ctx.selection.clear();
+            ctx.inspected_asset = assets::path_of(handle);
+        }
         if (!open) { effect_edit::close(); }
+    }
+
+    std::span<const u32> selected_nodes() { return g.view.selected; }
+
+    void show_node(u32 id)
+    {
+        g.view.select(id);
+        g.view.show_selected();
+        g.inspect = true;
     }
 } // namespace tau::editor::panels

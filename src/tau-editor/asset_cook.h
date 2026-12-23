@@ -21,6 +21,15 @@ namespace tau::editor::asset_cook
         std::string effect;
         u32 node = 0;
         std::string text;
+        // the hash of the code it is about (particles/compile.h): with another one it no longer holds
+        u64 code = 0;
+    };
+
+    // a particle effect as it is in the editor, what its file would hold: a cook makes its graphs' code of this
+    struct unsaved_t
+    {
+        std::filesystem::path source;
+        std::string text;
     };
 
     // written even when part of the batch failed
@@ -42,15 +51,18 @@ namespace tau::editor::asset_cook
         std::vector<std::pair<std::string, asset_guid_t>> locations;
     };
 
-    // one process; also cooks what was built from the named files
+    // one process; also cooks what was built from the named files. None named: the effects' graphs alone
     bool cook_assets(std::span<const std::filesystem::path> source_files, std::string& out_err,
-                     cook_report_t* out_report = nullptr, tau::os::process_cancel_t* cancel = nullptr);
+                     cook_report_t* out_report = nullptr, tau::os::process_cancel_t* cancel = nullptr,
+                     std::span<const unsaved_t> unsaved = {});
 
     // into the tree engine:// loads from
     bool cook_engine_assets(std::span<const std::filesystem::path> source_files, std::string& out_err,
-                            cook_report_t* out_report = nullptr, tau::os::process_cancel_t* cancel = nullptr);
+                            cook_report_t* out_report = nullptr, tau::os::process_cancel_t* cancel = nullptr,
+                            std::span<const unsaved_t> unsaved = {});
 
     // stale cooks, orphan sweep, guid map; runs on open, before the project is set
     bool cook_project(const std::string& project_file, std::string& out_err,
-                      tau::os::process_cancel_t* cancel = nullptr, cook_report_t* out_report = nullptr);
+                      tau::os::process_cancel_t* cancel = nullptr, cook_report_t* out_report = nullptr,
+                      std::span<const unsaved_t> unsaved = {});
 } // namespace tau::editor::asset_cook

@@ -526,14 +526,14 @@ that gives something instead of doing it, such as a random number per particle, 
 over its life, or maths on other values. All emitters of an effect are one graph and share its
 values.
 
-A changed number is seen the next frame. A changed step or link needs shaders, which the cook
-builds when the effect is saved, a fraction of a second for each emitter; until they are there the
+A changed number is seen the next frame. A changed step or link needs shaders: they are built in the
+background as soon as the graph rests, saved or not, in under a second; until they are there the
 effect goes on as it was. Emitters whose graphs differ in numbers only share their shaders.
 
-What is wrong with a graph stands on its node in the graph window, above the fields in the Inspector
-and in the log by emitter, list and node (`Smoke > Pixel > Dissolve`): a missing node or a link in a
-circle at once, what Slang says about a node's code after the cook. While the project is open an
-emitter with such a mistake plays as it last worked; the others are not held up by it.
+What is wrong with a graph stands on its node in the graph window and in the Inspector, and in the
+log by emitter, list and node (`Smoke > Pixel > Dissolve`): a missing node or a link in a circle at
+once, what Slang says about a node's code after the build. While the project is open an emitter with
+such a mistake plays as it last worked; the others are not held up by it.
 
 #### The graph window
 
@@ -549,7 +549,18 @@ nodes around it, and every number is edited where it stands.
   brings back its default.
 * The wheel zooms, the middle or right button pans, **F** shows what is selected or all of it.
   Ctrl adds to the selection, a drag over nothing selects a box, F2 renames, Alt leaves the grid.
-* **Arrange** puts everything in columns, from what is made to what uses it.
+* **Arrange** puts everything in columns, from what is made to what uses it, a group as one block.
+* **Groups**: Ctrl+G frames the selected nodes, with a name, a comment and a colour. The frame's title
+  drags all of them, a node let go over a frame joins it, Ctrl+Shift+G takes them out or the frame
+  away. A group changes nothing in how the effect plays.
+
+The Inspector shows the selected node with all its values: curves and gradients with their keys, a
+button back to each default, and for a linked input a button to the node it comes from. With nothing
+selected it has the effect's exposed values, in the order sources list them, and the settings of its
+emitters. An exposed value may be renamed at any time: it keeps its **Earlier Names**, and what
+sources, effects and the game set by those still reaches it.
+
+The open graph's effect plays on its sources in the scene while it is edited.
 
 Copies go from one effect to another. The keys are in the settings under **Node graphs**.
 
@@ -569,8 +580,8 @@ What is put on later keeps to the shape before it: a Glow after a Ring glows in 
 
 All sprites are drawn in one go, far to near, so one shader has the pixel steps of all the project's
 effects. While an emitter with such steps plays, that shader draws every particle: 10,000 small ones
-take 0.03 to 0.06 ms instead of 0.014 on an RTX 4070. Saving a changed step builds it anew, 0.8 s
-with one such emitter in the project and 1.6 s with 32 different ones.
+take 0.03 to 0.06 ms instead of 0.014 on an RTX 4070. A changed step builds it anew, 0.8 s with one
+such emitter in the project and 1.6 s with 32 different ones.
 
 #### Values that are the same for all particles
 

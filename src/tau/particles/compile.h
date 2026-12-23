@@ -159,6 +159,9 @@ namespace tau::particles::detail
     // lists); links keep to the first
     TAU_ENGINE_API void give_ids(particle_effect_t& effect);
 
+    // a step or a value node, null: of something else or gone
+    TAU_ENGINE_API const nodes::node_t* node_of(const particle_effect_t& effect, u32 id);
+
     // where a node, an emitter, .. is, for a message: "Smoke > Update > Gravity"; empty: none has the id
     TAU_ENGINE_API std::string place_of(const particle_effect_t& effect, u32 id, const nodes::library_t& library);
 

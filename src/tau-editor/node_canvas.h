@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -46,8 +47,11 @@ namespace tau::editor::node_canvas
     // what the mouse did this frame; the window changes the graph by it
     struct events_t
     {
-        // the selected nodes, let go this far from where they were
+        // the selected nodes, let go this far from where they were, over a group that does not have them all (0: none)
         std::optional<vec2> moved;
+        u32 into = 0;
+        // a press or a box selected something, again or anew
+        bool picked = false;
         // a link drawn, and one taken off its input (both: moved to another one)
         std::optional<link_t> linked;
         std::optional<link_t> unlinked;
@@ -71,7 +75,7 @@ namespace tau::editor::node_canvas
     // a window's canvas, kept by it. Points of the graph are pixels at zoom 1 and UI scale 1
     struct canvas_t
     {
-        // nodes, parts of them, links by their input
+        // nodes, parts of them, groups (with their nodes, after them), links by their input
         std::vector<u32> selected;
         std::vector<pin_t> selected_links;
 
@@ -102,12 +106,18 @@ namespace tau::editor::node_canvas
         // of the last frame; none: not drawn yet
         std::optional<vec2> size_of(u32 id) const;
 
-        // of a node or part as last drawn, in the graph
+        enum class rect_e : u8
+        {
+            NODE,
+            PART,
+            GROUP,
+        };
+        // of a node, a part or a group's frame as last drawn, in the graph
         struct rect_t
         {
             vec2 min;
             vec2 max;
-            bool part = false;
+            rect_e kind = rect_e::NODE;
             u32 frame = 0;
             // later ones over the earlier; and as they were raised
             u32 drawn = 0;
@@ -149,7 +159,7 @@ namespace tau::editor::node_canvas
             drag_e kind = drag_e::NONE;
             // 0: the canvas itself
             u32 id = 0;
-            bool part = false;
+            rect_e of = rect_e::NODE;
             // selected already: alone if it is not dragged
             bool again = false;
             // where in the graph it began, where the node was, how far it is now
@@ -172,6 +182,9 @@ namespace tau::editor::node_canvas
         std::vector<drawn_link_t> links;
         std::vector<drawn_link_t> links_before;
         std::vector<drawn_slot_t> slots;
+        // the title of a group's frame that is under the mouse, the frame dragged nodes would go into
+        u32 on_group = 0;
+        u32 into = 0;
         drag_t drag;
         // the button that moves the view, -1: none
         i32 pan = -1;
@@ -185,6 +198,8 @@ namespace tau::editor::node_canvas
             START,
             ALL,
             SELECTED,
+            // of the one to be renamed
+            TITLE,
         };
         show_e show = show_e::AS_IS;
         // false: this frame only finds the sizes
@@ -217,9 +232,32 @@ namespace tau::editor::node_canvas
         std::string_view wrong;
     };
 
+    // a frame around some of the nodes: dragged by its title, it takes them along; nodes let go over it join it
+    struct group_t
+    {
+        std::string_view label;
+        // it can be renamed, the field starts with it
+        const std::string* name = nullptr;
+        // under the title
+        std::string_view comment;
+        ImU32 color = 0;
+        std::span<const u32> nodes;
+    };
+
     // the rest of the window
     void begin(canvas_t& canvas, const char* id);
     events_t end();
+
+    // after begin, before the nodes; it fits them as they were last drawn
+    void group(u32 id, const group_t& group);
+    // how far a frame is from its nodes: left and right, above them (its title, the comment), below
+    struct inset_t
+    {
+        f32 side = 0.0f;
+        f32 top = 0.0f;
+        f32 bottom = 0.0f;
+    };
+    inset_t group_inset(const canvas_t& canvas, u32 id, std::span<const u32> nodes);
 
     // between begin and end, those drawn later on top; the last pressed one goes there (order)
     u64 order_of(const canvas_t& canvas, u32 id);

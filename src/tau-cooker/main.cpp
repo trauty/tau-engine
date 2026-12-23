@@ -60,6 +60,10 @@ namespace
         // references resolve through the guid map a previous full cook left on disk
         // repeatable, so a batch pays the ~240 ms process start once
         std::vector<std::string> single_files;
+        // the particle effects' graphs and nothing else
+        bool graphs_only = false;
+        // effects as the editor has them, not yet in their files (cook_env_t::unsaved)
+        std::string unsaved_path;
         // where to write the sources this run cooked, dependents included, for the editor to reload
         std::string report_path;
 
@@ -99,7 +103,7 @@ namespace
         bool pixels_failed = false;
         bool pixels_changed = false;
 
-        bool full() const { return single_files.empty(); }
+        bool full() const { return single_files.empty() && !graphs_only; }
         std::string vfs_prefix() const { return tau::vfs::asset_prefix(env.name_space); }
         std::string map_file() const { return output_dir + "/" + std::string(tau::assets::GUID_MAP_FILE); }
     };
@@ -130,6 +134,8 @@ namespace
             else if (arg == "-o" && i + 1 < argc) { run.output_dir = argv[++i]; }
             else if ((arg == "-n" || arg == "--namespace") && i + 1 < argc) { run.env.name_space = argv[++i]; }
             else if (arg == "--file" && i + 1 < argc) { run.single_files.emplace_back(argv[++i]); }
+            else if (arg == "--graphs") { run.graphs_only = true; }
+            else if (arg == "--unsaved" && i + 1 < argc) { run.unsaved_path = argv[++i]; }
             else if (arg == "--report" && i + 1 < argc) { run.report_path = argv[++i]; }
             else if (arg == "--project" && i + 1 < argc) { run.project_file = argv[++i]; }
             else if (arg == "--jobs" && i + 1 < argc)
@@ -159,6 +165,25 @@ namespace
         // beside the cooked trees, never shipped
         run.env.generated_dir = run.root_dir + "/generated/" + run.env.name_space;
         run.class_module = run.env.generated_dir + "/" + std::string(tau::CLASS_MODULE_NAME) + ".slang";
+    }
+
+    // {"<source>": {"type": .., "fields": ..}, ..}
+    bool read_unsaved(cook_run_t& run)
+    {
+        if (run.unsaved_path.empty()) { return true; }
+        std::ifstream file(run.unsaved_path);
+        const nlohmann::json json = nlohmann::json::parse(file, nullptr, false);
+        if (!json.is_object())
+        {
+            TAU_LOG_ERROR("ASSET_COOKER", "--unsaved {} could not be read", run.unsaved_path);
+            return false;
+        }
+        for (const auto& [source, asset] : json.items())
+        {
+            std::error_code ec;
+            run.env.unsaved.emplace(fs::weakly_canonical(source, ec).generic_string(), asset);
+        }
+        return true;
     }
 
     // every run, full or not: the list must name every class whatever was named
@@ -969,6 +994,30 @@ namespace
         return true;
     }
 
+    // what the compiler has against each source by itself, nothing stays of them
+    std::vector<std::string> compile_alone(const tau::cooker::shader::batch_t& batch,
+                                           std::span<const std::string> sources)
+    {
+        std::vector<tau::cooker::shader::job_t> jobs(sources.size());
+        for (size_t i = 0; i < sources.size(); i++)
+        {
+            jobs[i].input_path = sources[i];
+            jobs[i].output_path = sources[i] + ".cooked";
+            jobs[i].quick = true;
+        }
+        guarded("the shaders one by one", [&] { tau::cooker::shader::cook(batch, jobs); });
+        std::vector<std::string> out;
+        for (const tau::cooker::shader::job_t& job : jobs)
+        {
+            const bool cooked = job.status == tau::cooker::shader::cook_status_e::COOKED;
+            // a failure without a word is one too
+            out.push_back(cooked ? "" : job.diagnostics + "\n");
+            std::error_code ec;
+            fs::remove(job.output_path, ec);
+        }
+        return out;
+    }
+
     // every shader of the run in one batch: a kernel pool across files, then each recorded like a serial cook
     // true: some steps of Pixel do not compile, the shader without them is worth a try
     bool cook_shaders(cook_run_t& run, tau::cooker::asset_cache_t& cache, std::vector<shader_cook_t>& shaders)
@@ -1015,18 +1064,19 @@ namespace
 
             if (s.role == shader_role_e::PIXELS && !cooked)
             {
-                // a broken node file fails them all: the last shader stays until it is mended
-                std::vector<tau::cooker::graphs::issue_t> issues;
-                if (!run.nodes_broken)
-                {
-                    issues = tau::cooker::graphs::drop_failed(run.env, run.graphs, job.diagnostics,
-                                                              cooked_pixels(run).pixels);
-                }
-                report_issues(run, issues);
                 run.any_failed = true;
                 run.pixels_failed = true;
-                // the others go on without them
-                again = !issues.empty();
+                // a broken node file fails them all: the last shader stays until it is mended
+                if (run.nodes_broken) { continue; }
+                const std::vector<tau::cooker::graphs::issue_t> issues = tau::cooker::graphs::drop_failed(
+                    run.env, run.nodes, run.graphs, job.diagnostics,
+                    [&batch](std::span<const std::string> sources) { return compile_alone(batch, sources); });
+                report_issues(run, issues);
+                // the others go on without them, if there is anything new to them
+                const std::vector<u64> last = cooked_pixels(run).pixels;
+                again = !issues.empty() &&
+                        std::ranges::any_of(run.graphs.pixels, [&last](const tau::cooker::graphs::code_t& c)
+                                            { return std::ranges::find(last, c.hash) == last.end(); });
                 continue;
             }
 
@@ -1035,7 +1085,7 @@ namespace
                 if (!cooked)
                 {
                     const auto of = std::ranges::find(run.graphs.kernels, s.guid, &tau::cooker::graphs::code_t::hash);
-                    report_issues(run, tau::cooker::graphs::issues_of(run.graphs, *of, job.diagnostics));
+                    report_issues(run, tau::cooker::graphs::issues_of(run.graphs, run.nodes, *of, job.diagnostics));
                     run.any_failed = true;
                     continue;
                 }
@@ -1163,9 +1213,10 @@ namespace
         for (const tau::cooker::graphs::issue_t& issue : run.graph_issues)
         {
             issues.push_back({
-                {"effect", issue.effect},
-                {"node",   issue.node  },
-                {"text",   issue.text  }
+                {"effect", issue.effect                      },
+                {"node",   issue.node                        },
+                {"text",   issue.text                        },
+                {"code",   tau::assets::guid_text(issue.code)}
             });
         }
         report["graph_issues"] = std::move(issues);
@@ -1200,7 +1251,7 @@ int main(int argc, char** argv)
     {
         TAU_LOG_ERROR("ASSET_COOKER", "usage: tau-cooker -i <cook_dir> [-I <include_dir>] -o <out_dir> "
                                       "-n <namespace> [--project <file>] [--file <source> ...] [--report <json>] "
-                                      "[--jobs <n>]");
+                                      "[--graphs] [--unsaved <json>] [--jobs <n>]");
         return finish(1);
     }
 
@@ -1213,6 +1264,7 @@ int main(int argc, char** argv)
     }
 
     canonicalize_dirs(run);
+    if (!read_unsaved(run)) { return finish(1); }
 
     // one cook per tree: the cache, the guid map and the outputs are read at the start and written at the end
     // held until exit, a killed cooker frees it

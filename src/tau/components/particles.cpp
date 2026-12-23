@@ -57,7 +57,8 @@ namespace tau::reflection
             .field<&particle_effect_t::emitters>()
             .field<&particle_effect_t::effects>(tooltip("Other effects, played along"))
             .field<&particle_effect_t::nodes>(tooltip("Nodes that give values to steps, emitters and effects"))
-            .field<&particle_effect_t::links>(tooltip("From a value's output to an input"));
+            .field<&particle_effect_t::links>(tooltip("From a value's output to an input"))
+            .field<&particle_effect_t::groups>(tooltip("Nodes framed together in the graph window"));
 
         component<particle_source_t>(types, icon("particles"),
                                      tooltip("Plays a particle effect from the entity in Play, its +Y is up"))

@@ -123,14 +123,24 @@ namespace tau::editor::asset_cook
         };
 
         // unique per run: a game and an engine cook of one batch, or two editors
-        fs::path new_report_path()
+        fs::path new_file_path(const char* name)
         {
             static std::atomic<u32> counter = 0;
 
             const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count();
             std::error_code ec;
             return fs::temp_directory_path(ec) /
-                   ("tau-cook-" + std::to_string(ticks) + "-" + std::to_string(counter++) + ".json");
+                   ("tau-cook-" + std::to_string(ticks) + "-" + std::to_string(counter++) + name);
+        }
+
+        bool write_unsaved(const fs::path& path, std::span<const unsaved_t> unsaved)
+        {
+            nlohmann::json json = nlohmann::json::object();
+            for (const unsaved_t& u : unsaved)
+            {
+                json[u.source.generic_string()] = nlohmann::json::parse(u.text, nullptr, false);
+            }
+            return tau::os::write_file_atomic(path, json.dump());
         }
 
         void read_report(const fs::path& report_path, cook_report_t& out)
@@ -155,8 +165,8 @@ namespace tau::editor::asset_cook
             for (const nlohmann::json& issue : report.value("graph_issues", nlohmann::json::array()))
             {
                 if (!issue.is_object()) { continue; }
-                out.graph_issues.push_back(
-                    {issue.value("effect", ""), issue.value("node", 0u), issue.value("text", "")});
+                out.graph_issues.push_back({issue.value("effect", ""), issue.value("node", 0u), issue.value("text", ""),
+                                            tau::assets::parse_guid(issue.value("code", ""))});
             }
 
             const auto locations = report.find("locations");
@@ -170,7 +180,8 @@ namespace tau::editor::asset_cook
     } // namespace
 
     static bool run_cooker(const cook_target_t& target, std::span<const fs::path> source_files, std::string& out_err,
-                           cook_report_t* out_report, tau::os::process_cancel_t* cancel = nullptr);
+                           cook_report_t* out_report, tau::os::process_cancel_t* cancel, bool full,
+                           std::span<const unsaved_t> unsaved);
 
     void set_project(const std::string& project_file) { g_project_file = project_file; }
 
@@ -196,39 +207,36 @@ namespace tau::editor::asset_cook
     }
 
     bool cook_assets(std::span<const fs::path> source_files, std::string& out_err, cook_report_t* out_report,
-                     tau::os::process_cancel_t* cancel)
+                     tau::os::process_cancel_t* cancel, std::span<const unsaved_t> unsaved)
     {
-        if (source_files.empty()) { return true; }
-
         cook_target_t target;
         if (!project_target(g_project_file, target, out_err)) { return false; }
 
-        return run_cooker(target, source_files, out_err, out_report, cancel);
+        return run_cooker(target, source_files, out_err, out_report, cancel, false, unsaved);
     }
 
     bool cook_engine_assets(std::span<const fs::path> source_files, std::string& out_err, cook_report_t* out_report,
-                            tau::os::process_cancel_t* cancel)
+                            tau::os::process_cancel_t* cancel, std::span<const unsaved_t> unsaved)
     {
-        if (source_files.empty()) { return true; }
-
         // the tree vfs::init mounted engine:// on, the one this editor draws from
         const cook_target_t target = {
             project_manager::engine_layout().assets, fs::path(tau::vfs::cooked_root()) / "engine", "engine", {}};
-        return run_cooker(target, source_files, out_err, out_report, cancel);
+        return run_cooker(target, source_files, out_err, out_report, cancel, false, unsaved);
     }
 
     bool cook_project(const std::string& project_file, std::string& out_err, tau::os::process_cancel_t* cancel,
-                      cook_report_t* out_report)
+                      cook_report_t* out_report, std::span<const unsaved_t> unsaved)
     {
         cook_target_t target;
         if (!project_target(project_file, target, out_err)) { return false; }
 
-        return run_cooker(target, {}, out_err, out_report, cancel);
+        return run_cooker(target, {}, out_err, out_report, cancel, true, unsaved);
     }
 
-    // no --file arguments means the whole tree
+    // neither --file nor --graphs means the whole tree
     static bool run_cooker(const cook_target_t& target, std::span<const fs::path> source_files, std::string& out_err,
-                           cook_report_t* out_report, tau::os::process_cancel_t* cancel)
+                           cook_report_t* out_report, tau::os::process_cancel_t* cancel, bool full,
+                           std::span<const unsaved_t> unsaved)
     {
         std::error_code ec;
         if (target.input.empty() || !fs::is_directory(target.input, ec))
@@ -278,8 +286,21 @@ namespace tau::editor::asset_cook
             args.emplace_back("--file");
             args.emplace_back(source.generic_string());
         }
+        if (!full && source_files.empty()) { args.emplace_back("--graphs"); }
 
-        const fs::path report_path = out_report ? new_report_path() : fs::path{};
+        const fs::path unsaved_path = unsaved.empty() ? fs::path{} : new_file_path(".unsaved.json");
+        if (!unsaved_path.empty())
+        {
+            if (!write_unsaved(unsaved_path, unsaved))
+            {
+                out_err = "could not write " + unsaved_path.string();
+                return false;
+            }
+            args.emplace_back("--unsaved");
+            args.emplace_back(unsaved_path.generic_string());
+        }
+
+        const fs::path report_path = out_report ? new_file_path(".json") : fs::path{};
         if (!report_path.empty())
         {
             args.emplace_back("--report");
@@ -293,6 +314,7 @@ namespace tau::editor::asset_cook
             read_report(report_path, *out_report);
             fs::remove(report_path, ec);
         }
+        if (!unsaved_path.empty()) { fs::remove(unsaved_path, ec); }
 
         if (!run.started)
         {

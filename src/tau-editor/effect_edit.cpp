@@ -48,6 +48,8 @@ namespace tau::editor::effect_edit
             // what the rest was made from
             u32 version = 0;
             u32 library = 0;
+            // of the effects it plays
+            u64 played = 0;
             std::unordered_map<u32, found_t> found;
             // how wide a node's ANY pins are
             std::unordered_map<u32, u32> widths;
@@ -100,6 +102,27 @@ namespace tau::editor::effect_edit
             for (u32 i = 0; i < effect.nodes.size(); i++) { fn(found_t{kind_e::NODE, i}, effect.nodes[i].id); }
             for (u32 i = 0; i < effect.effects.size(); i++) { fn(found_t{kind_e::CHILD, i}, effect.effects[i].id); }
             for (u32 i = 0; i < effect.inputs.size(); i++) { fn(found_t{kind_e::INPUT, i}, effect.inputs[i].id); }
+            for (u32 i = 0; i < effect.groups.size(); i++) { fn(found_t{kind_e::GROUP, i}, effect.groups[i].id); }
+        }
+
+        bool has_place(kind_e kind) { return kind != kind_e::NONE && kind != kind_e::STEP && kind != kind_e::GROUP; }
+
+        // the group a node is in, null: none
+        nodes::group_t* group_of(particle_effect_t& effect, u32 id)
+        {
+            const auto it = std::ranges::find_if(effect.groups, [id](const nodes::group_t& one)
+                                                 { return std::ranges::find(one.nodes, id) != one.nodes.end(); });
+            return it != effect.groups.end() ? &*it : nullptr;
+        }
+
+        void leave_group(particle_effect_t& effect, u32 id)
+        {
+            for (nodes::group_t& one : effect.groups) { std::erase(one.nodes, id); }
+        }
+
+        void drop_empty_groups(particle_effect_t& effect)
+        {
+            std::erase_if(effect.groups, [](const nodes::group_t& one) { return one.nodes.empty(); });
         }
 
         vec2* at_of(particle_effect_t& e, const found_t& f)
@@ -111,6 +134,7 @@ namespace tau::editor::effect_edit
             case kind_e::CHILD: return &e.effects[f.index].at;
             case kind_e::INPUT: return &e.inputs[f.index].at;
             case kind_e::STEP:
+            case kind_e::GROUP:
             case kind_e::NONE: break;
             }
             return nullptr;
@@ -153,14 +177,53 @@ namespace tau::editor::effect_edit
                  });
         }
 
+        u64 played_versions()
+        {
+            u64 all = 0;
+            for (const particle_child_t& c : g.value->effects)
+            {
+                const data_asset_t* played = assets::get(asset_t<data_asset_t>{c.effect.handle});
+                all = all * 31 + (played ? played->version : 0);
+            }
+            return all;
+        }
+
+        // what goes to a played effect's exposed values by the names they have now
+        void use_names()
+        {
+            for (particle_child_t& c : g.value->effects)
+            {
+                const particle_effect_t* played = data::get(c.effect);
+                if (!played) { continue; }
+                const auto name_now = [played](const std::string& name)
+                {
+                    const nodes::input_t* now = nodes::input_of(played->inputs, name);
+                    return now ? now->name : name;
+                };
+                for (nodes::value_t& v : c.values)
+                {
+                    const std::string now = name_now(v.input);
+                    if (!nodes::find(c.values, now)) { v.input = now; }
+                }
+                for (nodes::link_t& l : g.value->links)
+                {
+                    if (l.to != c.id) { continue; }
+                    const std::string now = name_now(l.input);
+                    if (!link_to(c.id, now)) { l.input = now; }
+                }
+            }
+        }
+
         void refresh()
         {
             const data_asset_t* asset = assets::get(asset_t<data_asset_t>{g.handle});
             g.version = asset ? asset->version : 0;
             g.library = nodes::library().version;
+            g.played = played_versions();
             g.found.clear();
             g.widths.clear();
             each(*g.value, [](const found_t& f, u32 id) { g.found.emplace(id, f); });
+            use_names();
             g.stacked = are_stacked(*g.value);
         }
 
@@ -231,6 +294,7 @@ namespace tau::editor::effect_edit
                     return end_t{std::string(nodes::RESULT), nodes::type_of(g.value->inputs[f.index].type)};
                 }
                 break;
+            case kind_e::GROUP:
             case kind_e::NONE: break;
             }
             return std::nullopt;
@@ -280,11 +344,11 @@ namespace tau::editor::effect_edit
                                        { return l.to == of && made_from(effect, l.from, id, seen); });
         }
 
-        // "size" is there: "size 2"
+        // "size" is there, or was: "size 2"
         std::string free_name(const particle_effect_t& effect, const std::string& wanted)
         {
             const auto taken = [&effect](const std::string& name)
-            { return std::ranges::find(effect.inputs, name, &nodes::input_t::name) != effect.inputs.end(); };
+            { return nodes::input_of(effect.inputs, name) != nullptr; };
             std::string name = wanted;
             for (u32 n = 2; taken(name); n++) { name = wanted + " " + std::to_string(n); }
             return name;
@@ -292,61 +356,62 @@ namespace tau::editor::effect_edit
 
         // --- arranged
 
+        // blocks in columns by what they lead to: single nodes, or whole groups arranged before
         struct layout_t
         {
-            canvas_t& canvas;
-            particle_effect_t& effect;
-            // of what a step's or node's links lead to: the canvas's node
+            const particle_effect_t& effect;
+            // of each step and node its block, how far down that it is
             std::unordered_map<u32, u32> holder = {};
+            std::unordered_map<u32, f32> depth = {};
+            std::unordered_map<u32, vec2> size = {};
+            // the blocks' places
             std::unordered_map<u32, vec2> out = {};
 
-            vec2 size_of(u32 id) const { return canvas.size_of(id).value_or(vec2{240.0f, 80.0f}); }
-
-            // how far down its node a part is
-            f32 depth_of(u32 id) const
+            std::optional<u32> block_of(u32 id) const
             {
-                const auto part = canvas.rects.find(id);
-                const auto node = canvas.rects.find(holder.at(id));
-                if (part == canvas.rects.end() || node == canvas.rects.end()) { return 0.0f; }
-                return part->second.min.y - node->second.min.y;
+                const auto it = holder.find(id);
+                return it != holder.end() ? std::optional(it->second) : std::nullopt;
             }
 
             // roots under each other, what they are made from in columns to their left; returns the right edge
-            f32 group(std::span<const u32> roots, f32 left)
+            f32 place(std::span<const u32> roots, f32 left)
             {
                 std::unordered_map<u32, u32> layer;
-                const std::function<void(u32, u32)> walk = [&](u32 node, u32 at)
+                std::vector<u32> order;
+                std::vector<u32> path;
+                const std::function<void(u32, u32)> walk = [&](u32 block, u32 at)
                 {
-                    if (at > 32) { return; }
+                    path.push_back(block);
                     for (const nodes::link_t& l : effect.links)
                     {
-                        const auto to = holder.find(l.to);
-                        if (to == holder.end() || to->second != node || !holder.contains(l.from)) { continue; }
-                        if (out.contains(l.from)) { continue; }
-                        u32& deepest = layer[l.from];
-                        if (deepest >= at) { continue; }
-                        deepest = at;
-                        walk(l.from, at + 1);
+                        const std::optional<u32> from = block_of(l.from);
+                        if (!from || block_of(l.to) != block || out.contains(*from)) { continue; }
+                        // blocks may feed each other
+                        if (std::ranges::find(path, *from) != path.end()) { continue; }
+                        if (std::ranges::find(roots, *from) != roots.end()) { continue; }
+                        const auto [known, first] = layer.emplace(*from, 0);
+                        if (first) { order.push_back(*from); }
+                        if (known->second >= at) { continue; }
+                        known->second = at;
+                        walk(*from, at + 1);
                     }
+                    path.pop_back();
                 };
                 for (const u32 r : roots) { walk(r, 1); }
 
                 std::vector<std::vector<u32>> columns(1, {roots.begin(), roots.end()});
-                // by the graph's order, for equal places
-                each(effect,
-                     [&](const found_t&, u32 id)
-                     {
-                         const auto l = layer.find(id);
-                         if (l == layer.end()) { return; }
-                         columns.resize(std::max<size_t>(columns.size(), l->second + 1));
-                         columns[l->second].push_back(id);
-                     });
+                for (const u32 block : order)
+                {
+                    const u32 at = layer[block];
+                    columns.resize(std::max<size_t>(columns.size(), at + 1));
+                    columns[at].push_back(block);
+                }
 
                 std::vector<f32> widths(columns.size(), 0.0f);
                 f32 right = left;
                 for (size_t c = 0; c < columns.size(); c++)
                 {
-                    for (const u32 id : columns[c]) { widths[c] = std::max(widths[c], size_of(id).x); }
+                    for (const u32 block : columns[c]) { widths[c] = std::max(widths[c], size[block].x); }
                     right += widths[c] + (c > 0 ? COLUMN_GAP : 0.0f);
                 }
                 f32 x = right;
@@ -355,71 +420,164 @@ namespace tau::editor::effect_edit
                     x -= widths[c];
                     // beside the first pin each goes to
                     std::unordered_map<u32, f32> wanted;
-                    for (const u32 id : columns[c])
+                    for (const u32 block : columns[c])
                     {
                         f32 y = 1e9f;
                         for (const nodes::link_t& l : effect.links)
                         {
-                            const auto to = holder.find(l.to);
-                            if (l.from != id || to == holder.end()) { continue; }
-                            const auto placed = out.find(to->second);
-                            if (placed != out.end()) { y = std::min(y, placed->second.y + depth_of(l.to)); }
+                            const std::optional<u32> to = block_of(l.to);
+                            if (!to || block_of(l.from) != block || !out.contains(*to)) { continue; }
+                            y = std::min(y, out[*to].y + depth[l.to] - depth[l.from]);
                         }
-                        wanted[id] = y < 1e9f ? y : 0.0f;
+                        wanted[block] = y < 1e9f ? y : 0.0f;
                     }
                     if (c > 0)
                     {
-                        std::ranges::stable_sort(columns[c], {}, [&wanted](u32 id) { return wanted[id]; });
+                        std::ranges::stable_sort(columns[c], {}, [&wanted](u32 block) { return wanted[block]; });
                     }
                     f32 y = c > 0 ? -1e9f : 0.0f;
-                    for (const u32 id : columns[c])
+                    for (const u32 block : columns[c])
                     {
-                        y = std::max(y, c > 0 ? wanted[id] : y);
-                        out[id] = {std::round(x + widths[c] - size_of(id).x), std::round(y)};
-                        y += size_of(id).y + ROW_GAP;
+                        y = std::max(y, c > 0 ? wanted[block] : y);
+                        out[block] = {std::round(x + widths[c] - size[block].x), std::round(y)};
+                        y += size[block].y + ROW_GAP;
                     }
                     x -= COLUMN_GAP;
                 }
                 return right;
             }
 
-            void run()
+            // blocks that give something to another one
+            std::unordered_set<u32> used() const
             {
-                u32 emitter = 0;
-                each(effect,
-                     [&](const found_t& f, u32 id)
-                     {
-                         if (f.kind == kind_e::EMITTER) { emitter = id; }
-                         holder[id] = f.kind == kind_e::STEP ? emitter : id;
-                     });
-
-                // what leads nowhere is left of all
-                std::unordered_set<u32> used;
+                std::unordered_set<u32> found;
                 for (const nodes::link_t& l : effect.links)
                 {
-                    if (holder.contains(l.to)) { used.insert(l.from); }
+                    const std::optional<u32> from = block_of(l.from);
+                    const std::optional<u32> to = block_of(l.to);
+                    if (from && to && from != to) { found.insert(*from); }
                 }
-                std::vector<u32> loose;
-                each(effect,
-                     [&](const found_t& f, u32 id)
-                     {
-                         const bool value = f.kind == kind_e::NODE || f.kind == kind_e::INPUT;
-                         if (value && !used.contains(id)) { loose.push_back(id); }
-                     });
-                f32 x = 0.0f;
-                if (!loose.empty()) { x = group(loose, x) + COLUMN_GAP; }
-                for (const particle_emitter_t& e : effect.emitters) { x = group({&e.id, 1}, x) + COLUMN_GAP; }
-                std::vector<u32> children;
-                for (const particle_child_t& c : effect.effects) { children.push_back(c.id); }
-                if (!children.empty()) { group(children, x); }
+                return found;
             }
         };
 
-        std::unordered_map<u32, vec2> arranged(canvas_t& canvas)
+        std::unordered_map<u32, vec2> arranged(const canvas_t& canvas)
         {
-            layout_t l = {.canvas = canvas, .effect = *g.value};
-            l.run();
-            return std::move(l.out);
+            // every step's node, and where in it it is
+            struct held_t
+            {
+                u32 node = 0;
+                f32 depth = 0.0f;
+            };
+            std::unordered_map<u32, held_t> held;
+            // by the graph's order
+            std::vector<u32> all;
+            u32 emitter = 0;
+            each(*g.value,
+                 [&](const found_t& f, u32 id)
+                 {
+                     if (f.kind == kind_e::EMITTER) { emitter = id; }
+                     if (has_place(f.kind)) { all.push_back(id); }
+                     if (f.kind == kind_e::GROUP) { return; }
+                     held_t h = {f.kind == kind_e::STEP ? emitter : id};
+                     const auto part = canvas.rects.find(id);
+                     const auto node = canvas.rects.find(h.node);
+                     if (part != canvas.rects.end() && node != canvas.rects.end())
+                     {
+                         h.depth = part->second.min.y - node->second.min.y;
+                     }
+                     held.emplace(id, h);
+                 });
+            const auto size_of = [&canvas](u32 id) { return canvas.size_of(id).value_or(vec2{240.0f, 80.0f}); };
+
+            layout_t outer = {.effect = *g.value};
+            for (const auto& [id, h] : held)
+            {
+                outer.holder[id] = h.node;
+                outer.depth[id] = h.depth;
+            }
+            for (const u32 id : all) { outer.size[id] = size_of(id); }
+
+            // each group by itself, then as one block
+            std::unordered_map<u32, vec2> in_group;
+            for (const nodes::group_t& group : g.value->groups)
+            {
+                layout_t inner = {.effect = *g.value};
+                for (const auto& [id, h] : held)
+                {
+                    if (std::ranges::find(group.nodes, h.node) == group.nodes.end()) { continue; }
+                    inner.holder[id] = h.node;
+                    inner.depth[id] = h.depth;
+                    inner.size[h.node] = size_of(h.node);
+                }
+                const std::unordered_set<u32> used = inner.used();
+                std::vector<u32> roots;
+                for (const u32 id : all)
+                {
+                    if (inner.holder.contains(id) && !used.contains(id)) { roots.push_back(id); }
+                }
+                inner.place(roots, 0.0f);
+                vec2 min = {1e9f, 1e9f};
+                vec2 max = {-1e9f, -1e9f};
+                for (const auto& [id, at] : inner.out)
+                {
+                    const vec2 size = size_of(id);
+                    min = {std::min(min.x, at.x), std::min(min.y, at.y)};
+                    max = {std::max(max.x, at.x + size.x), std::max(max.y, at.y + size.y)};
+                }
+                if (min.x > max.x) { continue; }
+                const node_canvas::inset_t inset = node_canvas::group_inset(canvas, group.id, group.nodes);
+                outer.size[group.id] = {max.x - min.x + 2.0f * inset.side, max.y - min.y + inset.top + inset.bottom};
+                for (const auto& [id, at] : inner.out)
+                {
+                    in_group[id] = {at.x - min.x + inset.side, at.y - min.y + inset.top};
+                }
+                for (const auto& [id, node] : inner.holder)
+                {
+                    outer.holder[id] = group.id;
+                    outer.depth[id] += in_group[node].y;
+                }
+            }
+
+            // what leads nowhere is left of all, then a column each for the emitters, the effects under each other
+            const std::unordered_set<u32> used = outer.used();
+            std::vector<u32> emitters;
+            std::vector<u32> children;
+            const auto add = [&outer](std::vector<u32>& to, u32 id)
+            {
+                const u32 block = outer.holder[id];
+                if (std::ranges::find(to, block) == to.end()) { to.push_back(block); }
+            };
+            for (const particle_emitter_t& e : g.value->emitters) { add(emitters, e.id); }
+            for (const particle_child_t& c : g.value->effects) { add(children, c.id); }
+            std::erase_if(children, [&](u32 c) { return std::ranges::find(emitters, c) != emitters.end(); });
+            std::vector<u32> loose;
+            for (const u32 id : all)
+            {
+                const u32 block = outer.holder[id];
+                const auto is_in = [block](const std::vector<u32>& list)
+                { return std::ranges::find(list, block) != list.end(); };
+                if (!used.contains(block) && !is_in(emitters) && !is_in(children)) { add(loose, id); }
+            }
+            f32 x = 0.0f;
+            if (!loose.empty()) { x = outer.place(loose, x) + COLUMN_GAP; }
+            for (const u32 e : emitters)
+            {
+                if (!outer.out.contains(e)) { x = outer.place({&e, 1}, x) + COLUMN_GAP; }
+            }
+            std::erase_if(children, [&outer](u32 c) { return outer.out.contains(c); });
+            if (!children.empty()) { outer.place(children, x); }
+
+            std::unordered_map<u32, vec2> out;
+            for (const u32 id : all)
+            {
+                const auto block = outer.out.find(outer.holder[id]);
+                if (block == outer.out.end()) { continue; }
+                const auto inside = in_group.find(id);
+                const vec2 in = inside != in_group.end() ? inside->second : vec2{};
+                out[id] = {std::round(block->second.x + in.x), std::round(block->second.y + in.y)};
+            }
+            return out;
         }
 
         // --- copies
@@ -462,9 +620,10 @@ namespace tau::editor::effect_edit
                 case kind_e::NODE: out.of.nodes.push_back(g.value->nodes[f.index]); break;
                 case kind_e::CHILD: out.of.effects.push_back(g.value->effects[f.index]); break;
                 case kind_e::INPUT: out.of.inputs.push_back(g.value->inputs[f.index]); break;
+                case kind_e::GROUP:
                 case kind_e::NONE: break;
                 }
-                if (f.kind == kind_e::STEP || f.kind == kind_e::NONE) { continue; }
+                if (!has_place(f.kind)) { continue; }
                 const vec2 at = place_of(id);
                 out.corner = {std::min(out.corner.x, at.x), std::min(out.corner.y, at.y)};
             }
@@ -475,6 +634,12 @@ namespace tau::editor::effect_edit
                      if (vec2* at = at_of(out.of, f)) { *at = place_of(id); }
                  });
             if (out.corner.x == 1e9f) { out.corner = {}; }
+            // with all that is in them
+            for (const nodes::group_t& group : g.value->groups)
+            {
+                const auto in = [&wanted](u32 id) { return wanted.contains(id); };
+                if (!group.nodes.empty() && std::ranges::all_of(group.nodes, in)) { out.of.groups.push_back(group); }
+            }
             for (const nodes::link_t& l : g.value->links)
             {
                 if (all.contains(l.to)) { out.of.links.push_back(l); }
@@ -536,7 +701,15 @@ namespace tau::editor::effect_edit
                        {
                            place(i);
                            i.name = free_name(effect, i.name);
+                           i.former.clear();
                            effect.inputs.push_back(std::move(i));
+                       }
+                       for (nodes::group_t& group : from.of.groups)
+                       {
+                           for (u32& id : group.nodes) { id = ids.at(id); }
+                           renew(group.id);
+                           made.push_back(group.id);
+                           effect.groups.push_back(std::move(group));
                        }
                        u32 step = after && after->kind == kind_e::STEP ? after->step + 1 : 0;
                        for (copied_step_t& s : from.steps)
@@ -568,7 +741,11 @@ namespace tau::editor::effect_edit
         // "Move Gravity", "Move 3 Nodes"
         std::string of_these(std::string_view verb, std::span<const u32> ids)
         {
-            const std::string what = ids.size() == 1 ? label_of(ids[0]) : std::to_string(ids.size()) + " Nodes";
+            // a group's own comes after its nodes
+            const bool group = !ids.empty() && find(ids.back()).kind == kind_e::GROUP;
+            const bool one =
+                ids.size() == 1 || (group && ids.size() == g.value->groups[find(ids.back()).index].nodes.size() + 1);
+            const std::string what = one ? label_of(ids.back()) : std::to_string(ids.size()) + " Nodes";
             return std::string(verb) + " " + what;
         }
     } // namespace
@@ -614,8 +791,9 @@ namespace tau::editor::effect_edit
             g.value = nullptr;
             return false;
         }
-        const bool same = now == g.value && g.version == asset->version && g.library == nodes::library().version;
+        bool same = now == g.value && g.version == asset->version && g.library == nodes::library().version;
         g.value = now;
+        same = same && g.played == played_versions();
         if (!same) { refresh(); }
         return true;
     }
@@ -660,6 +838,7 @@ namespace tau::editor::effect_edit
         const std::string number = " " + std::to_string(f.index + 1);
         if (f.kind == kind_e::EMITTER) { return "Emitter" + number; }
         if (f.kind == kind_e::INPUT) { return "Exposed Value" + number; }
+        if (f.kind == kind_e::GROUP) { return "Group" + number; }
         if (f.kind != kind_e::CHILD) { return {}; }
         const asset_handle_t played = g.value->effects[f.index].effect.handle;
         if (!played.is_valid()) { return "Effect" + number; }
@@ -676,6 +855,7 @@ namespace tau::editor::effect_edit
         case kind_e::EMITTER: return &g.value->emitters[f.index].name;
         case kind_e::CHILD: return &g.value->effects[f.index].name;
         case kind_e::INPUT: return &g.value->inputs[f.index].name;
+        case kind_e::GROUP: return &g.value->groups[f.index].name;
         default: return nullptr;
         }
     }
@@ -707,7 +887,7 @@ namespace tau::editor::effect_edit
         if (!g.stacked) { return false; }
         bool all = true;
         each(*g.value,
-             [&all](const found_t& f, u32 id) { all = all && (f.kind == kind_e::STEP || g.places.contains(id)); });
+             [&all](const found_t& f, u32 id) { all = all && (!has_place(f.kind) || g.places.contains(id)); });
         return !all;
     }
 
@@ -905,6 +1085,7 @@ namespace tau::editor::effect_edit
         if (end->exposed)
         {
             made = *end->exposed;
+            made.former.clear();
             values = &g.value->effects[f.index].values;
         }
         else if (end->def)
@@ -1011,17 +1192,70 @@ namespace tau::editor::effect_edit
         return id;
     }
 
-    void move(world_t& world, std::span<const u32> ids, vec2 by)
+    void move(world_t& world, std::span<const u32> ids, vec2 by, u32 into)
     {
         change(world, of_these("Move", ids),
                [&](particle_effect_t& effect)
                {
+                   nodes::group_t* to = find(into).kind == kind_e::GROUP ? &effect.groups[find(into).index] : nullptr;
                    for (const u32 id : ids)
                    {
-                       if (vec2* at = at_of(effect, find(id))) { *at = {at->x + by.x, at->y + by.y}; }
+                       vec2* at = at_of(effect, find(id));
+                       if (!at) { continue; }
+                       *at = {at->x + by.x, at->y + by.y};
+                       const nodes::group_t* own = group_of(effect, id);
+                       // moved with its whole group
+                       const bool stays = own && std::ranges::find(ids, own->id) != ids.end();
+                       if (!to || own == to || stays) { continue; }
+                       leave_group(effect, id);
+                       to->nodes.push_back(id);
                    }
+                   drop_empty_groups(effect);
                });
     }
+
+    u32 group(world_t& world, std::span<const u32> ids)
+    {
+        std::vector<u32> nodes;
+        for (const u32 id : ids)
+        {
+            if (has_place(find(id).kind)) { nodes.push_back(id); }
+        }
+        if (nodes.empty()) { return 0; }
+        u32 made = 0;
+        change(world, "Group",
+               [&](particle_effect_t& effect)
+               {
+                   for (const u32 id : nodes) { leave_group(effect, id); }
+                   drop_empty_groups(effect);
+                   made = last_id(effect) + 1;
+                   effect.groups.push_back({.id = made, .nodes = std::move(nodes)});
+               });
+        return made;
+    }
+
+    void ungroup(world_t& world, std::span<const u32> ids)
+    {
+        change(world, "Ungroup",
+               [&](particle_effect_t& effect)
+               {
+                   std::vector<u32> frames;
+                   for (const u32 id : ids)
+                   {
+                       if (find(id).kind == kind_e::GROUP) { frames.push_back(id); }
+                   }
+                   std::erase_if(effect.groups, [&frames](const nodes::group_t& one)
+                                 { return std::ranges::find(frames, one.id) != frames.end(); });
+                   // the nodes of one that went are free already
+                   if (frames.empty())
+                   {
+                       for (const u32 id : ids) { leave_group(effect, id); }
+                   }
+                   drop_empty_groups(effect);
+               });
+    }
+
+    bool is_grouped(u32 id) { return find(id).kind == kind_e::GROUP || (g.value && group_of(*g.value, id) != nullptr); }
 
     void move_step(world_t& world, u32 step, const node_canvas::place_t& to)
     {
@@ -1047,10 +1281,28 @@ namespace tau::editor::effect_edit
     {
         const std::string* now = name_of(id);
         if (!now || *now == name) { return; }
-        const bool input = find(id).kind == kind_e::INPUT;
+        const found_t f = find(id);
+        const bool input = f.kind == kind_e::INPUT;
         if (input && name.empty()) { return; }
         change(world, "Rename " + label_of(id),
-               [&](particle_effect_t& effect) { *name_of(id) = input ? free_name(effect, name) : name; });
+               [&](particle_effect_t& effect)
+               {
+                   if (!input)
+                   {
+                       *name_of(id) = name;
+                       return;
+                   }
+                   // a name another one had is free, it goes to this one
+                   nodes::input_t& i = effect.inputs[f.index];
+                   std::string before = std::exchange(i.name, std::string());
+                   std::vector<std::string> own = std::exchange(i.former, {});
+                   const auto taken = std::ranges::find(effect.inputs, name, &nodes::input_t::name);
+                   i.name = taken != effect.inputs.end() ? free_name(effect, name) : name;
+                   for (nodes::input_t& other : effect.inputs) { std::erase(other.former, i.name); }
+                   i.former = std::move(own);
+                   i.former.push_back(std::move(before));
+                   std::erase(i.former, i.name);
+               });
     }
 
     void fold(world_t& world, u32 id, bool folded)
@@ -1085,6 +1337,9 @@ namespace tau::editor::effect_edit
                    std::erase_if(effect.nodes, is_gone);
                    std::erase_if(effect.effects, is_gone);
                    std::erase_if(effect.inputs, is_gone);
+                   std::erase_if(effect.groups, is_gone);
+                   for (const u32 id : gone) { leave_group(effect, id); }
+                   drop_empty_groups(effect);
                    std::erase_if(effect.links,
                                  [&](const nodes::link_t& l)
                                  {

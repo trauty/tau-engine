@@ -46,8 +46,13 @@ namespace tau::editor::widgets
     // a value's row in an inspector: the label in the left column (Text Secondary, cut with an ellipsis, whole in a
     // tooltip), the next widget at the value column with the rest of the row; returns the widget's id ("##label")
     std::string label_column(const char* label);
+    // room at the right end of the rows that follow, their values stay in the column of the others
+    void push_row_end(f32 width);
+    void pop_row_end();
     // the value column's screen x on the row label_column started
     f32 value_column_x();
+    // a text's row; more than one line: Enter starts a new one
+    bool text_edit(const char* label, std::string& text, u32 lines = 1);
     // what keeps something from working, in the warnings' colour with their icon
     void warning(const std::string& text);
     // ImGui's, its text as large as elsewhere on a zoomed canvas

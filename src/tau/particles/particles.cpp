@@ -417,7 +417,7 @@ namespace tau::particles
             for (size_t i = 0; i < at.effect->inputs.size(); i++)
             {
                 const nodes::input_t& input = at.effect->inputs[i];
-                const nodes::value_t* v = values.empty() || i >= 64 ? nullptr : nodes::find(values, input.name);
+                const nodes::value_t* v = values.empty() || i >= 64 ? nullptr : nodes::find(values, input);
                 if (v && v->set.has(nodes::field_of(input.type)))
                 {
                     s.inputs.push_back(nodes::passed(*v));
@@ -471,9 +471,9 @@ namespace tau::particles
                 }
                 for (const child_plan_t::feed_t& f : plan.feeds)
                 {
-                    const auto input = std::ranges::find(at.effect->inputs, f.input, &nodes::input_t::name);
-                    const size_t i = static_cast<size_t>(input - at.effect->inputs.begin());
-                    if (input == at.effect->inputs.end() || i >= 64) { continue; }
+                    const nodes::input_t* input = nodes::input_of(at.effect->inputs, f.input);
+                    const size_t i = input ? static_cast<size_t>(input - at.effect->inputs.data()) : 64;
+                    if (i >= 64) { continue; }
                     const nodes::type_e type = nodes::type_of(input->type);
                     if (!nodes::fits(f.is, type)) { continue; }
                     nodes::passed_t value = s.registers[f.from];
@@ -817,7 +817,14 @@ namespace tau::particles
         s->bursts.push_back({effect, desc});
     }
 
-    void set(particle_source_t& source, nodes::value_t value) { nodes::set(source.values, std::move(value)); }
+    void set(particle_source_t& source, nodes::value_t value)
+    {
+        // by an earlier name: over what is set by the one it has now
+        const particle_effect_t* effect = data::get(source.effect);
+        const nodes::input_t* input = effect ? nodes::input_of(effect->inputs, value.input) : nullptr;
+        if (input && input->name != value.input) { value.input = input->name; }
+        nodes::set(source.values, std::move(value));
+    }
 
     stats_t stats(const world_t& world)
     {

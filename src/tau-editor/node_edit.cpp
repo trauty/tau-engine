@@ -151,6 +151,20 @@ namespace tau::editor::node_edit
         return IM_COL32_WHITE;
     }
 
+    ImU32 color_of(nodes::tint_e tint)
+    {
+        switch (tint)
+        {
+        case nodes::tint_e::NONE: break;
+        case nodes::tint_e::GREEN: return IM_COL32(118, 170, 120, 255);
+        case nodes::tint_e::BLUE: return IM_COL32(104, 150, 206, 255);
+        case nodes::tint_e::VIOLET: return IM_COL32(158, 134, 208, 255);
+        case nodes::tint_e::ORANGE: return IM_COL32(208, 150, 92, 255);
+        case nodes::tint_e::RED: return IM_COL32(204, 108, 104, 255);
+        }
+        return IM_COL32(150, 158, 150, 255);
+    }
+
     const char* label_of(type_e type)
     {
         switch (type)
@@ -187,7 +201,7 @@ namespace tau::editor::node_edit
         return type == type_e::GRADIENT ? curve_edit::GRADIENT_LINES : 1.0f;
     }
 
-    bool draw_value(world_t& world, const nodes::pin_t& pin, nodes::node_t& node)
+    bool draw_value(world_t& world, const nodes::pin_t& pin, nodes::node_t& node, bool compact)
     {
         const shader_member_t& m = pin.member;
         const std::string label = label_of(m.name);
@@ -199,10 +213,10 @@ namespace tau::editor::node_edit
             if (set) { v = *set; }
             bool changed = false;
             if (pin.type == type_e::TEXTURE) { changed = draw_texture(world, label.c_str(), v.texture); }
-            else if (pin.type == type_e::CURVE) { changed = curve_edit::draw(world, label.c_str(), v.curve, false); }
+            else if (pin.type == type_e::CURVE) { changed = curve_edit::draw(world, label.c_str(), v.curve, !compact); }
             else
             {
-                changed = curve_edit::draw(world, label.c_str(), v.gradient, false);
+                changed = curve_edit::draw(world, label.c_str(), v.gradient, !compact);
             }
             if (!changed) { return false; }
             const bool none = pin.type == type_e::TEXTURE ? !v.texture.is_valid()
@@ -227,7 +241,8 @@ namespace tau::editor::node_edit
         if (m.edit == shader_member_edit_e::ENUM) { changed = draw_names(label.c_str(), m.enum_names, v.x); }
         else if (m.edit == shader_member_edit_e::COLOR && count >= 3)
         {
-            changed = widgets::color_edit(label.c_str(), &v.x, static_cast<u32>(count), ImGuiColorEditFlags_NoInputs);
+            changed = widgets::color_edit(label.c_str(), &v.x, static_cast<u32>(count),
+                                          compact ? ImGuiColorEditFlags_NoInputs : 0);
         }
         else if (pin.type == type_e::BOOL) { changed = draw_switch(label.c_str(), v.x); }
         else if (pin.type == type_e::INT || pin.type == type_e::UINT)

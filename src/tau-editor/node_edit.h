@@ -18,17 +18,19 @@ namespace tau::editor::node_edit
 {
     // of a link and its pins
     ImU32 color_of(nodes::type_e type);
+    // of a group's frame
+    ImU32 color_of(nodes::tint_e tint);
     // in words: "Number", "Colour"
     const char* label_of(nodes::type_e type);
     // "edge_color": "Edge color"
     std::string label_of(std::string_view name);
 
-    // an input's own value on its node's row, whether it has a widget, how many rows high it is; true: changed
+    // an input's own value, whether it has a widget, how many rows high it is on a node; true: changed. compact: there
     bool has_value(const nodes::pin_t& pin);
     f32 lines_of(nodes::type_e type);
-    bool draw_value(world_t& world, const nodes::pin_t& pin, nodes::node_t& node);
+    bool draw_value(world_t& world, const nodes::pin_t& pin, nodes::node_t& node, bool compact = false);
 
-    // an exposed value, or what is set over it: by the input's type; compact: on a node
+    // an exposed value, or what is set over it: by the input's type
     bool draw_value(world_t& world, const char* label, const nodes::input_t& input, nodes::input_t& value,
                     bool compact = false);
     bool draw_value(world_t& world, const char* label, const nodes::input_t& input, nodes::value_t& value,

@@ -1,9 +1,13 @@
 #include "particle_edit.h"
 
 #include "imgui.h"
+#include "tau-editor/asset_files.h"
+#include "tau-editor/asset_watch.h"
 #include "tau-editor/data_edit.h"
 #include "tau-editor/editor_context.h"
 #include "tau-editor/effect_edit.h"
+#include "tau-editor/effect_inspector.h"
+#include "tau-editor/history.h"
 #include "tau-editor/icons.h"
 #include "tau-editor/node_edit.h"
 #include "tau-editor/panels/inspector.h"
@@ -17,7 +21,10 @@
 #include "tau/particles/effect.h"
 #include "tau/particles/particles.h"
 #include "tau/particles/particles_internal.h"
+#include "tau/particles/pixels.h"
+#include "tau/particles/programs.h"
 #include "tau/reflection.h"
+#include "tau/rhi/pipelines.h"
 #include "tau/systems/guid.h"
 #include "tau/time.h"
 #include "tau/vfs.h"
@@ -33,6 +40,8 @@ namespace tau::editor::particle_edit
 {
     namespace
     {
+        namespace detail = particles::detail;
+
         bool g_paused = false;
         std::vector<ecs::entity_t> g_playing;
 
@@ -40,7 +49,7 @@ namespace tau::editor::particle_edit
         {
             if (ctx.mode == editor_mode_e::EDIT)
             {
-                if (ImGui::Button(icons::label("loop", "Restart").c_str())) { particles::detail::clear(world); }
+                if (ImGui::Button(icons::label("loop", "Restart").c_str())) { detail::clear(world); }
                 if (ImGui::IsItemHovered()) { ImGui::SetTooltip("The selected effects from their start"); }
                 ImGui::SameLine();
                 if (widgets::icon_button("##pause", g_paused ? "play" : "pause", g_paused ? "Resume" : "Pause",
@@ -53,74 +62,6 @@ namespace tau::editor::particle_edit
             }
             const particles::stats_t stats = particles::stats(world);
             ImGui::TextDisabled("%u alive", stats.alive);
-        }
-
-        // an effect's exposed values as they are set over its own; true: changed
-        bool draw_values(world_t& world, data_ref_t<particle_effect_t> of, std::vector<nodes::value_t>& values)
-        {
-            const particle_effect_t* effect = data::get(of);
-            if (!effect) { return false; }
-            bool changed = false;
-            const auto row = [&](const char* label, bool set, const auto& draw, const char* reset)
-            {
-                ImGui::PushID(label);
-                if (ImGui::BeginTable("##value", 2))
-                {
-                    ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
-                    ImGui::TableSetupColumn("reset", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
-                    ImGui::TableNextRow();
-                    ImGui::TableNextColumn();
-                    if (set) { panels::mark_override(); }
-                    draw();
-                    ImGui::TableNextColumn();
-                    if (set && widgets::icon_button("##reset", "reset", reset))
-                    {
-                        std::erase_if(values, [&](const nodes::value_t& v) { return v.input == label; });
-                        changed = true;
-                    }
-                    ImGui::EndTable();
-                }
-                ImGui::PopID();
-            };
-
-            for (const nodes::input_t& input : effect->inputs)
-            {
-                const nodes::value_t::field_e field = nodes::field_of(input.type);
-                const nodes::value_t* set = nodes::find(values, input.name);
-                if (set && !set->set.has(field)) { set = nullptr; }
-                row(
-                    input.name.c_str(), set != nullptr,
-                    [&]
-                    {
-                        nodes::value_t v = set ? *set : node_edit::value_of(input);
-                        ImGui::BeginGroup();
-                        const bool edited = node_edit::draw_value(world, input.name.c_str(), input, v);
-                        ImGui::EndGroup();
-                        const bool plot = input.type == nodes::input_e::CURVE || input.type == nodes::input_e::GRADIENT;
-                        if (!plot) { widgets::field_tooltip(input.tooltip.c_str()); }
-                        if (!edited) { return; }
-                        nodes::set(values, std::move(v));
-                        changed = true;
-                    },
-                    "Reset: the effect's own");
-            }
-            // of another effect, or renamed
-            for (size_t i = 0; i < values.size(); i++)
-            {
-                const std::string name = values[i].input;
-                const auto known = std::ranges::find(effect->inputs, name, &nodes::input_t::name);
-                if (known != effect->inputs.end() && values[i].set.has(nodes::field_of(known->type))) { continue; }
-                row(
-                    name.c_str(), true,
-                    [&]
-                    {
-                        widgets::label_column(name.c_str());
-                        ImGui::AlignTextToFramePadding();
-                        ImGui::TextDisabled("Not in the effect");
-                    },
-                    "Remove");
-            }
-            return changed;
         }
 
         // the effect's own value, by the type beside it
@@ -143,16 +84,42 @@ namespace tau::editor::particle_edit
         std::vector<asset_cook::graph_issue_t> g_cook_issues;
         u32 g_cooks = 0;
 
+        // what an emitter's graph is made of (particles/compile.h), its steps' of Pixel apart
+        struct code_t
+        {
+            u64 hash = 0;
+            bool pixel = false;
+
+            bool operator==(const code_t&) const = default;
+            bool is_there() const { return pixel ? detail::is_cooked(hash) : detail::has_kernels(hash); }
+        };
+
         struct checked_t
         {
             u32 version = 0;
             u32 library = 0;
             u32 cooks = 0;
             std::vector<nodes::issue_t> issues;
+            std::vector<code_t> code;
         };
         // of the last few effects asked for
         std::unordered_map<asset_guid_t, checked_t> g_checked;
-        constexpr size_t MOST_CHECKED = 8;
+        constexpr size_t MOST_CHECKED = 64;
+
+        // seconds a graph stays as it is before its code is built
+        constexpr f64 BUILD_AFTER = 0.08;
+
+        struct build_t
+        {
+            // edited since their code was last all there
+            std::vector<asset_handle_t> effects;
+            std::vector<code_t> missing;
+            f64 since = 0.0;
+            // what a cook was last asked for, how many there had been
+            std::vector<code_t> asked;
+            u32 cooks = 0;
+        };
+        build_t g_build;
 
         void add_issue(std::vector<nodes::issue_t>& to, const nodes::issue_t& issue)
         {
@@ -160,65 +127,142 @@ namespace tau::editor::particle_edit
             if (std::ranges::none_of(to, same)) { to.push_back(issue); }
         }
 
-        std::vector<std::string> effect_notes(asset_handle_t handle, const void* value)
+        // of every emitter and effect in it; code: of the emitters without an issue
+        std::vector<nodes::issue_t> compile_all(const particle_effect_t& effect, std::vector<code_t>* code)
         {
-            const particle_effect_t& effect = *static_cast<const particle_effect_t*>(value);
-            std::vector<std::string> out;
-            for (const nodes::issue_t& i : check(handle, effect))
+            const nodes::library_t& library = nodes::library();
+            std::vector<nodes::issue_t> out;
+            // what is wrong with all of it every emitter says
+            const auto take = [&out](const std::vector<nodes::issue_t>& issues)
             {
-                const std::string place = particles::detail::place_of(effect, i.node, nodes::library());
-                // empty: of a node removed since the cook
-                if (!place.empty()) { out.push_back(place + ": " + i.text); }
+                for (const nodes::issue_t& i : issues) { add_issue(out, i); }
+            };
+            for (u32 i = 0; i < effect.emitters.size(); i++)
+            {
+                const detail::compiled_t c = detail::compile(effect, i, library);
+                take(c.issues);
+                if (!code || !c.issues.empty()) { continue; }
+                code->push_back({c.plan.hash, false});
+                if (c.plan.pixel != 0) { code->push_back({c.plan.pixel, true}); }
             }
+            for (u32 i = 0; i < effect.effects.size(); i++) { take(detail::compile_child(effect, i, library).issues); }
             return out;
+        }
+
+        const checked_t& checked(asset_handle_t handle, const particle_effect_t& effect)
+        {
+            const data_asset_t* asset = assets::get(asset_t<data_asset_t>{handle});
+            const u32 version = asset ? asset->version : 0;
+            const u32 library = nodes::library().version;
+            const auto known = g_checked.find(handle.guid);
+            if (known != g_checked.end())
+            {
+                const checked_t& c = known->second;
+                if (c.version == version && c.library == library && c.cooks == g_cooks) { return c; }
+            }
+            else if (g_checked.size() >= MOST_CHECKED) { g_checked.clear(); }
+
+            checked_t& c = g_checked[handle.guid];
+            c = {.version = version, .library = library, .cooks = g_cooks};
+            c.issues = compile_all(effect, &c.code);
+            const std::string path = assets::path_of(handle);
+            for (const asset_cook::graph_issue_t& i : g_cook_issues)
+            {
+                if (i.effect == path && std::ranges::find(c.code, i.code, &code_t::hash) != c.code.end())
+                {
+                    add_issue(c.issues, {i.node, i.text});
+                }
+            }
+            return c;
+        }
+
+        // a changed step or link needs code: once the graph rests, a cook of what the last ones did not have
+        void build_changed()
+        {
+            const auto effect_of = [](asset_handle_t handle)
+            { return data::get(data_ref_t<particle_effect_t>{handle}); };
+            std::vector<asset_handle_t>& effects = g_build.effects;
+            for (const history::doc_t doc : history::dirty_docs())
+            {
+                const asset_handle_t handle = {doc.id};
+                if (doc.kind != history::doc_kind_e::ASSET || !effect_of(handle)) { continue; }
+                if (std::ranges::find(effects, handle) == effects.end()) { effects.push_back(handle); }
+            }
+
+            std::vector<code_t> missing;
+            std::erase_if(effects,
+                          [&](asset_handle_t handle)
+                          {
+                              const particle_effect_t* effect = effect_of(handle);
+                              if (!effect) { return true; }
+                              const size_t before = missing.size();
+                              for (const code_t& c : checked(handle, *effect).code)
+                              {
+                                  if (!c.is_there()) { missing.push_back(c); }
+                              }
+                              return missing.size() == before &&
+                                     !history::is_dirty({history::doc_kind_e::ASSET, handle.guid});
+                          });
+
+            const f64 now = ImGui::GetTime();
+            if (missing != g_build.missing)
+            {
+                g_build.missing = std::move(missing);
+                g_build.since = now;
+            }
+            if (g_build.missing.empty()) { g_build.asked.clear(); }
+            // once: what does not compile stays missing
+            if (g_build.missing == g_build.asked || now - g_build.since < BUILD_AFTER) { return; }
+            g_build.asked = g_build.missing;
+            g_build.cooks = g_cooks;
+            asset_watch::cook_graphs();
+        }
+
+        // itself or through what it plays
+        bool plays(asset_handle_t effect, asset_handle_t wanted, u32 depth = 0)
+        {
+            if (!effect.is_valid() || effect == wanted) { return effect.is_valid(); }
+            const particle_effect_t* value = data::get(data_ref_t<particle_effect_t>{effect});
+            return value && depth < 8 &&
+                   std::ranges::any_of(
+                       value->effects,
+                       [&](const particle_child_t& c) { return plays(c.effect.handle, wanted, depth + 1); });
         }
     } // namespace
 
-    std::vector<nodes::issue_t> issues_of(const particle_effect_t& effect)
+    std::vector<nodes::issue_t> issues_of(const particle_effect_t& effect) { return compile_all(effect, nullptr); }
+
+    const std::vector<nodes::issue_t>& check(asset_handle_t handle, const particle_effect_t& effect)
+    { return checked(handle, effect).issues; }
+
+    std::vector<std::string> notes(asset_handle_t handle, const particle_effect_t& effect)
     {
-        const nodes::library_t& library = nodes::library();
-        std::vector<nodes::issue_t> out;
-        // what is wrong with all of it every emitter says
-        const auto take = [&out](const std::vector<nodes::issue_t>& issues)
+        std::vector<std::string> out;
+        for (const nodes::issue_t& i : check(handle, effect))
         {
-            for (const nodes::issue_t& i : issues) { add_issue(out, i); }
-        };
-        for (u32 i = 0; i < effect.emitters.size(); i++)
-        {
-            take(particles::detail::compile(effect, i, library).issues);
-        }
-        for (u32 i = 0; i < effect.effects.size(); i++)
-        {
-            take(particles::detail::compile_child(effect, i, library).issues);
+            const std::string place = detail::place_of(effect, i.node, nodes::library());
+            // empty: of a node removed since the cook
+            if (!place.empty()) { out.push_back(place + ": " + i.text); }
         }
         return out;
     }
 
-    const std::vector<nodes::issue_t>& check(asset_handle_t handle, const particle_effect_t& effect)
+    bool is_building()
     {
-        const data_asset_t* asset = assets::get(asset_t<data_asset_t>{handle});
-        const checked_t now = {
-            .version = asset ? asset->version : 0,
-            .library = nodes::library().version,
-            .cooks = g_cooks,
-        };
-        const auto known = g_checked.find(handle.guid);
-        if (known != g_checked.end())
-        {
-            const checked_t& c = known->second;
-            if (c.version == now.version && c.library == now.library && c.cooks == now.cooks) { return c.issues; }
-        }
-        else if (g_checked.size() >= MOST_CHECKED) { g_checked.clear(); }
+        if (g_build.missing.empty()) { return false; }
+        return g_build.missing != g_build.asked || g_build.cooks == g_cooks || renderer::pipelines::refreshing() > 0;
+    }
 
-        checked_t& c = g_checked[handle.guid];
-        c = now;
-        c.issues = issues_of(effect);
-        const std::string path = assets::path_of(handle);
-        for (const asset_cook::graph_issue_t& i : g_cook_issues)
+    std::vector<asset_cook::unsaved_t> unsaved()
+    {
+        std::vector<asset_cook::unsaved_t> out;
+        for (const asset_handle_t handle : g_build.effects)
         {
-            if (i.effect == path) { add_issue(c.issues, {i.node, i.text}); }
+            if (!history::is_dirty({history::doc_kind_e::ASSET, handle.guid})) { continue; }
+            std::string text = data_edit::text_of(handle);
+            if (!text.empty()) { out.push_back({asset_files::source_of(assets::path_of(handle)), std::move(text)}); }
         }
-        return c.issues;
+        return out;
     }
 
     void init(editor_context_t&)
@@ -229,20 +273,14 @@ namespace tau::editor::particle_edit
                                  [](world_t& world, reflection::ref_t object, const reflection::field_t&)
                                  {
                                      particle_source_t& source = *object.as<particle_source_t>();
-                                     return draw_values(world, source.effect, source.values);
-                                 });
-        panels::add_field_drawer(reflection::type_hash<particle_child_t>(), hash_string("values"),
-                                 [](world_t& world, reflection::ref_t object, const reflection::field_t&)
-                                 {
-                                     particle_child_t& child = *object.as<particle_child_t>();
-                                     return draw_values(world, child.effect, child.values);
+                                     return effect_inspector::draw_values(world, source.effect, source.values);
                                  });
         panels::add_field_drawer(reflection::type_hash<nodes::input_t>(), hash_string("number"), &draw_number);
         data_edit::add(
             {.type_hash = reflection::type_hash<particle_effect_t>(),
              .open = [](world_t&, editor_context_t& ctx, const std::string& vfs) { effect_edit::open(ctx, vfs); },
-             .before_store = [](void* value) { particles::detail::give_ids(*static_cast<particle_effect_t*>(value)); },
-             .notes = &effect_notes});
+             .draw_inspector = &effect_inspector::draw,
+             .before_store = [](void* value) { detail::give_ids(*static_cast<particle_effect_t*>(value)); }});
     }
 
     void cooked(std::string_view name_space, std::span<const asset_cook::graph_issue_t> issues)
@@ -256,20 +294,25 @@ namespace tau::editor::particle_edit
 
     void update(world_t& world, editor_context_t& ctx)
     {
+        effect_inspector::update(world);
+        build_changed();
         g_playing.clear();
-        if (ctx.mode != editor_mode_e::EDIT || ctx.selection.empty())
+        const asset_handle_t open = effect_edit::effect();
+        if (ctx.mode != editor_mode_e::EDIT || (ctx.selection.empty() && !open.is_valid()))
         {
             g_paused = false;
             return;
         }
         const ecs::registry_t& reg = world.registry;
-        for (const ecs::entity_t entity : world.registry.view<particle_source_t>())
+        for (const auto [entity, source] : world.registry.view<particle_source_t>().each())
         {
-            if (ctx.selection.contains(guid_system::of(reg, entity)) || scene_edit::selected_above(world, ctx, entity))
+            if (ctx.selection.contains(guid_system::of(reg, entity)) ||
+                scene_edit::selected_above(world, ctx, entity) ||
+                (open.is_valid() && plays(source.effect.handle, open)))
             {
                 g_playing.push_back(entity);
             }
         }
-        particles::detail::preview(world, g_playing, g_paused ? 0.0 : time::get_dt());
+        detail::preview(world, g_playing, g_paused ? 0.0 : time::get_dt());
     }
 } // namespace tau::editor::particle_edit

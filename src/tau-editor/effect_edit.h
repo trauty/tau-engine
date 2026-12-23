@@ -22,8 +22,8 @@ namespace tau
 } // namespace tau
 
 // the open particle effect as a graph: what is in it by id, what may be linked, what changes it (an undo step each).
-// Its emitters, effects, exposed values and value nodes are the canvas's nodes, the steps an emitter's parts, their ids
-// the canvas's. The window is panels/particle_graph.cpp
+// Its emitters, effects, exposed values and value nodes are the canvas's nodes, the steps an emitter's parts, its
+// groups the canvas's, their ids too. The window is panels/particle_graph.cpp
 namespace tau::editor::effect_edit
 {
     using node_canvas::canvas_t;
@@ -53,6 +53,8 @@ namespace tau::editor::effect_edit
         CHILD,
         // an exposed value
         INPUT,
+        // a frame around some of the others
+        GROUP,
     };
     struct found_t
     {
@@ -67,7 +69,7 @@ namespace tau::editor::effect_edit
     // of a step or a value node, null: of something else
     nodes::node_t* node_of(u32 id);
     std::string label_of(u32 id);
-    // an emitter's, an effect's or an exposed value's
+    // an emitter's, an effect's, an exposed value's or a group's
     std::string* name_of(u32 id);
     // what is wrong with it, a line each
     std::string wrong_of(u32 id);
@@ -110,12 +112,20 @@ namespace tau::editor::effect_edit
     // at the list's end
     u32 add_step(world_t& world, u32 emitter, u32 list, const std::string& type);
 
-    void move(world_t& world, std::span<const u32> ids, vec2 by);
+    // into: a group they join, 0: they stay in theirs
+    void move(world_t& world, std::span<const u32> ids, vec2 by, u32 into = 0);
     void move_step(world_t& world, u32 step, const node_canvas::place_t& to);
+    // an exposed value is still found by the names it had
     void rename(world_t& world, u32 id, const std::string& name);
     void fold(world_t& world, u32 id, bool folded);
     // links by their inputs
     void remove(world_t& world, std::span<const u32> ids, std::span<const node_canvas::pin_t> links);
+
+    // those that may be in a group, out of the ones they are in; returns the new one, 0: none may
+    u32 group(world_t& world, std::span<const u32> ids);
+    // groups among them go, the others leave theirs
+    void ungroup(world_t& world, std::span<const u32> ids);
+    bool is_grouped(u32 id);
 
     void copy(std::span<const u32> ids);
     bool can_paste();

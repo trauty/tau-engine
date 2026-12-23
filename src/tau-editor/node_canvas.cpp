@@ -16,6 +16,7 @@ namespace tau::editor::node_canvas
     namespace
     {
         using drag_e = canvas_t::drag_e;
+        using rect_e = canvas_t::rect_e;
         using theme::color_e;
 
         // 0.25 .. 2
@@ -28,6 +29,10 @@ namespace tau::editor::node_canvas
         constexpr f32 READABLE = 7.0f;
         constexpr f32 COMFORTABLE = 9.0f;
         constexpr f32 DRAG_START = 4.0f;
+        // of a group's frame around its nodes, in the graph
+        constexpr f32 GROUP_SIDE = 16.0f;
+        constexpr f32 GROUP_GAP = 8.0f;
+
         // seconds the mouse rests on a title before its tooltip
         constexpr f32 HINT_AFTER = 0.5f;
 
@@ -77,10 +82,19 @@ namespace tau::editor::node_canvas
             f32 work_min = 0.0f;
             f32 work_max = 0.0f;
             f32 content_max = 0.0f;
+            // a frame waits for the sizes of its nodes
+            bool unsized = false;
         };
 
         frame_t f;
-        // links under nodes; a node's own channels
+        // groups under links under nodes; a node's own channels
+        enum layer_e : i32
+        {
+            GROUPS,
+            LINKS,
+            NODES,
+            LAYERS,
+        };
         ImDrawListSplitter g_layers;
         ImDrawListSplitter g_channels;
 
@@ -114,19 +128,48 @@ namespace tau::editor::node_canvas
             return io.KeyCtrl || io.KeyShift;
         }
 
-        void press(u32 id, bool part, std::string_view label)
+        void press(u32 id, rect_e of, std::string_view label)
         {
             canvas_t& c = *f.canvas;
             const bool was = c.is_selected(id);
-            c.drag = {.kind = drag_e::PRESSED, .id = id, .part = part, .from = to_graph(ImGui::GetMousePos())};
+            c.drag = {.kind = drag_e::PRESSED, .id = id, .of = of, .from = to_graph(ImGui::GetMousePos())};
             if (id == 0) { return; }
+            f.events.picked = true;
             c.drag.label = label;
             c.drag.at = c.rects[id].min;
-            c.raise(f.node);
+            if (f.node != 0) { c.raise(f.node); }
             if (adding() && was) { std::erase(c.selected, id); }
             else if (adding()) { c.selected.push_back(id); }
             else if (!was) { c.select(id); }
             c.drag.again = was && !adding();
+        }
+
+        void select_group(u32 id, std::span<const u32> nodes)
+        {
+            canvas_t& c = *f.canvas;
+            if (!adding()) { c.clear_selection(); }
+            for (const u32 node : nodes)
+            {
+                if (!c.is_selected(node)) { c.selected.push_back(node); }
+            }
+            std::erase(c.selected, id);
+            c.selected.push_back(id);
+        }
+
+        // at: the left top corner of its nodes
+        void press_group(u32 id, std::string_view label, std::span<const u32> nodes, vec2 at)
+        {
+            canvas_t& c = *f.canvas;
+            const bool was = c.is_selected(id);
+            press(id, rect_e::GROUP, label);
+            // as far as a node of it is moved, so they stay on the grid
+            c.drag.at = at;
+            if (!was || !adding())
+            {
+                select_group(id, nodes);
+                return;
+            }
+            std::erase_if(c.selected, [nodes](u32 s) { return std::ranges::find(nodes, s) != nodes.end(); });
         }
 
         // --- the view
@@ -184,12 +227,24 @@ namespace tau::editor::node_canvas
             using show_e = canvas_t::show_e;
             if (c.show == show_e::AS_IS || !c.measured) { return; }
             const show_e what = std::exchange(c.show, show_e::AS_IS);
+            const f32 at_one = f.scale / zoom_of(c.zoom_step);
+            const auto readable = [](i32 step) { return ImGui::GetFontSize() * zoom_of(step) >= COMFORTABLE; };
+            if (what == show_e::TITLE)
+            {
+                const auto r = c.rects.find(c.renaming);
+                if (r == c.rects.end()) { return; }
+                while (c.zoom_step < 0 && !readable(c.zoom_step)) { c.zoom_step++; }
+                f.scale = at_one * zoom_of(c.zoom_step);
+                c.corner = {r->second.min.x - 0.25f * (f.max.x - f.origin.x) / f.scale,
+                            r->second.min.y - 0.25f * (f.max.y - f.origin.y) / f.scale};
+                return;
+            }
             const bool all = what != show_e::SELECTED || c.selected.empty();
             vec2 min = {1e9f, 1e9f};
             vec2 max = {-1e9f, -1e9f};
             for (const auto& [id, r] : c.rects)
             {
-                if (all ? r.part : !c.is_selected(id)) { continue; }
+                if (all ? r.kind == rect_e::PART : !c.is_selected(id)) { continue; }
                 min = {std::min(min.x, r.min.x), std::min(min.y, r.min.y)};
                 max = {std::max(max.x, r.max.x), std::max(max.y, r.max.y)};
             }
@@ -198,13 +253,11 @@ namespace tau::editor::node_canvas
             const f32 margin = theme::space(theme::space_e::XXL);
             const vec2 room = {std::max(f.max.x - f.origin.x - 2.0f * margin, 16.0f),
                                std::max(f.max.y - f.origin.y - 2.0f * margin, 16.0f)};
-            const f32 at_one = f.scale / zoom_of(c.zoom_step);
             const auto fits = [&](i32 step)
             {
                 const f32 scale = at_one * zoom_of(step);
                 return (max.x - min.x) * scale <= room.x && (max.y - min.y) * scale <= room.y;
             };
-            const auto readable = [](i32 step) { return ImGui::GetFontSize() * zoom_of(step) >= COMFORTABLE; };
             c.zoom_step = 0;
             while (c.zoom_step > MIN_STEP && !fits(c.zoom_step) && (what != show_e::START || readable(c.zoom_step - 1)))
             {
@@ -380,12 +433,12 @@ namespace tau::editor::node_canvas
         }
 
         // what it covers, for the next frame
-        void keep_rect(u32 id, f32 top, bool part)
+        void keep_rect(u32 id, f32 top, rect_e kind)
         {
             canvas_t::rect_t& r = f.canvas->rects[id];
             r.min = to_graph({f.min.x, top});
             r.max = to_graph({f.min.x + f.width, f.y});
-            r.part = part;
+            r.kind = kind;
             r.frame = f.canvas->frame;
             r.drawn = f.drawn;
         }
@@ -604,7 +657,8 @@ namespace tau::editor::node_canvas
             c.selected = c.drag.before;
             for (const auto& [id, r] : c.rects)
             {
-                const bool in = !r.part && r.max.x >= min.x && r.max.y >= min.y && r.min.x <= max.x && r.min.y <= max.y;
+                const bool in = r.kind == rect_e::NODE && r.max.x >= min.x && r.max.y >= min.y && r.min.x <= max.x &&
+                                r.min.y <= max.y;
                 if (in && !c.is_selected(id)) { c.selected.push_back(id); }
             }
             f.draw->AddRectFilled(to_screen(min), to_screen(max), theme::color(color_e::INFO_SUBTLE));
@@ -622,7 +676,7 @@ namespace tau::editor::node_canvas
                 return;
             }
             if (!c.is_selected(d.id)) { c.select(d.id); }
-            d.kind = d.part ? drag_e::PART : drag_e::MOVE;
+            d.kind = d.of == rect_e::PART ? drag_e::PART : drag_e::MOVE;
         }
 
         // a press that was no drag
@@ -630,7 +684,7 @@ namespace tau::editor::node_canvas
         {
             if (c.drag.id != 0)
             {
-                if (c.drag.again) { c.select(c.drag.id); }
+                if (c.drag.again && c.drag.of != rect_e::GROUP) { c.select(c.drag.id); }
                 return;
             }
             if (!link)
@@ -660,11 +714,12 @@ namespace tau::editor::node_canvas
             const ImVec2 mouse = ImGui::GetMousePos();
             f.events.menu = true;
             f.events.at = to_graph(mouse);
-            f.events.menu_node = f.top;
+            f.events.menu_node = f.top != 0 ? f.top : c.on_group;
             u32 part = 0;
             for (const auto& [id, r] : c.rects)
             {
-                if (r.part && r.drawn == c.rects[f.top].drawn && contains(r, f.events.at)) { part = id; }
+                const bool in = f.top != 0 && r.kind == rect_e::PART && r.drawn == c.rects[f.top].drawn;
+                if (in && contains(r, f.events.at)) { part = id; }
             }
             if (part != 0) { f.events.menu_node = part; }
             f32 best = f.em * 0.8f;
@@ -685,7 +740,9 @@ namespace tau::editor::node_canvas
                     if (on && mouse.x >= p.row_min.x && mouse.x < p.row_max.x) { f.events.menu_pin = p.pin; }
                 }
             }
-            if (f.events.menu_node != 0 && !c.is_selected(f.events.menu_node)) { c.select(f.events.menu_node); }
+            const u32 node = f.events.menu_node;
+            // a group's nodes were selected with it as it was drawn
+            if (node != 0 && node != c.on_group && !c.is_selected(node)) { c.select(node); }
         }
     } // namespace
 
@@ -794,7 +851,7 @@ namespace tau::editor::node_canvas
         show(canvas);
         move_view(canvas);
         follow_drag(canvas);
-        if (pressed) { press(0, false, {}); }
+        if (pressed) { press(0, rect_e::NODE, {}); }
 
         const ImVec2 mouse = ImGui::GetMousePos();
         canvas_t::drag_t& d = canvas.drag;
@@ -816,18 +873,20 @@ namespace tau::editor::node_canvas
             const vec2 at = to_graph(mouse);
             for (const auto& [node, r] : canvas.rects)
             {
-                if (r.part || r.drawn < last || !contains(r, at)) { continue; }
+                if (r.kind != rect_e::NODE || r.drawn < last || !contains(r, at)) { continue; }
                 last = r.drawn;
                 f.top = node;
             }
         }
+        canvas.on_group = 0;
+        canvas.into = 0;
         f.on_background = f.on_background && f.top == 0;
 
         f.draw->PushClipRect(f.origin, f.max, true);
         f.draw->AddRectFilled(f.origin, f.max, theme::color(color_e::CANVAS));
         draw_dots();
-        g_layers.Split(f.draw, 2);
-        g_layers.SetCurrentChannel(f.draw, 1);
+        g_layers.Split(f.draw, LAYERS);
+        g_layers.SetCurrentChannel(f.draw, NODES);
         theme::push_zoom(zoom_of(canvas.zoom_step));
         f.em = ImGui::GetFontSize();
         f.readable = f.em >= READABLE;
@@ -837,7 +896,7 @@ namespace tau::editor::node_canvas
     {
         canvas_t& c = *f.canvas;
         std::ranges::sort(c.pins, {}, [](const canvas_t::drawn_pin_t& p) { return key_of(p.pin); });
-        g_layers.SetCurrentChannel(f.draw, 0);
+        g_layers.SetCurrentChannel(f.draw, LINKS);
         const canvas_t::drawn_link_t* under = c.measured ? draw_links() : nullptr;
         g_layers.Merge(f.draw);
 
@@ -846,10 +905,15 @@ namespace tau::editor::node_canvas
         if (kind == drag_e::PRESSED && done) { click(c, under); }
         if (kind == drag_e::LINK) { drag_link(c, done); }
         if (kind == drag_e::PART) { drag_part(c, done); }
-        if (kind == drag_e::BOX) { drag_box(c); }
+        if (kind == drag_e::BOX)
+        {
+            drag_box(c);
+            f.events.picked = done && !c.selected.empty();
+        }
         if (kind == drag_e::MOVE && done && (c.drag.by.x != 0.0f || c.drag.by.y != 0.0f))
         {
             f.events.moved = c.drag.by;
+            f.events.into = c.into;
         }
         if (done) { c.drag = {}; }
 
@@ -858,7 +922,9 @@ namespace tau::editor::node_canvas
 
         // gone from the graph
         std::erase_if(c.rects, [&c](const auto& r) { return r.second.frame != c.frame; });
-        c.measured = true;
+        c.measured = c.measured || c.frame > 1 || !f.unsized;
+        // its title was out of view or too small
+        if (c.renaming != 0 && c.rename_focus) { c.show = canvas_t::show_e::TITLE; }
         if (c.hint_frame != c.frame) { c.hinted = 0; }
 
         theme::pop_zoom();
@@ -870,6 +936,129 @@ namespace tau::editor::node_canvas
         events_t events = std::move(f.events);
         f = {};
         return events;
+    }
+
+    void group(u32 id, const group_t& group)
+    {
+        canvas_t& c = *f.canvas;
+        vec2 min = {1e9f, 1e9f};
+        vec2 max = {-1e9f, -1e9f};
+        for (const u32 node : group.nodes)
+        {
+            const auto r = c.rects.find(node);
+            // new: its size is known in the next frame
+            if (r == c.rects.end() || r->second.frame == 0)
+            {
+                f.unsized = true;
+                continue;
+            }
+            min = {std::min(min.x, r->second.min.x), std::min(min.y, r->second.min.y)};
+            max = {std::max(max.x, r->second.max.x), std::max(max.y, r->second.max.y)};
+        }
+        canvas_t::rect_t& rect = c.rects[id];
+        rect.kind = rect_e::GROUP;
+        rect.frame = c.frame;
+        if (min.x > max.x) { return; }
+
+        const f32 pad = theme::space(theme::space_e::L);
+        const f32 left = std::round(to_screen({min.x - GROUP_SIDE, 0.0f}).x);
+        const f32 right = std::round(to_screen({max.x + GROUP_SIDE, 0.0f}).x);
+        const f32 bottom = std::round(to_screen({0.0f, max.y + GROUP_SIDE}).y);
+        const char* text = group.comment.data();
+        const char* text_end = text + group.comment.size();
+        const f32 wrap = std::max(right - left - 2.0f * pad, f.em);
+        const f32 line = ImGui::GetFrameHeight();
+        f32 head = line;
+        if (!group.comment.empty())
+        {
+            head += ImGui::CalcTextSize(text, text_end, false, wrap).y + theme::space(theme::space_e::XS);
+        }
+        const f32 top = std::round(to_screen({0.0f, min.y - GROUP_GAP}).y - head);
+        rect.min = to_graph({left, top});
+        rect.max = to_graph({right, bottom});
+
+        const ImVec2 mouse = ImGui::GetMousePos();
+        const bool in = f.hovered && mouse.x >= left && mouse.x < right && mouse.y >= top && mouse.y < bottom;
+        if (in && c.drag.kind == drag_e::MOVE && c.drag.of != rect_e::GROUP)
+        {
+            const auto joins = [&](u32 s)
+            {
+                const auto r = c.rects.find(s);
+                return r != c.rects.end() && r->second.kind == rect_e::NODE &&
+                       std::ranges::find(group.nodes, s) == group.nodes.end();
+            };
+            // a group dragged along takes nobody in
+            if (!c.is_selected(id) && std::ranges::any_of(c.selected, joins)) { c.into = id; }
+        }
+        if (!c.measured || !overlaps({left, top}, {right, bottom})) { return; }
+
+        ImGui::PushID(static_cast<i32>(id));
+        const ImVec2 head_max = {right, top + head};
+        ImGui::SetCursorScreenPos({left, top});
+        ImGui::SetNextItemAllowOverlap();
+        ImGui::InvisibleButton("##group", {right - left, head});
+        const bool on = in && f.top == 0 && mouse.y < head_max.y && ImGui::IsItemHovered();
+        const bool was = c.is_selected(id);
+        if (ImGui::IsItemActivated()) { press_group(id, group.label, group.nodes, min); }
+        if (on)
+        {
+            c.on_group = id;
+            f.on_background = false;
+            const bool menu = ImGui::IsMouseReleased(ImGuiMouseButton_Right) &&
+                              ImGui::GetIO().MouseDragMaxDistanceSqr[ImGuiMouseButton_Right] < DRAG_START * DRAG_START;
+            if (menu && !was) { select_group(id, group.nodes); }
+            if (group.name && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) { c.rename(id, *group.name); }
+        }
+
+        g_layers.SetCurrentChannel(f.draw, GROUPS);
+        const f32 rounding = theme::radius(theme::radius_e::MEDIUM);
+        const bool selected = c.is_selected(id);
+        const ImU32 color = group.color != 0 ? group.color : theme::color(color_e::TEXT_MUTED);
+        f.draw->AddRectFilled({left, top}, {right, bottom}, ImGui::GetColorU32(color, 0.10f), rounding);
+        f.draw->AddRectFilled({left, top}, {right, top + line}, ImGui::GetColorU32(color, on ? 0.40f : 0.28f), rounding,
+                              ImDrawFlags_RoundCornersTop);
+        const bool takes = c.into == id;
+        f.draw->AddRect({left, top}, {right, bottom},
+                        selected || takes ? theme::color(color_e::ACCENT_HOVER) : ImGui::GetColorU32(color, 0.55f),
+                        rounding, 0, selected || takes ? 2.0f : 1.0f);
+        if (c.renaming == id && f.readable)
+        {
+            g_layers.SetCurrentChannel(f.draw, NODES);
+            f.line_min = {left, top};
+            rename_field(id, left + pad * 0.5f, right - pad * 0.5f);
+        }
+        else
+        {
+            ImFont* heading = theme::heading_font();
+            if (heading) { ImGui::PushFont(heading, 0.0f); }
+            const char* label = group.label.data();
+            const ImVec2 size = ImGui::CalcTextSize(label, label + group.label.size());
+            ImGui::RenderTextEllipsis(f.draw, {left + pad, std::round(top + (line - size.y) * 0.5f)},
+                                      {right - pad, top + line}, right - pad, label, label + group.label.size(), &size);
+            if (heading) { ImGui::PopFont(); }
+        }
+        if (!group.comment.empty())
+        {
+            f.draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), {left + pad, top + line},
+                            theme::color(color_e::TEXT_SECONDARY), text, text_end, wrap);
+        }
+        g_layers.SetCurrentChannel(f.draw, NODES);
+        ImGui::PopID();
+    }
+
+    inset_t group_inset(const canvas_t& canvas, u32 id, std::span<const u32> nodes)
+    {
+        inset_t out = {GROUP_SIDE, GROUP_GAP + 28.0f, GROUP_SIDE};
+        const auto frame = canvas.rects.find(id);
+        if (frame == canvas.rects.end() || frame->second.max.x <= frame->second.min.x) { return out; }
+        f32 top = 1e9f;
+        for (const u32 node : nodes)
+        {
+            const auto r = canvas.rects.find(node);
+            if (r != canvas.rects.end()) { top = std::min(top, r->second.min.y); }
+        }
+        if (top < 1e9f) { out.top = std::max(out.top, top - frame->second.min.y); }
+        return out;
     }
 
     void begin_node(u32 id, vec2 at, f32 width, const title_t& title)
@@ -907,7 +1096,7 @@ namespace tau::editor::node_canvas
             ImGui::SetCursorScreenPos(f.min);
             ImGui::SetNextItemAllowOverlap();
             ImGui::InvisibleButton("##node", {f.width, height});
-            if (ImGui::IsItemActivated()) { press(id, false, title.label); }
+            if (ImGui::IsItemActivated()) { press(id, rect_e::NODE, title.label); }
         }
         title_line(id, title, false);
     }
@@ -936,7 +1125,7 @@ namespace tau::editor::node_canvas
         g.CurrentWindow->WorkRect.Max.x = f.work_max;
         g.CurrentWindow->ContentRegionRect.Max.x = f.content_max;
         ImGui::PopID();
-        keep_rect(f.node, f.min.y, false);
+        keep_rect(f.node, f.min.y, rect_e::NODE);
         f.node = 0;
     }
 
@@ -967,7 +1156,7 @@ namespace tau::editor::node_canvas
                 ImGui::SetCursorScreenPos({f.min.x, f.y});
                 ImGui::SetNextItemAllowOverlap();
                 ImGui::InvisibleButton("##part", {f.width, height});
-                if (ImGui::IsItemActivated()) { press(id, true, title.label); }
+                if (ImGui::IsItemActivated()) { press(id, rect_e::PART, title.label); }
             }
         }
         title_line(id, title, true);
@@ -990,7 +1179,7 @@ namespace tau::editor::node_canvas
             }
         }
         ImGui::PopID();
-        keep_rect(f.part, f.part_y, true);
+        keep_rect(f.part, f.part_y, rect_e::PART);
         f.part = 0;
     }
 

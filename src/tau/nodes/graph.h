@@ -7,7 +7,9 @@
 #include "tau/nodes/types.h"
 #include "tau/reflection.h"
 
+#include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -102,6 +104,8 @@ namespace tau::nodes
         u32 id = 0;
         vec2 at;
         std::string name;
+        // names it had: values set and links made by those still reach it
+        std::vector<std::string> former;
         std::string tooltip;
         input_e type = input_e::NUMBER;
         vec4 number;
@@ -112,8 +116,34 @@ namespace tau::nodes
         vec2 range;
     };
 
+    enum class tint_e : u8
+    {
+        NONE,
+        GREEN,
+        BLUE,
+        VIOLET,
+        ORANGE,
+        RED,
+    };
+
+    // nodes in a frame of their own on the canvas; what they do stays the same
+    struct group_t
+    {
+        // unlike every node's
+        u32 id = 0;
+        std::string name;
+        std::string comment;
+        tint_e tint = tint_e::NONE;
+        // their ids, each in one group at most
+        std::vector<u32> nodes;
+    };
+
     // of a list by name, null: not in it
     TAU_ENGINE_API const value_t* find(const std::vector<value_t>& values, std::string_view name);
+    // what is set over a graph's own value: by its name, else by a former one
+    TAU_ENGINE_API const value_t* find(const std::vector<value_t>& values, const input_t& input);
+    // one of a graph's own values by its name, else by a former one; null: none
+    TAU_ENGINE_API const input_t* input_of(std::span<const input_t> inputs, std::string_view name);
     // into the list, in place of one of that name
     TAU_ENGINE_API void set(std::vector<value_t>& values, value_t value);
 } // namespace tau::nodes

@@ -48,5 +48,8 @@ namespace tau::particles::detail
     // it is left out: a circle, too many. Logged once for a version of the effect
     void report_child(u32 index, const particle_effect_t& effect, u32 child, std::string why);
 
+    // whether code of this hash has its kernels, the project's or the engine's
+    TAU_ENGINE_API bool has_kernels(u64 hash);
+
     void clear_programs();
 } // namespace tau::particles::detail
