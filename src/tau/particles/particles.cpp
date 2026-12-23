@@ -33,6 +33,8 @@ namespace tau::particles
         // the GPU adds up its own ages
         constexpr f64 DEATH_SLACK = 0.05;
         constexpr f32 MIN_LIFETIME = 1e-3f;
+        // of a world's room for one emitter that others start: how many that takes is a guess
+        constexpr u32 MAX_STARTED_BLOCKS = MAX_BLOCKS / 4;
 
         // which play an entity's particle_source_t is, beside the component
         struct play_ref_t
@@ -218,7 +220,7 @@ namespace tau::particles
             if (ring != NONE)
             {
                 const ring_t& r = s.rings[ring];
-                if (r.program != program || r.local != local) { close(s, ring); }
+                if (r.program != program || r.local != local || r.started) { close(s, ring); }
             }
             if (ring != NONE)
             {
@@ -339,6 +341,91 @@ namespace tau::particles
                 if (r.effect == effect && r.emitter == emitter) { return r.ring; }
             }
             return s.shared.emplace_back(shared_ring_t{effect, emitter, NONE}).ring;
+        }
+
+        f64 most_alive(const state_t& s, const fed_t& e, f32 amount);
+
+        // the most of an emitter's particles born within so many seconds
+        f64 most_born(const state_t& s, const fed_t& e, f32 amount, f64 seconds)
+        {
+            const settings_t& c = e.settings;
+            // bursts add up in the ring they share
+            const f64 shared =
+                e.own || e.ring == NONE ? 0.0 : static_cast<f64>(s.rings[e.ring].head - s.rings[e.ring].tail);
+            if (e.on == 0)
+            {
+                const f64 bursts = c.interval > 0.0f ? std::floor(seconds / c.interval) + 2.0 : 1.0;
+                return std::max(std::max(c.rate * amount, 0.0f) * seconds + scaled(whole(c.burst), amount) * bursts,
+                                shared);
+            }
+            const fed_t& parent = s.fed[e.parent];
+            if (e.on == TAU_PARTICLE_ALIVE)
+            {
+                const f64 parents = most_alive(s, parent, amount);
+                return std::max(parents * std::max(c.rate, 0.0f) * seconds + std::min(parents, 64.0), shared);
+            }
+            const f64 burst = whole(c.burst);
+            const f64 each = e.on == TAU_PARTICLE_ON_HIT ? std::clamp(c.hits, 1.0f, f32(TAU_PARTICLE_HITS_MAX)) : 1.0;
+            // those of different ages may end at once
+            const f64 spread =
+                e.on == TAU_PARTICLE_ON_END ? parent.settings.lifetime * parent.settings.lifetime_random : 0.0;
+            const f64 most = most_born(s, parent, amount, seconds + spread) * each * burst;
+            // they come unevenly
+            return std::max(most * 1.1 + burst, shared);
+        }
+
+        f64 most_alive(const state_t& s, const fed_t& e, f32 amount)
+        {
+            constexpr f64 LATE = 0.1;
+            return most_born(s, e, amount, std::max(e.settings.lifetime, MIN_LIFETIME) + LATE);
+        }
+
+        // the ring that others' particles start this emitter's in
+        void run_started(state_t& s, u32& ring, const particle_emitter_t& e, const fed_t& f, u32 program, bool local,
+                         const placed_t& at)
+        {
+            const f64 most = most_alive(s, f, at.amount);
+            const u32 blocks = std::min(blocks_for(most + 1.0), MAX_STARTED_BLOCKS);
+            if (most > static_cast<f64>(MAX_STARTED_BLOCKS) * BLOCK && !s.many_reported)
+            {
+                TAU_LOG_WARN("PARTICLES", "{}: others may start {:.0f} at once, room is for {}: not all are born",
+                             e.name, most, MAX_STARTED_BLOCKS * BLOCK);
+                s.many_reported = true;
+            }
+            if (ring != NONE)
+            {
+                const ring_t& r = s.rings[ring];
+                if (r.program != program || r.local != local || !r.started) { close(s, ring); }
+            }
+            const u32 before = ring != NONE ? s.rings[ring].capacity / BLOCK : 0;
+            if (blocks > before)
+            {
+                const u32 larger =
+                    open_ring(s, e, program, local, std::max(blocks, std::min(2 * before, MAX_STARTED_BLOCKS)));
+                if (larger != NONE)
+                {
+                    close(s, ring);
+                    ring = larger;
+                    ring_t& r = s.rings[ring];
+                    r.started = true;
+                    r.head = r.tail = r.drawn = r.capacity;
+                }
+            }
+            if (ring == NONE) { return; }
+            ring_t& r = s.rings[ring];
+            r.light = e.light;
+            r.full_resolution = e.full_resolution;
+            r.level = f.level;
+            r.lifetime = std::max(f.settings.lifetime, MIN_LIFETIME);
+            r.lifetime_random = std::clamp(f.settings.lifetime_random, 0.0f, 1.0f);
+            s.rings[s.fed[f.parent].ring].starts.push_back({
+                .ring = ring,
+                .step = f.step,
+                .on = f.on,
+                .hits = static_cast<u32>(std::clamp(f.settings.hits, 0.0f, f32(TAU_PARTICLE_HITS_MAX))),
+                .burst = static_cast<f32>(whole(f.settings.burst)),
+                .rate = std::max(f.settings.rate, 0.0f),
+            });
         }
 
         u32 version_of(asset_handle_t effect)
@@ -530,6 +617,38 @@ namespace tau::particles
             if (!own.begun) { own.began = settings; }
         }
 
+        // what starts which, among the emitters of the part being run
+        void find_starters(state_t& s, const play_t::part_t& part, const std::vector<particle_emitter_t>& emitters)
+        {
+            for (u32 i = 0; i < s.fed.size(); i++)
+            {
+                fed_t& f = s.fed[i];
+                if (!f.plays || f.level == 0) { continue; }
+                const plan_t& plan = program(part.emitters[i].program).plan;
+                const auto parent = std::ranges::find(emitters, plan.started_by, &particle_emitter_t::id);
+                const u32 p = static_cast<u32>(parent - emitters.begin());
+                if (parent == emitters.end() || !s.fed[p].plays) { continue; }
+                // as its kernels have it: an edit may be ahead of them
+                const std::vector<plan_t::start_t>& starts = program(part.emitters[p].program).plan.starts;
+                const auto step = std::ranges::find(starts, plan.started_step, &plan_t::start_t::node);
+                if (step == starts.end()) { continue; }
+                f.parent = p;
+                f.step = static_cast<u32>(step - starts.begin());
+                f.on = step->on;
+            }
+            // those that start each other share their rings, or none does
+            for (u32 changed = 1; changed != 0;)
+            {
+                changed = 0;
+                for (fed_t& f : s.fed)
+                {
+                    if (f.parent == NONE || f.own == s.fed[f.parent].own) { continue; }
+                    f.own = s.fed[f.parent].own = true;
+                    changed++;
+                }
+            }
+        }
+
         // false: every emitter came to its end. values: set over the effect's exposed ones
         bool run(state_t& s, play_t& play, const std::vector<nodes::value_t>& values, f64 dt)
         {
@@ -552,9 +671,10 @@ namespace tau::particles
                 // edited while it plays
                 for (size_t i = emitters.size(); i < part.emitters.size(); i++) { leave(s, part.emitters[i]); }
                 part.emitters.resize(emitters.size());
+                s.fed.assign(emitters.size(), {});
+                u32 levels = 0;
                 for (u32 i = 0; i < emitters.size(); i++)
                 {
-                    const particle_emitter_t& e = emitters[i];
                     play_t::emitter_t& own = part.emitters[i];
                     own.program = update_program(part.effect, part.version, *at.effect, i, own.program);
                     if (!program(own.program).playable())
@@ -564,18 +684,48 @@ namespace tau::particles
                         continue;
                     }
                     if (play.ending && own.block == NONE) { continue; }
-                    settings_t settings = settings_of(e);
-                    feed_emitter(s, at, own, settings);
+                    fed_t& f = s.fed[i];
+                    f.settings = settings_of(emitters[i]);
+                    feed_emitter(s, at, own, f.settings);
                     if (play.ending) { continue; }
-                    play.by_moment = play.by_moment || program(own.program).plan.frame.moment;
+                    const plan_t& plan = program(own.program).plan;
+                    play.by_moment = play.by_moment || plan.frame.moment;
+                    f.plays = true;
+                    f.level = plan.level;
+                    f.longest = f.settings.lifetime;
                     // a burst's with values of its own can't share
-                    u32& ring = placed || own.block != NONE ? own.ring : shared_ring(s, part.effect, i);
-                    const bool local = placed && e.local;
-                    more = run_emitter(s, play, own, e, settings, ring, local, at, dt) || more;
-                    play.longest = std::max(play.longest, settings.lifetime);
-                    if (ring == NONE) { continue; }
-                    read_block(s, s.rings[ring], own.block);
-                    if (local) { s.rings[ring].to_world = at.to_world; }
+                    f.own = placed || own.block != NONE;
+                    levels = std::max(levels, f.level);
+                }
+                if (play.ending) { continue; }
+                if (levels != 0) { find_starters(s, part, emitters); }
+
+                for (u32 level = 0; level <= levels; level++)
+                {
+                    for (u32 i = 0; i < emitters.size(); i++)
+                    {
+                        fed_t& f = s.fed[i];
+                        if (!f.plays || f.level != level) { continue; }
+                        const particle_emitter_t& e = emitters[i];
+                        play_t::emitter_t& own = part.emitters[i];
+                        u32& ring = f.own ? own.ring : shared_ring(s, part.effect, i);
+                        const bool local = placed && e.local;
+                        if (level == 0)
+                        {
+                            more = run_emitter(s, play, own, e, f.settings, ring, local, at, dt) || more;
+                        }
+                        else if (f.parent != NONE && s.fed[f.parent].ring != NONE)
+                        {
+                            f.longest += s.fed[f.parent].longest;
+                            run_started(s, ring, e, f, own.program, local, at);
+                        }
+                        f.ring = ring;
+                        play.longest = std::max(play.longest, f.longest);
+                        if (ring == NONE) { continue; }
+                        s.rings[ring].starts.clear();
+                        read_block(s, s.rings[ring], own.block);
+                        if (local) { s.rings[ring].to_world = at.to_world; }
+                    }
                 }
             }
             return more;
@@ -770,18 +920,66 @@ namespace tau::particles
             }
         }
 
+        // rings that others start may hold living ones as long as those do and their own lifetime on
+        void keep_started(state_t& s, f64 seen)
+        {
+            u32 levels = 0;
+            for (const ring_t& r : s.rings) { levels = std::max(levels, r.level); }
+            // a graph changed while they play: still behind all that start them
+            constexpr u32 MOST = 64;
+            bool raised = true;
+            for (u32 n = 0; n < MOST && raised; n++)
+            {
+                raised = false;
+                for (const ring_t& r : s.rings)
+                {
+                    for (const ring_t::start_t& start : r.starts)
+                    {
+                        ring_t& to = s.rings[start.ring];
+                        if (to.level > r.level) { continue; }
+                        to.level = r.level + 1;
+                        levels = std::max(levels, to.level);
+                        raised = true;
+                    }
+                }
+            }
+            for (u32 level = 0; level <= levels; level++)
+            {
+                for (ring_t& r : s.rings)
+                {
+                    if (!r.used || r.level != level) { continue; }
+                    if (r.started)
+                    {
+                        const bool lives = r.until > seen;
+                        if (lives && r.tail == r.head) { r.cleared = false; }
+                        r.tail = lives ? 0 : r.head;
+                    }
+                    if (r.tail == r.head) { continue; }
+                    for (const ring_t::start_t& start : r.starts)
+                    {
+                        ring_t& to = s.rings[start.ring];
+                        to.until = std::max(to.until, s.time + to.lifetime + DEATH_SLACK);
+                    }
+                }
+            }
+        }
+
         void retire_dead(state_t& s)
         {
+            // one that starts others does so at its end too: it stays until the GPU was there
+            const f64 seen = s.time - std::min(s.owed_dt, MAX_STEP);
             for (ring_t& r : s.rings)
             {
-                if (!r.used) { continue; }
-                while (r.expiry_count > 0 && r.expiries[r.expiry_first].at <= s.time)
+                if (!r.used || r.started) { continue; }
+                const f64 now = r.starts.empty() ? s.time : seen;
+                while (r.expiry_count > 0 && r.expiries[r.expiry_first].at <= now)
                 {
                     r.tail = r.expiries[r.expiry_first].end;
                     r.expiry_first = (r.expiry_first + 1) % static_cast<u32>(r.expiries.size());
                     r.expiry_count--;
                 }
             }
+            keep_started(s, seen);
             // dead before a frame drew them
             std::erase_if(s.births, [&](const birth_t& b) { return b.first + b.count <= s.rings[b.ring].tail; });
             for (u32 i = 0; i < s.rings.size(); i++)
@@ -792,6 +990,10 @@ namespace tau::particles
                 const auto shared = std::ranges::find(s.shared, i, &shared_ring_t::ring);
                 if (shared != s.shared.end()) { s.shared.erase(shared); }
                 else if (!r.closed) { continue; }
+                for (ring_t& from : s.rings)
+                {
+                    std::erase_if(from.starts, [i](const ring_t::start_t& start) { return start.ring == i; });
+                }
                 give_back(s.pages[r.page], {r.first / BLOCK, r.capacity / BLOCK});
                 read_block(s, r, NONE);
                 r = {};
@@ -835,7 +1037,7 @@ namespace tau::particles
         {
             if (!r.used) { continue; }
             out.rings++;
-            out.alive += static_cast<u32>(r.head - r.tail);
+            (r.started ? out.started : out.alive) += static_cast<u32>(r.head - r.tail);
         }
         out.slots = total_blocks(*s) * BLOCK;
         out.playing = static_cast<u32>(std::ranges::count(s->plays, false, &play_t::ending));

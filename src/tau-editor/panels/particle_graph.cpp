@@ -113,8 +113,17 @@ namespace tau::editor::panels
             for (const nodes::def_t* d : found) { offer(kind, d->group, d->label, d->tooltip, d->type); }
         }
 
+        bool is_event(const canvas::pin_t& pin)
+        {
+            using namespace particles::detail;
+            return pin.name == hash_string(pin.output ? STARTS : STARTED_BY);
+        }
+
         void search_values(vec2 at, const std::optional<canvas::pin_t>& end = {})
         {
+            const bool starts = end && is_event(*end);
+            // only a step starts it
+            if (starts && !end->output) { return; }
             g.entries.clear();
             g.choices.clear();
             g.emitter = 0;
@@ -125,6 +134,7 @@ namespace tau::editor::panels
                 offer(kind_e::EMITTER, "", "Emitter", "Particles of one kind");
                 offer(kind_e::CHILD, "", "Effect", "Another effect, played along");
             }
+            else if (starts) { offer(kind_e::EMITTER, "", "Emitter", "Particles that these start"); }
             else if (!end->output) { offer(kind_e::INPUT, "", "Exposed value", "Set by sources and the game"); }
             offer_nodes(kind_e::NODE, [&end](const nodes::def_t& d)
                         { return !d.is_step() && (!end || effect_edit::would_link(d, *end)); });
@@ -172,7 +182,7 @@ namespace tau::editor::panels
             u32 id = 0;
             switch (c.kind)
             {
-            case kind_e::EMITTER: id = effect_edit::add_emitter(world, g.at); break;
+            case kind_e::EMITTER: id = effect_edit::add_emitter(world, g.at, g.end); break;
             case kind_e::CHILD: id = effect_edit::add_child(world, g.at); break;
             case kind_e::STEP: id = effect_edit::add_step(world, g.emitter, g.list, c.type); break;
             case kind_e::NODE: id = effect_edit::add_node(world, c.type, g.at, g.end); break;
@@ -245,7 +255,13 @@ namespace tau::editor::panels
             }
         }
 
-        void draw_step(world_t& world, nodes::node_t& node)
+        bool is_linked(u32 from, std::string_view output)
+        {
+            return std::ranges::any_of(effect().links,
+                                       [&](const nodes::link_t& l) { return l.from == from && l.output == output; });
+        }
+
+        void draw_step(world_t& world, nodes::node_t& node, bool starts)
         {
             const nodes::def_t* def = nodes::library().find(node.type);
             const std::string wrong = effect_edit::wrong_of(node.id);
@@ -256,6 +272,11 @@ namespace tau::editor::panels
                                             .folded = node.folded,
                                             .wrong = wrong,
                                         });
+            if (starts)
+            {
+                using particles::detail::STARTS;
+                draw_pin(STARTS, true, type_e::EVENT, is_linked(node.id, STARTS));
+            }
             draw_own_inputs(world, node, def);
             canvas::end_part();
         }
@@ -282,6 +303,23 @@ namespace tau::editor::panels
             return changed;
         }
 
+        void draw_started_by(const particle_emitter_t& e)
+        {
+            using particles::detail::STARTED_BY;
+            const nodes::link_t* link = effect_edit::link_to(e.id, STARTED_BY);
+            if (canvas::row())
+            {
+                widgets::label_column("Started By");
+                ImGui::AlignTextToFramePadding();
+                const std::string from =
+                    link ? particle_edit::starter_name(effect(), link->from) : "Its own rate and burst";
+                ImGui::TextColored(theme::color_vec(theme::color_e::TEXT_MUTED), "%s", from.c_str());
+                widgets::field_tooltip("Link a step of another emitter's Start Others here: these are born where that "
+                                       "one's particles hit, end or are");
+            }
+            draw_pin(STARTED_BY, false, type_e::EVENT, link != nullptr);
+        }
+
         void draw_emitter(world_t& world, particle_emitter_t& e)
         {
             const std::string label = effect_edit::label_of(e.id);
@@ -293,7 +331,10 @@ namespace tau::editor::panels
                                 .name = &e.name,
                                 .can_fold = false,
                                 .wrong = wrong});
-            if (draw_settings(world, e.id, reflection::ref_of(e), EMITTER_TITLE))
+            draw_started_by(e);
+            std::vector<std::string_view> skip = particle_edit::unused_fields(effect(), e);
+            skip.insert(skip.end(), std::begin(EMITTER_TITLE), std::end(EMITTER_TITLE));
+            if (draw_settings(world, e.id, reflection::ref_of(e), skip))
             {
                 effect_edit::edited(world, "Change " + label);
             }
@@ -326,7 +367,8 @@ namespace tau::editor::panels
                     if (widgets::icon_button("##add", "add", "Add a step")) { search_steps(e.id, l); }
                 }
                 canvas::begin_list(l);
-                for (nodes::node_t& step : e.*lists[l].steps) { draw_step(world, step); }
+                const bool starts = lists[l].steps == &particle_emitter_t::start_others;
+                for (nodes::node_t& step : e.*lists[l].steps) { draw_step(world, step, starts); }
                 canvas::end_list();
                 ImGui::PopID();
             }
@@ -384,8 +426,7 @@ namespace tau::editor::panels
                 for (const nodes::pin_t& p : def->outputs)
                 {
                     const std::string& name = p.member.name;
-                    const bool linked = std::ranges::any_of(effect().links, [&](const nodes::link_t& l)
-                                                            { return l.from == node.id && l.output == name; });
+                    const bool linked = is_linked(node.id, name);
                     if (node.folded && !alone && !linked) { continue; }
                     if (!alone && !node.folded && canvas::row())
                     {
@@ -541,7 +582,7 @@ namespace tau::editor::panels
                     effect_edit::remove(world, {}, links);
                 };
             }
-            if (!pin.output)
+            if (!pin.output && !is_event(pin))
             {
                 if (ImGui::MenuItem("Expose"))
                 {

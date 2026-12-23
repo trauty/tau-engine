@@ -18,7 +18,7 @@ namespace tau
 } // namespace tau
 
 // sprites simulated on the GPU, in Play and by the game's clock; nothing comes back from them (no collisions with
-// physics, no events)
+// physics, no events for the game)
 namespace tau::particles
 {
     // the cooked shader of the effects' steps of Pixel: after the cooked trees are mounted (render/classes.h), and when
@@ -55,6 +55,8 @@ namespace tau::particles
     {
         // slots of living particles (whole blocks of them), those the GPU holds
         u32 alive = 0;
+        // room for those that others start: how many live there only the GPU knows
+        u32 started = 0;
         u32 slots = 0;
         u32 rings = 0;
         // sources and bursts that may still bear some

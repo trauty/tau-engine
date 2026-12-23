@@ -20,6 +20,8 @@ namespace tau::nodes
         TEXTURE,
         CURVE,
         GRADIENT,
+        // no value: what happens there makes something happen here
+        EVENT,
     };
 
     // how many numbers, 0: none

@@ -47,13 +47,14 @@ public namespace tau_nodes
     { p.velocity += random.cone(radians(spread)) * random.range(speed_min, speed_max); }
 
     [ParticleNode("Spawn/Speed Outward")]
-    [Tooltip("Leaves away from the source's middle, from where it was born")]
+    [Tooltip("Leaves away from the source's middle, from the middle itself in every direction")]
     public void outward(inout Particle p, inout ParticleRandom random,
                         [Tooltip("Metres per second")] float speed_min = 1.0f,
                         [Tooltip("Metres per second")] float speed_max = 1.0f)
     {
         const float d = length(p.position);
-        const float3 away = d > 1e-6f ? p.position / d : float3(0.0f, 1.0f, 0.0f);
+        float3 away = p.position / max(d, 1e-6f);
+        if (d <= 1e-6f) { away = random.direction(); }
         p.velocity += away * random.range(speed_min, speed_max);
     }
 
@@ -177,6 +178,50 @@ public namespace tau_nodes
     public void spin(inout Particle p, ParticleFrame f, [Salt] uint salt,
                      [Tooltip("Degrees a second at most")] float speed = 45.0f)
     { p.rotation += radians(speed) * (particle_random(p, salt) * 2.0f - 1.0f) * f.dt; }
+
+    // Start Others: what the emitters linked to it bear, their steps of Spawn as if the particle were their source
+
+    [ParticleNode("Start/On Hit")]
+    [Tooltip("Each time it hits a surface: their Burst, up away from the surface. Update needs Bounce, Stick or Die")]
+    public void start_on_hit(ParticleHit hit, inout ParticleStart o,
+                             [Range(0.0, 1.0)][Tooltip("The share of their Burst")] float amount = 1.0f,
+                             [Tooltip("Metres per second into the surface: slower hits start fewer; 0: all alike")]
+                             float full_speed = 0.0f,
+                             [Range(0.0, 1.0)][Tooltip("The share of its speed they start with")]
+                             float keep_speed = 0.0f,
+                             [Tooltip("Their up is the way it goes on instead")] bool along_motion = false)
+    {
+        o.amount = amount * (full_speed > 0.0f ? saturate(hit.speed / full_speed) : 1.0f);
+        o.speed = keep_speed;
+        o.along_motion = along_motion;
+    }
+
+    [ParticleNode("Start/On Death")]
+    [Tooltip("As its life ends, by its age or a surface: their Burst")]
+    public void start_on_death(ParticleEnd end, inout ParticleStart o,
+                               [Range(0.0, 1.0)][Tooltip("The share of their Burst")] float amount = 1.0f,
+                               [Range(0.0, 1.0)][Tooltip("The share of its speed they start with")]
+                               float keep_speed = 0.0f,
+                               [Tooltip("Their up is the way it went; off: away from the surface it is on, else the "
+                                        "world's up")] bool along_motion = false)
+    {
+        o.amount = amount;
+        o.speed = keep_speed;
+        o.along_motion = along_motion;
+    }
+
+    [ParticleNode("Start/While Alive")]
+    [Tooltip("As long as it lives, along its way: their Rate for each particle. Smoke behind a spark")]
+    public void start_alive(inout ParticleStart o,
+                            [Range(0.0, 1.0)][Tooltip("The share of their Rate")] float amount = 1.0f,
+                            [Range(0.0, 1.0)][Tooltip("The share of its speed they start with")] float keep_speed = 0.0f,
+                            [Tooltip("Their up is the way it goes; off: away from the surface it is on, else the "
+                                     "world's up")] bool along_motion = false)
+    {
+        o.amount = amount;
+        o.speed = keep_speed;
+        o.along_motion = along_motion;
+    }
 
     // Look
 
@@ -459,6 +504,10 @@ public namespace tau_nodes
         on_one = particle_on_surface(p);
         normal = particle_surface_normal(p, f);
     }
+
+    [ParticleNode("Values/Hit Speed")]
+    [Tooltip("Metres per second into the surface it just hit, 0: it hit none. For Start Others")]
+    public float hit_speed(ParticleHit hit) { return hit.speed; }
 
     [ParticleNode("Values/Distance to the Camera")]
     [Tooltip("Metres")]

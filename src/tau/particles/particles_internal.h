@@ -20,6 +20,8 @@ namespace tau { struct world_t; }
 namespace tau::particles::detail
 {
     constexpr u32 NONE = ~0u;
+    // a frame that comes late moves them at most this far
+    constexpr f64 MAX_STEP = 0.5;
 
     // a range of a page's slots, in blocks of TAU_PARTICLE_BLOCK
     struct range_t
@@ -90,6 +92,30 @@ namespace tau::particles::detail
         mat4 drawn_to_world;
         bool carried = false;
         u32 seed = 0;
+
+        // started by other rings' particles, on the GPU alone: they live in any slot (tail: 0, or head once all are
+        // dead); emitters from here to one the CPU bears
+        bool started = false;
+        u32 level = 0;
+        // no slot holds what was there before
+        bool cleared = false;
+        // some may live until then
+        f64 until = 0.0;
+        f32 lifetime = 0.0f;
+        f32 lifetime_random = 0.0f;
+
+        // what its own particles start
+        struct start_t
+        {
+            u32 ring = 0;
+            // its emitter's, by their places in the kernel; TAU_PARTICLE_ON_HIT ..
+            u32 step = 0;
+            u32 on = 0;
+            u32 hits = 0;
+            f32 burst = 0.0f;
+            f32 rate = 0.0f;
+        };
+        std::vector<start_t> starts;
     };
 
     // consecutive particles of a ring, waiting for the frame that puts them on the GPU
@@ -186,6 +212,24 @@ namespace tau::particles::detail
         u64 set = 0;
     };
 
+    // an emitter of the part being run
+    struct fed_t
+    {
+        settings_t settings;
+        // its kernels are there, and it has not ended
+        bool plays = false;
+        // with rings of its own, not the ones all bursts share
+        bool own = false;
+        // what starts it (another one of the part, its step's place), on 0: the CPU bears it
+        u32 on = 0;
+        u32 parent = NONE;
+        u32 step = 0;
+        u32 level = 0;
+        u32 ring = NONE;
+        // of its particles and those down to it, one after the other
+        f32 longest = 0.0f;
+    };
+
     // the ring every burst of an effect's emitter goes into
     struct shared_ring_t
     {
@@ -215,6 +259,7 @@ namespace tau::particles::detail
         u32 next_seed = 0;
         u32 next_play_seed = 0;
         bool full_reported = false;
+        bool many_reported = false;
         // the main view's, as last drawn
         vec3 camera;
         // Edit: preview's, for the next update
@@ -223,6 +268,7 @@ namespace tau::particles::detail
 
         // of the play being run
         std::vector<placed_t> placed;
+        std::vector<fed_t> fed;
         std::vector<nodes::passed_t> inputs;
         std::vector<nodes::passed_t> registers;
     };

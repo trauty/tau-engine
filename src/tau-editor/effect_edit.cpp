@@ -37,6 +37,7 @@ namespace tau::editor::effect_edit
         constexpr f32 COLUMN_GAP = 72.0f;
         constexpr f32 ROW_GAP = 32.0f;
         constexpr vec2 PASTED_BY = {32.0f, 32.0f};
+        constexpr u32 STARTED_BURST = 8;
 
         struct state_t
         {
@@ -257,6 +258,10 @@ namespace tau::editor::effect_edit
             switch (f.kind)
             {
             case kind_e::EMITTER:
+                if (!pin.output && pin.name == hash_string(detail::STARTED_BY))
+                {
+                    return end_t{std::string(detail::STARTED_BY), type_e::EVENT};
+                }
                 for (const reflection::field_t& field : reflection::type_of<particle_emitter_t>()->fields)
                 {
                     if (hash_string(field.name) != pin.name || pin.output || !detail::takes_link(field.name))
@@ -267,6 +272,13 @@ namespace tau::editor::effect_edit
                 }
                 break;
             case kind_e::STEP:
+                if (pin.output)
+                {
+                    const bool starts = detail::lists()[f.list].steps == &particle_emitter_t::start_others;
+                    if (!starts || pin.name != hash_string(detail::STARTS)) { break; }
+                    return end_t{std::string(detail::STARTS), type_e::EVENT};
+                }
+                [[fallthrough]];
             case kind_e::NODE:
             {
                 const nodes::def_t* def = def_of(*node_of(pin.node));
@@ -330,6 +342,20 @@ namespace tau::editor::effect_edit
             std::erase_if(effect.links,
                           [&link](const nodes::link_t& l) { return l.to == link.to && l.input == link.input; });
             effect.links.push_back(std::move(link));
+        }
+
+        // an emitter just linked to what starts it would start none
+        void start_some(particle_effect_t& effect, const nodes::link_t& link)
+        {
+            const auto e = std::ranges::find(effect.emitters, link.to, &particle_emitter_t::id);
+            if (link.input != detail::STARTED_BY || e == effect.emitters.end()) { return; }
+            const auto unset = [&](std::string_view field)
+            {
+                const auto sets = [&](const nodes::link_t& l) { return l.to == link.to && l.input == field; };
+                return detail::applies(effect, *e, field, nodes::library()) && std::ranges::none_of(effect.links, sets);
+            };
+            if (e->burst == 0 && unset("burst")) { e->burst = STARTED_BURST; }
+            if (e->rate <= 0.0f && unset("rate")) { e->rate = particle_emitter_t().rate; }
         }
 
         bool is_link_to(const nodes::link_t& l, const canvas_pin_t& to)
@@ -995,7 +1021,9 @@ namespace tau::editor::effect_edit
                    {
                        std::erase_if(effect.links, [&off](const nodes::link_t& l) { return is_link_to(l, off->to); });
                    }
-                   if (added) { put_link(effect, *added); }
+                   if (!added) { return; }
+                   put_link(effect, *added);
+                   start_some(effect, *added);
                });
     }
 
@@ -1028,8 +1056,9 @@ namespace tau::editor::effect_edit
 
     // --- more and less
 
-    u32 add_emitter(world_t& world, vec2 at)
+    u32 add_emitter(world_t& world, vec2 at, const std::optional<canvas_pin_t>& by)
     {
+        const std::optional<end_t> from = by && by->output ? end_of(*by) : std::nullopt;
         u32 id = 0;
         change(world, "Add Emitter",
                [&](particle_effect_t& effect)
@@ -1038,6 +1067,10 @@ namespace tau::editor::effect_edit
                    particle_emitter_t& e = effect.emitters.emplace_back();
                    e.id = id;
                    e.at = at;
+                   if (!from || from->type != type_e::EVENT) { return; }
+                   const nodes::link_t link = {by->node, from->name, id, std::string(detail::STARTED_BY)};
+                   put_link(effect, link);
+                   start_some(effect, link);
                });
         return id;
     }
@@ -1077,7 +1110,7 @@ namespace tau::editor::effect_edit
     u32 expose(world_t& world, const canvas_pin_t& input, vec2 at)
     {
         const std::optional<end_t> end = end_of(input);
-        if (!end || input.output) { return 0; }
+        if (!end || input.output || end->type == type_e::EVENT) { return 0; }
         const found_t f = find(input.node);
 
         nodes::input_t made;

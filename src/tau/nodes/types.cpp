@@ -14,7 +14,8 @@ namespace tau::nodes
         case type_e::FLOAT4: return 4;
         case type_e::TEXTURE:
         case type_e::CURVE:
-        case type_e::GRADIENT: return 0;
+        case type_e::GRADIENT:
+        case type_e::EVENT: return 0;
         default: return 1;
         }
     }
@@ -39,6 +40,7 @@ namespace tau::nodes
         case type_e::TEXTURE: return "texture";
         case type_e::CURVE: return "Curve";
         case type_e::GRADIENT: return "Gradient";
+        case type_e::EVENT: return "event";
         default: return "?";
         }
     }

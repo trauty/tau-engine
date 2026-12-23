@@ -17,10 +17,16 @@ namespace tau::reflection
             .field<&particle_emitter_t::id>(hidden)
             .field<&particle_emitter_t::at>(hidden)
             .field<&particle_emitter_t::name>()
-            .field<&particle_emitter_t::rate>(min(0.0), units::PER_SECOND, tooltip("Born a second"))
-            .field<&particle_emitter_t::burst>(tooltip("Born at once as it starts"))
+            .field<&particle_emitter_t::rate>(min(0.0), units::PER_SECOND,
+                                              tooltip("Born a second, or a second from each particle that starts it"))
+            .field<&particle_emitter_t::burst>(
+                tooltip("Born at once as it starts, or at each hit or death that starts it"))
             .field<&particle_emitter_t::interval>(min(0.0), units::SECONDS,
                                                   tooltip("From one burst to the next. 0: one burst only"))
+            .field<&particle_emitter_t::hits>(
+                range(1.0, 63.0),
+                tooltip("Only the first so many hits of a particle start it: fewer cost less, room is "
+                        "kept for all of them"))
             .field<&particle_emitter_t::lifetime>(min(0.001), units::SECONDS)
             .field<&particle_emitter_t::lifetime_random>(
                 range(0.0, 1.0), tooltip("A particle lives up to this share of the lifetime less"))
@@ -34,6 +40,9 @@ namespace tau::reflection
                         "several times as fast"))
             .field<&particle_emitter_t::spawn>(tooltip("Its steps at a particle's birth, in this order"))
             .field<&particle_emitter_t::update>(tooltip("Its steps every frame, in this order"))
+            .field<&particle_emitter_t::start_others>(tooltip(
+                "When one of its particles starts those of other emitters: splashes, smoke behind a spark. Link a "
+                "step to an emitter's Started By"))
             .field<&particle_emitter_t::look>(tooltip("Its steps for how a particle is seen, in this order"))
             .field<&particle_emitter_t::pixel>(tooltip(
                 "Its steps for each pixel of a particle, in this order, after its texture. While an effect with "

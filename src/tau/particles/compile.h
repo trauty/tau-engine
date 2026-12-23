@@ -6,6 +6,7 @@
 #include "tau/nodes/types.h"
 #include "tau/particles/effect.h"
 
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -42,6 +43,25 @@ namespace tau::particles::detail
     // whether links set this field of an emitter
     TAU_ENGINE_API bool takes_link(std::string_view field);
 
+    // a link from a step of Start Others to an emitter: its output, the emitter's input
+    inline constexpr std::string_view STARTS = "starts";
+    inline constexpr std::string_view STARTED_BY = "started_by";
+    // the step whose particles start an emitter's, by its place; nullopt: the CPU bears them, or the link leads nowhere
+    struct starter_t
+    {
+        // into the effect's
+        u32 emitter = 0;
+        // into its Start Others
+        u32 step = 0;
+    };
+    TAU_ENGINE_API std::optional<starter_t> starter_of(const particle_effect_t& effect,
+                                                       const particle_emitter_t& emitter);
+    // when such a step does: TAU_PARTICLE_ON_HIT ..
+    TAU_ENGINE_API u32 starts_on(const nodes::def_t& def);
+    // whether a field counts for an emitter, by what starts it: a rate for those that living ones start, ..
+    TAU_ENGINE_API bool applies(const particle_effect_t& effect, const particle_emitter_t& emitter,
+                                std::string_view field, const nodes::library_t& library);
+
     // the parameters as the kernels read them, but for what is only known as they are uploaded
     struct block_t
     {
@@ -72,6 +92,7 @@ namespace tau::particles::detail
         f32 rate = 0.0f;
         f32 burst = 0.0f;
         f32 interval = 0.0f;
+        f32 hits = 0.0f;
         f32 lifetime = 0.0f;
         f32 lifetime_random = 0.0f;
         f32 delay = 0.0f;
@@ -97,6 +118,12 @@ namespace tau::particles::detail
             nodes::type_e is = nodes::type_e::FLOAT;
             f32 settings_t::* to = nullptr;
         };
+        struct start_t
+        {
+            u32 node = 0;
+            // TAU_PARTICLE_ON_HIT ..
+            u32 on = 0;
+        };
 
         // the kernels', 0: none
         u64 hash = 0;
@@ -109,6 +136,13 @@ namespace tau::particles::detail
         nodes::program_t frame;
         std::vector<feed_t> feeds;
         std::vector<setting_feed_t> setting_feeds;
+        // its steps of Start Others, as its kernels number them
+        std::vector<start_t> starts;
+        // what bears its particles, 0: the CPU: an emitter's id, that one's step; emitters from here to one of the
+        // CPU's
+        u32 started_by = 0;
+        u32 started_step = 0;
+        u32 level = 0;
 
         // whether what sets these exposed values (a bit each) needs a block and settings of its own
         bool differs(u64 set) const { return frame.moment || (frame.uses & set) != 0; }

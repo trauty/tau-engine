@@ -22,6 +22,8 @@ public static const uint PARTICLE_ORIENTED = TAU_PARTICLE_ORIENTED;
 // a function that is a node of the effects' graphs, "Group/Name" in their menus. What it takes says where it fits:
 //   inout Particle                      a step of Update (with ParticleFrame), of Spawn (with inout ParticleRandom), of both
 //   inout ParticleSurfaces              a step of Update: what the scene's surfaces do to it
+//   inout ParticleStart                 a step of Start Others: at a hit with ParticleHit, at the end of its life with
+//                                       ParticleEnd, else as long as it lives
 //   inout ParticleLook                  a step of Look
 //   inout ParticlePixel                 a step of Pixel (with ParticlePixelInput, and Particle to read)
 //   none, with a result or out ones     a value, for the inputs of others
@@ -138,6 +140,40 @@ public ParticleSurfaces particle_surfaces()
     return s;
 }
 
+// the surface it hit in this frame, the hardest hit of them
+public struct ParticleHit
+{
+    // where its middle was, in the particles' space; the surface's side it came from
+    public float3 position;
+    public float3 normal;
+    // metres a second into it; 0: it hit none
+    public float speed;
+    // of the frame, after it
+    public float seconds_left;
+};
+
+public ParticleHit particle_no_hit() { return { float3(0.0f), float3(0.0f), 0.0f, 0.0f }; }
+
+// whether its life came to its end in this frame, by its age, a surface or a step
+public struct ParticleEnd
+{
+    public bool ended;
+    // of the frame, after it
+    public float seconds_left;
+};
+
+// what a particle starts of the emitters linked to a step of Start Others: born where it is, their steps of Spawn in a
+// frame of its own as if it were their source. The step says it each time, once the particle has moved
+public struct ParticleStart
+{
+    // the share of their Burst (at a hit, at its end) or of their Rate (while it lives), [0, 1]
+    public float amount;
+    // the share of its speed they start with
+    public float speed;
+    // their up is the way it goes; else away from the surface it is on, in the air the world's up
+    public bool along_motion;
+};
+
 public uint particle_contact(Particle p) { return (p.surface >> TAU_PARTICLE_CONTACT_SHIFT) & 3u; }
 
 // how many surfaces it hit, at most 63
@@ -146,10 +182,11 @@ public uint particle_hits(Particle p) { return p.surface >> TAU_PARTICLE_HITS_SH
 public bool particle_on_surface(Particle p) { return particle_contact(p) >= TAU_PARTICLE_CONTACT_RESTING; }
 // of the last one it hit, in the particles' space; up before
 public float3 particle_surface_normal(Particle p, ParticleFrame f)
-{
-    if (particle_hits(p) == 0u) { return -f.down; }
-    return oct_decode(float2(p.surface & 0xFFFu, (p.surface >> 12) & 0xFFFu) * (2.0f / 4095.0f) - 1.0f);
-}
+{ return particle_hits(p) == 0u ? -f.down : unpack_normal(p.surface); }
+
+// Particle.surface's
+public float3 unpack_normal(uint surface)
+{ return oct_decode(float2(surface & 0xFFFu, (surface >> 12) & 0xFFFu) * (2.0f / 4095.0f) - 1.0f); }
 
 public uint pack_surface(uint hits, uint contact, float3 normal)
 {

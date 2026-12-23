@@ -34,13 +34,15 @@ bool find_surface(float3 origin, float3 dir, float begin, float tmax, out TraceH
 
 public struct ParticleOnSurfaces : IParticleMove
 {
-    public static void move(inout Particle p, ParticleSurfaces s, ParticleFrame f, float3 before)
+    public static void move(inout Particle p, ParticleSurfaces s, ParticleFrame f, float3 before, out ParticleHit hit)
     {
         if (s.on_hit == PARTICLE_PASS)
         {
-            ParticleFree::move(p, s, f, before);
+            ParticleFree::move(p, s, f, before, hit);
             return;
         }
+        // in the world until the end
+        hit = particle_no_hit();
         ParticleEmitterData* e = f.emitter;
         const float3 origin = float3(e.to_world[0].w, e.to_world[1].w, e.to_world[2].w);
         const float radius = max(s.radius * p.scale, 1e-3f);
@@ -77,18 +79,18 @@ public struct ParticleOnSurfaces : IParticleMove
                 ahead = back + radius;
             }
 
-            TraceHit hit;
+            TraceHit seen;
             float3 moved;
             const float3 from = x - dir * back;
-            const bool found = find_surface(from, dir, down ? 0.0f : back, back + ahead, hit, moved);
+            const bool found = find_surface(from, dir, down ? 0.0f : back, back + ahead, seen, moved);
             float3 m = -dir;
             float touch = way;
             float3 surface = 0.0f;
             if (found)
             {
-                m = hit_geo_normal(hit);
+                m = hit_geo_normal(seen);
                 if (dot(m, dir) > 0.0f) { m = -m; }
-                touch = hit.t - back - radius / max(-dot(m, dir), 1.0f / AHEAD);
+                touch = seen.t - back - radius / max(-dot(m, dir), 1.0f / AHEAD);
                 surface = moved * e.inv_dt;
             }
             if (down)
@@ -116,19 +118,24 @@ public struct ParticleOnSurfaces : IParticleMove
                 // as fast as it was there
                 v -= pull * left;
             }
-            const float gap = dot(x - (from + dir * hit.t), m);
+            const float gap = dot(x - (from + dir * seen.t), m);
             if (down || gap < radius) { x += m * (radius - gap); }
             ride = surface;
             normal = m;
 
+            const float into = -dot(v - surface, m);
+            const ParticleHit one = { x, m, into, left };
             if (s.on_hit == PARTICLE_STICK)
             {
-                hits += on ? 0u : 1u;
+                if (!on)
+                {
+                    hits++;
+                    if (into > hit.speed) { hit = one; }
+                }
                 v = surface;
                 contact = TAU_PARTICLE_CONTACT_STUCK;
                 break;
             }
-            const float into = -dot(v - surface, m);
             // it leaves it by itself
             if (into <= 0.0f)
             {
@@ -151,6 +158,7 @@ public struct ParticleOnSurfaces : IParticleMove
             if (!on || !rests)
             {
                 hits++;
+                if (into > hit.speed) { hit = one; }
                 p.age += s.life_lost * p.lifetime;
                 if (s.on_hit == PARTICLE_DIE)
                 {
@@ -164,6 +172,11 @@ public struct ParticleOnSurfaces : IParticleMove
         p.position = to_particles(e, x - origin);
         p.velocity = to_particles(e, v - particle_space_velocity(e, p.position));
         p.surface = pack_surface(hits, contact, normalize(to_particles(e, normal)));
+        if (hit.speed > 0.0f)
+        {
+            hit.position = to_particles(e, hit.position - origin);
+            hit.normal = normalize(to_particles(e, hit.normal));
+        }
         if (!alive) { p.lifetime = 0.0f; }
     }
 };

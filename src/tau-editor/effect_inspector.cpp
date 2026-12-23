@@ -85,8 +85,9 @@ namespace tau::editor::effect_inspector
         // an input's row that a link sets: where from, a press goes there
         void link_row(const particle_effect_t& effect, const nodes::link_t& link, const char* label)
         {
+            const bool starts = link.input == particles::detail::STARTED_BY;
             const std::string place = particles::detail::place_of(effect, link.from, nodes::library());
-            std::string from = last_of(place);
+            std::string from = starts ? particle_edit::starter_name(effect, link.from) : last_of(place);
             const auto node = std::ranges::find(effect.nodes, link.from, &nodes::node_t::id);
             const nodes::def_t* def = node != effect.nodes.end() ? nodes::library().find(node->type) : nullptr;
             if (def && def->outputs.size() > 1) { from += " > " + node_edit::label_of(link.output); }
@@ -123,10 +124,14 @@ namespace tau::editor::effect_inspector
         bool draw_emitter(world_t& world, const particle_effect_t& effect, particle_emitter_t& e)
         {
             // its steps are the graph's
-            std::vector<std::string_view> skip;
+            std::vector<std::string_view> skip = particle_edit::unused_fields(effect, e);
             for (const reflection::field_t& field : reflection::type_of<particle_emitter_t>()->fields)
             {
                 if (field.type->kind == reflection::kind_e::LIST) { skip.push_back(field.name); }
+            }
+            if (const nodes::link_t* link = link_to(effect, e.id, particles::detail::STARTED_BY))
+            {
+                link_row(effect, *link, "Started By");
             }
             return draw_settings(world, effect, e.id, reflection::ref_of(e), skip);
         }

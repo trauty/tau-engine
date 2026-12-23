@@ -47,22 +47,25 @@ namespace tau::particles::detail
             bool written;
             // no argument: made where a step asks for it
             const char* made = nullptr;
+            // one for each step, by its place
+            bool each = false;
         };
 
         // of LISTS, in their order
         struct stage_t
         {
             const char* head;
-            const char* begin;
-            const char* end;
             std::span<const context_t> contexts;
+            const char* begin = nullptr;
+            const char* end = nullptr;
         };
 
         constexpr list_t LISTS[] = {
-            {"Spawn",  &particle_emitter_t::spawn },
-            {"Update", &particle_emitter_t::update},
-            {"Look",   &particle_emitter_t::look  },
-            {"Pixel",  &particle_emitter_t::pixel },
+            {"Spawn",        &particle_emitter_t::spawn       },
+            {"Update",       &particle_emitter_t::update      },
+            {"Start Others", &particle_emitter_t::start_others},
+            {"Look",         &particle_emitter_t::look        },
+            {"Pixel",        &particle_emitter_t::pixel       },
         };
 
         constexpr context_t SPAWN[] = {
@@ -76,6 +79,13 @@ namespace tau::particles::detail
         };
         // of UPDATE: asked for, the kernel looks for surfaces
         constexpr u32 SURFACES = 1u << 2;
+        constexpr context_t START[] = {
+            {"Particle", "p", false},
+            {"ParticleFrame", "f", false},
+            {"ParticleHit", "hit", false},
+            {"ParticleEnd", "end", false},
+            {"ParticleStart", "o.of", true, nullptr, true}
+        };
         constexpr context_t LOOK[] = {
             {"Particle",      "p", false},
             {"ParticleFrame", "f", false},
@@ -88,15 +98,21 @@ namespace tau::particles::detail
             {"ParticlePixel", "o", true}
         };
         // the kernels', then Pixel
-        constexpr size_t KERNEL_STAGES = 3;
+        constexpr size_t KERNEL_STAGES = 4;
         const stage_t STAGES[] = {
-            {"public void spawn(inout Particle p, inout ParticleRandom random)",                nullptr,                              nullptr,     SPAWN},
-            {"public void update(inout Particle p, ParticleFrame f, inout ParticleSurfaces s)", nullptr,                              nullptr,
-             UPDATE                                                                                                                                     },
-            {"public ParticleLook look(Particle p, ParticleFrame f)",                           "ParticleLook o = particle_look(p);", "return o;",
-             LOOK                                                                                                                                       },
-            {"public ParticlePixel pixel(ParticlePixelInput s, ParticleOfPixel at)",
-             "ParticlePixel o = particle_pixel(s);",                                                                                  "return o;", PIXEL},
+            {.head = "public void spawn(inout Particle p, inout ParticleRandom random)", .contexts = SPAWN},
+            {.head = "public void update(inout Particle p, ParticleFrame f, inout ParticleSurfaces s)",
+             .contexts = UPDATE},
+            {.head = "public void start(Particle p, ParticleFrame f, ParticleHit hit, ParticleEnd end, "
+                     "inout ParticleStarts o)", .contexts = START},
+            {.head = "public ParticleLook look(Particle p, ParticleFrame f)",
+             .contexts = LOOK,
+             .begin = "ParticleLook o = particle_look(p);",
+             .end = "return o;"},
+            {.head = "public ParticlePixel pixel(ParticlePixelInput s, ParticleOfPixel at)",
+             .contexts = PIXEL,
+             .begin = "ParticlePixel o = particle_pixel(s);",
+             .end = "return o;"},
         };
         static_assert(std::size(LISTS) == std::size(STAGES));
 
@@ -117,11 +133,18 @@ namespace tau::particles::detail
             {"rate",            &settings_t::rate           },
             {"burst",           &settings_t::burst          },
             {"interval",        &settings_t::interval       },
+            {"hits",            &settings_t::hits           },
             {"lifetime",        &settings_t::lifetime       },
             {"lifetime_random", &settings_t::lifetime_random},
             {"delay",           &settings_t::delay          },
             {"duration",        &settings_t::duration       },
         };
+
+        bool takes(const def_t& def, std::string_view context)
+        {
+            return std::ranges::any_of(def.args, [context](const arg_t& a)
+                                       { return a.kind == arg_e::CONTEXT && a.type == context; });
+        }
 
         // of types that fit
         std::string convert(const std::string& code, type_e from, type_e to)
@@ -247,6 +270,8 @@ namespace tau::particles::detail
 
             size_t list = 0;
             const stage_t* stage = nullptr;
+            // the step's in its list
+            u32 place = 0;
             code_t body = {};
             // of the stage's contexts, a bit each
             u32 asked = 0;
@@ -444,7 +469,7 @@ namespace tau::particles::detail
                             return {};
                         }
                         asked |= 1u << (context - stage->contexts.data());
-                        code = context->name;
+                        code = context->each ? fmt::format("{}[{}]", context->name, place) : context->name;
                         break;
                     }
                     }
@@ -463,12 +488,6 @@ namespace tau::particles::detail
                 const def_t* def = library.find(node.type);
                 if (!def) { issue(node.id, fmt::format("There is no node {}: renamed or removed?", node.type)); }
                 return def;
-            }
-
-            static bool takes(const def_t& def, std::string_view context)
-            {
-                return std::ranges::any_of(def.args, [context](const arg_t& a)
-                                           { return a.kind == arg_e::CONTEXT && a.type == context; });
             }
 
             // whether a value changes from step to step: it reads what they write, itself or through what is linked to
@@ -584,6 +603,11 @@ namespace tau::particles::detail
                 for (const link_t& link : effect.links)
                 {
                     if (link.to != emitter.id) { continue; }
+                    if (link.input == STARTED_BY)
+                    {
+                        started();
+                        continue;
+                    }
                     const auto setting = std::ranges::find(SETTINGS, link.input, &setting_name_t::name);
                     if (setting == std::end(SETTINGS))
                     {
@@ -594,6 +618,50 @@ namespace tau::particles::detail
                     {
                         out.plan.setting_feeds.push_back({from->from, from->type, setting->value});
                     }
+                }
+            }
+
+            // by another emitter's particles
+            void started()
+            {
+                const std::optional<starter_t> by = starter_of(effect, emitter);
+                if (!by)
+                {
+                    issue(emitter.id, "The step that started it is gone");
+                    return;
+                }
+                u32 level = 0;
+                for (std::optional<starter_t> up = by; up; up = starter_of(effect, effect.emitters[up->emitter]))
+                {
+                    if (++level > effect.emitters.size())
+                    {
+                        issue(emitter.id, "It would start itself");
+                        return;
+                    }
+                }
+                const particle_emitter_t& from = effect.emitters[by->emitter];
+                out.plan.started_by = from.id;
+                out.plan.started_step = from.start_others[by->step].id;
+                out.plan.level = level;
+            }
+
+            // surfaces: its particles hit some
+            void starts(bool surfaces)
+            {
+                for (const node_t& node : emitter.start_others)
+                {
+                    const def_t* def = library.find(node.type);
+                    if (!def) { continue; }
+                    const u32 on = starts_on(*def);
+                    if (on == TAU_PARTICLE_ON_HIT && !surfaces)
+                    {
+                        issue(node.id, "It hits nothing: Update needs a step of Surfaces, as Bounce");
+                    }
+                    if (out.plan.starts.size() == TAU_PARTICLE_STARTS)
+                    {
+                        issue(node.id, fmt::format("More than {} steps that start others", u32(TAU_PARTICLE_STARTS)));
+                    }
+                    out.plan.starts.push_back({node.id, on});
                 }
             }
 
@@ -614,7 +682,12 @@ namespace tau::particles::detail
                 made.clear();
                 kept.clear();
                 variables = 0;
-                for (const node_t& node : emitter.*LISTS[of].steps) { step(node); }
+                place = 0;
+                for (const node_t& node : emitter.*LISTS[of].steps)
+                {
+                    step(node);
+                    place++;
+                }
 
                 line(to, "");
                 line(to, std::string("    ") + s.head);
@@ -662,11 +735,14 @@ namespace tau::particles::detail
             {
                 code_t functions;
                 bool surfaces = false;
+                const bool starter = !emitter.start_others.empty();
                 for (size_t i = 0; i < KERNEL_STAGES; i++)
                 {
+                    if (!starter && STAGES[i].contexts.data() == START) { continue; }
                     function(i, functions);
                     surfaces = surfaces || (stage->contexts.data() == UPDATE && (asked & SURFACES) != 0);
                 }
+                starts(surfaces);
                 fill_fields(0);
 
                 const auto entry = [](std::string_view name, std::string_view call)
@@ -677,15 +753,15 @@ namespace tau::particles::detail
                                        u32(TAU_PARTICLE_BLOCK), name, call);
                 };
                 const std::string head =
-                    fmt::format("{}{}import tau_particle_sim;\n{}\n"
-                                "public struct Emitter : IParticleEmitter\n{{\n{}",
-                                GENERATED, surfaces ? "import tau_particle_collide;\n" : "", imports(), fields);
-                out.kernels =
-                    assemble(head, std::move(functions),
-                             "};\n" +
-                                 entry(KERNEL_UPDATE, surfaces ? "particle_update<Emitter, ParticleOnSurfaces>"
-                                                               : "particle_update<Emitter, ParticleFree>") +
-                                 entry(KERNEL_LOOK, "particle_look_group<Emitter>"));
+                    fmt::format("{}{}import tau_particle_{};\n{}\n"
+                                "public struct Emitter : IParticle{}\n{{\n{}",
+                                GENERATED, surfaces ? "import tau_particle_collide;\n" : "", starter ? "start" : "sim",
+                                imports(), starter ? "Starter" : "Emitter", fields);
+                const std::string update = fmt::format("particle_update{}<Emitter, Particle{}>",
+                                                       starter ? "_and_start" : "", surfaces ? "OnSurfaces" : "Free");
+                out.kernels = assemble(head, std::move(functions),
+                                       "};\n" + entry(KERNEL_UPDATE, update) +
+                                           entry(KERNEL_LOOK, "particle_look_group<Emitter>"));
                 out.plan.hash = std::max<u64>(hash_string64(out.kernels.text), 1);
             }
 
@@ -750,8 +826,52 @@ namespace tau::particles::detail
     bool takes_link(std::string_view field)
     { return std::ranges::find(SETTINGS, field, &setting_name_t::name) != std::end(SETTINGS); }
 
+    std::optional<starter_t> starter_of(const particle_effect_t& effect, const particle_emitter_t& emitter)
+    {
+        const auto link = std::ranges::find_if(effect.links, [&](const link_t& l)
+                                               { return l.to == emitter.id && l.input == STARTED_BY; });
+        if (link == effect.links.end() || link->output != STARTS) { return std::nullopt; }
+        for (u32 i = 0; i < effect.emitters.size(); i++)
+        {
+            const std::vector<node_t>& steps = effect.emitters[i].start_others;
+            const auto step = std::ranges::find(steps, link->from, &node_t::id);
+            if (step != steps.end()) { return starter_t{i, static_cast<u32>(step - steps.begin())}; }
+        }
+        return std::nullopt;
+    }
+
+    u32 starts_on(const def_t& def)
+    {
+        if (takes(def, "ParticleHit")) { return TAU_PARTICLE_ON_HIT; }
+        return takes(def, "ParticleEnd") ? TAU_PARTICLE_ON_END : TAU_PARTICLE_ALIVE;
+    }
+
+    bool applies(const particle_effect_t& effect, const particle_emitter_t& emitter, std::string_view field,
+                 const nodes::library_t& library)
+    {
+        const std::optional<starter_t> by = starter_of(effect, emitter);
+        const def_t* def = by ? library.find(effect.emitters[by->emitter].start_others[by->step].type) : nullptr;
+        const u32 on = def ? starts_on(*def) : 0;
+        if (field == "hits") { return on == TAU_PARTICLE_ON_HIT; }
+        if (!by) { return true; }
+        if (field == "rate") { return on == TAU_PARTICLE_ALIVE; }
+        if (field == "burst") { return on != TAU_PARTICLE_ALIVE; }
+        return field != "interval" && field != "delay" && field != "duration";
+    }
+
     settings_t settings_of(const particle_emitter_t& e)
-    { return {e.rate, static_cast<f32>(e.burst), e.interval, e.lifetime, e.lifetime_random, e.delay, e.duration}; }
+    {
+        return {
+            .rate = e.rate,
+            .burst = static_cast<f32>(e.burst),
+            .interval = e.interval,
+            .hits = static_cast<f32>(e.hits),
+            .lifetime = e.lifetime,
+            .lifetime_random = e.lifetime_random,
+            .delay = e.delay,
+            .duration = e.duration,
+        };
+    }
 
     bool feed(const plan_t& plan, std::span<const nodes::passed_t> registers, block_t& block)
     {

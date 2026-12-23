@@ -21,7 +21,9 @@ namespace tau
     };
 
     // particles of one kind: how they are born, move and look are lists of steps, nodes in the order they run
-    // ([ParticleNode], tau_particle.slang)
+    // ([ParticleNode], tau_particle.slang). A link from a step of another one's Start Others to its "started_by": that
+    // one's particles bear them, on the GPU: burst at a hit or a death, rate a second from each living one; interval,
+    // delay and duration are for the others only
     struct TAU_ENGINE_API particle_emitter_t
     {
         // its own in the effect, never 0, unlike every node's too: links to it set rate .. duration, by values that are
@@ -36,6 +38,8 @@ namespace tau
         // at once as it starts, and again every interval (seconds, 0: only then)
         u32 burst = 0;
         f32 interval = 0.0f;
+        // started by hits: the first so many of a particle, at most 63. Room is kept for all of them
+        u32 hits = 3;
         // seconds; a particle's own is up to lifetime_random of it shorter
         f32 lifetime = 2.0f;
         f32 lifetime_random = 0.0f;
@@ -51,6 +55,8 @@ namespace tau
 
         std::vector<nodes::node_t> spawn;
         std::vector<nodes::node_t> update;
+        // after the engine moved the particle: when it starts those of other emitters
+        std::vector<nodes::node_t> start_others;
         std::vector<nodes::node_t> look;
         // each pixel of a sprite, after its texture; none: that is it. While one with such steps plays, all sprites are
         // drawn by the shader that has everyone's

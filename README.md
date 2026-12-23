@@ -566,6 +566,34 @@ give what dies on a surface no longer a lifetime than its way there needs.
 It takes a ray or two for each particle in a frame: for 10,000 in Sponza 0.03 ms on an RTX 4070, on
 cards without ray queries several times that. Emitters without such a step cost nothing more.
 
+#### Particles that start others
+
+Splashes under rain, smoke behind a spark, a firework: a step of **Start Others** makes an emitter's
+particles start those of another one, whose **Started By** it is linked to in the graph:
+
+* **On Hit**, where one hits a surface: the other emitter's **Burst** each time, up away from the surface.
+  With a **Full Speed** slower hits start fewer. It needs a step of Surfaces. **Hits** says how many hits
+  of a particle count, 3 at first.
+* **On Death**, where its life ends, by its age or a surface: the Burst once.
+* **While Alive**, all along its way: the **Rate** for each particle.
+
+They are born the moment and at the place it happens, not once a frame, and their steps of Spawn run
+as if that particle were their source: **Speed Outward** without a shape goes every way, a cone opens
+around the surface's normal. **Keep Speed** gives them a share of its speed, **Along Motion** turns
+their up the way it goes; its scale and its **Number** go to them too. The value **Hit Speed** says how
+hard a hit was.
+
+A step may start several emitters, an emitter has one that starts it, and those that were started may
+start others. Not in a circle, and at most four such steps in an emitter.
+
+How many are started only the GPU knows, so room is kept for the most there can be: rate, burst, lifetime
+and hits of all emitters on the way multiply. The statistics show it. An emitter has room for 262,144
+that others start: past that the log warns, and what finds no place is not born. Hits that no longer
+matter and lifetimes longer than what is seen are the first to cut.
+
+10,000 sparks with a trail of 60 a second each cost 0.05 ms on an RTX 4070, 0.01 ms more than if the CPU bore
+as many. 5,000 started by one particle in one frame take 0.02 ms.
+
 #### Snow, rain and dust around the camera
 
 **Stay around the Camera**, a step of Update, keeps an emitter's particles in a box around the camera:
@@ -576,11 +604,12 @@ its own.
 
 #### Steps and values
 
-An emitter has four lists of steps, each run from top to bottom:
+An emitter has five lists of steps, each run from top to bottom:
 
 * **Spawn**, once at a particle's birth: where it is, which way it leaves, how large it is.
 * **Update**, every frame: gravity, drag, turbulence, what changes its speed, what surfaces do to it. The
   engine then moves it.
+* **Start Others**, every frame: when it starts particles of other emitters; most have none.
 * **Look**, every frame: size, colour, emission, texture, how it is stretched. Nothing it sets is kept.
 * **Pixel**, for every pixel of its sprites, where a texture is not enough; most emitters have none.
 
@@ -601,12 +630,14 @@ such a mistake plays as it last worked; the others are not held up by it.
 #### The graph window
 
 A double click on an effect in Assets opens it as a graph, beside the scene at first. An emitter is
-one node with its settings and four lists of steps; values, exposed values and effects inside it are
+one node with its settings and five lists of steps; values, exposed values and effects inside it are
 nodes around it, and every number is edited where it stands.
 
 * **Add**: Space or the right click menu, then type. The **+** of a list adds a step to it.
 * **Link**: drag from one pin to another. Let go over nothing, it offers what fits. Dragged off an
   input, a link moves or comes off. What can't be linked says why at the mouse.
+* **Start**: a step of Start Others has a pin of its own, for the **Started By** of other emitters. Let go
+  over nothing, it adds one. Settings that then count for nothing are hidden.
 * **Steps** are dragged within their list, into another one or to another emitter.
 * **Expose** in an input's menu makes it an exposed value, linked, with the number it had. **Reset**
   brings back its default.
@@ -705,12 +736,13 @@ public float blink(ParticleFrame f, float per_second = 2.0f)
 
 What it takes says where it belongs: `inout Particle` makes a step of Update, or of Spawn with an
 `inout ParticleRandom`; `inout ParticleSurfaces` a step of Update too, `inout ParticleLook` one of
-Look, `inout ParticlePixel` one of Pixel; one
-that changes none of them and returns something, or has `out` parameters, is a value. A value that
-takes the `ParticlePixelInput`, where on the sprite the pixel is, only links to steps of Pixel. All other parameters are its inputs, with their
-defaults, `[Range]`, `[Color]`, `[Texture]`, `[Enum]` and `[Tooltip]` in the editor; a `Curve` or a
-`Gradient` may be one. Its name in a graph is the file's and the function's (`forces.attract`), so
-renaming either loses it there.
+Look, `inout ParticlePixel` one of Pixel, `inout ParticleStart` one of Start Others: with a
+`ParticleHit` at each hit, with a `ParticleEnd` at its death, else as long as it lives. One that
+changes none of them and returns something, or has `out` parameters, is a value. A value that takes
+the `ParticlePixelInput`, where on the sprite the pixel is, only links to steps of Pixel. All other
+parameters are its inputs, with their defaults, `[Range]`, `[Color]`, `[Texture]`, `[Enum]` and
+`[Tooltip]` in the editor; a `Curve` or a `Gradient` may be one. Its name in a graph is the file's
+and the function's (`forces.attract`), so renaming either loses it there.
 `tau_particle.slang` has the whole contract, `particle_nodes.slang` the engine's nodes.
 
 ### Text and 2D drawing

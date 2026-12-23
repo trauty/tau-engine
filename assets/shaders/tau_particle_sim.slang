@@ -25,17 +25,20 @@ public interface IParticleEmitter
 public interface IParticleMove
 {
     // before: its velocity as the steps found it
-    static void move(inout Particle p, ParticleSurfaces s, ParticleFrame f, float3 before);
+    static void move(inout Particle p, ParticleSurfaces s, ParticleFrame f, float3 before, out ParticleHit hit);
 }
 
 // nothing is in the way (else tau_particle_collide.slang's)
 public struct ParticleFree : IParticleMove
 {
-    public static void move(inout Particle p, ParticleSurfaces s, ParticleFrame f, float3 before)
-    { p.position += (before + p.velocity) * (0.5f * f.dt); }
+    public static void move(inout Particle p, ParticleSurfaces s, ParticleFrame f, float3 before, out ParticleHit hit)
+    {
+        p.position += (before + p.velocity) * (0.5f * f.dt);
+        hit = particle_no_hit();
+    }
 };
 
-ParticleParams* params() { return (ParticleParams*)pc.object_buffer; }
+public ParticleParams* params() { return (ParticleParams*)pc.object_buffer; }
 
 bool lane_used(ParticleGroup g, uint lane)
 {
@@ -43,67 +46,158 @@ bool lane_used(ParticleGroup g, uint lane)
     return lane >= (g.lanes & mask) && lane < ((g.lanes >> TAU_PARTICLE_LANE_BITS) & mask);
 }
 
-// born in the source's frame, carried to the particles' space
-Particle born<E : IParticleEmitter>(E steps, ParticleSpawn* s, uint slot)
+// where and when a particle is born
+struct ParticleBirth
+{
+    // its source's frame to the particles' space
+    float3x4 to_space;
+    // the source's, which has moved on since; what the particle starts with on top of its steps'
+    float3 source_velocity;
+    float3 velocity;
+    float scale;
+    float custom;
+    // seconds ago
+    float age;
+    float lifetime;
+    float lifetime_random;
+    uint seed;
+};
+
+// from a source
+ParticleBirth birth_of(ParticleSpawn* s, uint slot)
 {
     const uint k = (slot + s.capacity - s.slot) % s.capacity;
-    const uint seed = pcg_hash(s.seed + pcg_hash(s.index + k));
-    ParticleRandom random = ParticleRandom(seed);
+    ParticleBirth b;
+    b.to_space = s.to_space;
+    b.source_velocity = s.velocity;
+    b.velocity = 0.0f;
+    b.scale = s.scale;
+    b.custom = 0.0f;
+    b.age = s.age - s.age_step * float(k);
+    b.lifetime = s.lifetime;
+    b.lifetime_random = s.lifetime_random;
+    b.seed = pcg_hash(s.seed + pcg_hash(s.index + k));
+    return b;
+}
+
+// started by another particle (tau_particle_start.slang), as that one left it
+ParticleBirth birth_of(ParticleEmitterData* e, Particle p)
+{
+    // the world's, as particles::burst makes a frame of its up
+    const float3 up = unpack_normal(p.surface);
+    const float3 z = normalize(cross(abs(up.x) < 0.9f ? float3(1.0f, 0.0f, 0.0f) : float3(0.0f, 0.0f, 1.0f), up));
+    const float3 x = to_particles(e, cross(up, z) * p.scale);
+    const float3 y = to_particles(e, up * p.scale);
+    const float3 w = to_particles(e, z * p.scale);
+    ParticleBirth b;
+    b.to_space = float3x4(float4(x.x, y.x, w.x, p.position.x), float4(x.y, y.y, w.y, p.position.y),
+                          float4(x.z, y.z, w.z, p.position.z));
+    b.source_velocity = 0.0f;
+    b.velocity = p.velocity;
+    b.scale = p.scale;
+    b.custom = p.custom;
+    b.age = p.age;
+    b.lifetime = e.lifetime;
+    b.lifetime_random = e.lifetime_random;
+    b.seed = p.seed;
+    return b;
+}
+
+// born in the source's frame, carried to the particles' space
+Particle born<E : IParticleEmitter>(E steps, ParticleBirth b)
+{
+    ParticleRandom random = ParticleRandom(b.seed);
     Particle p;
     p.position = 0.0f;
-    p.age = s.age - s.age_step * float(k);
+    p.age = b.age;
     p.velocity = 0.0f;
-    p.lifetime = s.lifetime * (1.0f - s.lifetime_random * random.next());
+    p.lifetime = b.lifetime * (1.0f - b.lifetime_random * random.next());
     p.scale = 1.0f;
     p.rotation = 0.0f;
-    p.custom = 0.0f;
-    p.seed = pcg_hash(seed ^ 0xA511E9B3u);
+    p.custom = b.custom;
+    p.seed = pcg_hash(b.seed ^ 0xA511E9B3u);
     p.surface = 0u;
     const float lifetime = p.lifetime;
     steps.spawn(p, random);
     p.lifetime = min(p.lifetime, lifetime);
     // where the source was then
-    p.position = mul(s.to_space, float4(p.position, 1.0f)) - s.velocity * p.age;
-    p.velocity = mul(s.to_space, float4(p.velocity, 0.0f));
-    p.scale *= s.scale;
+    p.position = mul(b.to_space, float4(p.position, 1.0f)) - b.source_velocity * p.age;
+    p.velocity = mul(b.to_space, float4(p.velocity, 0.0f)) + b.velocity;
+    p.scale *= b.scale;
     return p;
+}
+
+// a particle's way through a frame
+public struct ParticleWay
+{
+    // seconds of the frame it was there, 0: it does not live
+    public float dt;
+    // as it began; its lifetime as its steps left it
+    public float3 from;
+    public float age;
+    public float lifetime;
+    public uint hits;
+    public ParticleHit hit;
+};
+
+// a lane's particle: moved and aged, or born and moved for the rest of the frame; false: none lives there
+public bool update_lane<E : IParticleEmitter, M : IParticleMove>(E steps, ParticleGroup g, uint lane, out Particle p,
+                                                                 out ParticleFrame f, out ParticleWay way)
+{
+    ParticleEmitterData* e = (ParticleEmitterData*)params().emitters + g.emitter;
+    p = {};
+    f = {};
+    way = {};
+    if (!lane_used(g, lane)) { return false; }
+    const uint slot = g.first + lane;
+    Particle* at = (Particle*)e.slots + slot;
+
+    float dt = params().dt;
+    p = *at;
+    const bool spawned = g.spawn != TAU_PARTICLE_SPAWN_NONE;
+    if (spawned || p.lifetime < 0.0f)
+    {
+        ParticleBirth b;
+        if (spawned) { b = birth_of((ParticleSpawn*)params().spawns + g.spawn, slot); }
+        else { b = birth_of(e, p); }
+        p = born(steps, b);
+        dt = p.age;
+        p.age = 0.0f;
+    }
+    else if (!(p.age < p.lifetime)) { return false; }
+    f = particle_frame(e, dt, params().time, params().camera);
+    way.from = p.position;
+    way.age = p.age;
+    way.hits = particle_hits(p);
+    if (dt > 0.0f)
+    {
+        const float3 before = p.velocity;
+        ParticleSurfaces s = particle_surfaces();
+        steps.update(p, f, s);
+        way.lifetime = p.lifetime;
+        M::move(p, s, f, before, way.hit);
+        p.age += dt;
+        way.dt = dt;
+    }
+    // a value that ran away ends it
+    if (!all(isfinite(p.position)) || !all(isfinite(p.velocity)))
+    {
+        p.lifetime = 0.0f;
+        way.dt = 0.0f;
+    }
+    *at = p;
+    return true;
 }
 
 // a kernel of TAU_PARTICLE_BLOCK lanes: the living move and age, this frame's are born
 public void particle_update<E : IParticleEmitter, M : IParticleMove>(uint3 gid, uint lane)
 {
     const ParticleGroup g = ((ParticleGroup*)params().groups)[pc.custom_data + gid.x];
-    if (!lane_used(g, lane)) { return; }
-    ParticleEmitterData* e = (ParticleEmitterData*)params().emitters + g.emitter;
-    const uint slot = g.first + lane;
-    Particle* at = (Particle*)e.slots + slot;
-    const E steps = particle_params<E>(e.params);
-
+    const E steps = particle_params<E>(((ParticleEmitterData*)params().emitters + g.emitter).params);
     Particle p;
-    float dt = params().dt;
-    if (g.spawn != TAU_PARTICLE_SPAWN_NONE)
-    {
-        p = born(steps, (ParticleSpawn*)params().spawns + g.spawn, slot);
-        dt = p.age;
-        p.age = 0.0f;
-    }
-    else
-    {
-        p = *at;
-        if (!(p.age < p.lifetime)) { return; }
-    }
-    if (dt > 0.0f)
-    {
-        const ParticleFrame f = particle_frame(e, dt, params().time, params().camera);
-        const float3 before = p.velocity;
-        ParticleSurfaces s = particle_surfaces();
-        steps.update(p, f, s);
-        M::move(p, s, f, before);
-        p.age += dt;
-    }
-    // a value that ran away ends it
-    if (!all(isfinite(p.position)) || !all(isfinite(p.velocity))) { p.lifetime = 0.0f; }
-    *at = p;
+    ParticleFrame f;
+    ParticleWay way;
+    update_lane<E, M>(steps, g, lane, p, f, way);
 }
 
 uint unorm16(float x) { return uint(saturate(x) * 65535.0f + 0.5f); }

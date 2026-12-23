@@ -14,6 +14,7 @@ namespace tau
     struct world_t;
     struct editor_context_t;
     struct particle_effect_t;
+    struct particle_emitter_t;
 } // namespace tau
 
 // particle effects in Edit: the selected sources, those below selected entities and those of the open graph or the
@@ -31,6 +32,13 @@ namespace tau::editor::particle_edit
     const std::vector<nodes::issue_t>& check(asset_handle_t handle, const particle_effect_t& effect);
     // the same, a line each with the node's place
     std::vector<std::string> notes(asset_handle_t handle, const particle_effect_t& effect);
+
+    // of a step of Start Others: "Sparks > On Hit"
+    std::string starter_name(const particle_effect_t& effect, u32 step);
+    // fields of an emitter that count for nothing by what starts it, those a link sets apart
+    std::vector<std::string_view> unused_fields(const particle_effect_t& effect, const particle_emitter_t& emitter);
+    // "512 alive", and the room for those that particles start
+    std::string alive_text(const world_t& world);
 
     // the code of a changed graph is not there yet: a cook will bring it, or has something against it
     bool is_building();

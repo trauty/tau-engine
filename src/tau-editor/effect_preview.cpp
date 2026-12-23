@@ -1,6 +1,7 @@
 #include "effect_preview.h"
 
 #include "tau-editor/events.h"
+#include "tau-editor/particle_edit.h"
 #include "tau-editor/preview.h"
 #include "tau-editor/settings.h"
 #include "tau-editor/theme.h"
@@ -312,7 +313,7 @@ namespace tau::editor::effect_preview
         draw_buttons(look);
         draw_grip(min, size, scale);
 
-        const std::string alive = std::to_string(particles::stats(*g.world).alive) + " alive";
+        const std::string alive = particle_edit::alive_text(*g.world);
         const ImVec2 text = ImGui::CalcTextSize(alive.c_str());
         const ImVec2 at = {max.x - text.x - 3.0f * pad, max.y - text.y - 2.0f * pad};
         draw_backing({at.x - pad, at.y}, {at.x + text.x + pad, at.y + text.y});

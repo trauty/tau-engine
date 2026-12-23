@@ -102,7 +102,8 @@ namespace tau::editor::effect_edit
     void reset_value(world_t& world, const node_canvas::pin_t& input);
 
     // those return the new one's id, 0: nothing happened. end: linked to it where one of its pins fits
-    u32 add_emitter(world_t& world, vec2 at);
+    // by: a step of Start Others
+    u32 add_emitter(world_t& world, vec2 at, const std::optional<node_canvas::pin_t>& by = {});
     u32 add_child(world_t& world, vec2 at);
     u32 add_input(world_t& world, nodes::input_e type, vec2 at);
     // an exposed value in place of an input's own, like it

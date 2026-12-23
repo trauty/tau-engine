@@ -147,6 +147,7 @@ namespace tau::editor::node_edit
         case type_e::TEXTURE: return IM_COL32(206, 134, 96, 255);
         case type_e::CURVE: return IM_COL32(186, 200, 104, 255);
         case type_e::GRADIENT: return IM_COL32(212, 188, 150, 255);
+        case type_e::EVENT: return IM_COL32(228, 232, 228, 255);
         }
         return IM_COL32_WHITE;
     }
@@ -180,6 +181,7 @@ namespace tau::editor::node_edit
         case type_e::TEXTURE: return "Texture";
         case type_e::CURVE: return "Curve";
         case type_e::GRADIENT: return "Gradient";
+        case type_e::EVENT: return "Start";
         }
         return "";
     }
@@ -304,6 +306,7 @@ namespace tau::editor::node_edit
         case type_e::CURVE: return input_e::CURVE;
         case type_e::GRADIENT: return input_e::GRADIENT;
         case type_e::ANY:
+        case type_e::EVENT:
         case type_e::FLOAT: break;
         }
         return input_e::NUMBER;

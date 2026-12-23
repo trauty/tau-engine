@@ -42,6 +42,7 @@ namespace tau::renderer::particles
 {
     using tau::particles::detail::birth_t;
     using tau::particles::detail::block_t;
+    using tau::particles::detail::MAX_STEP;
     using tau::particles::detail::NO_PLACE;
     using tau::particles::detail::NONE;
     using tau::particles::detail::own_block_t;
@@ -60,8 +61,12 @@ namespace tau::renderer::particles
         constexpr const char* DRAW_PATH = "engine://assets/shaders/particle_draw.slang";
         constexpr const char* HALF_PATH = "engine://assets/shaders/particle_half.slang";
         constexpr u32 BLOCK = TAU_PARTICLE_BLOCK;
-        // a frame that comes late moves them at most this far
-        constexpr f64 MAX_STEP = 0.5;
+        // a page: its slots, then a count for each block, read by rings that others start
+        constexpr VkDeviceSize BLOCK_BYTES = BLOCK * sizeof(gpu::Particle);
+
+        VkDeviceSize page_bytes(const page_t& p) { return p.blocks * (BLOCK_BYTES + sizeof(u32)); }
+        VkDeviceSize count_offset(const page_t& p, const ring_t& r)
+        { return p.blocks * BLOCK_BYTES + r.first / BLOCK * sizeof(u32); }
 
         struct pipelines_t
         {
@@ -85,6 +90,16 @@ namespace tau::renderer::particles
             pipelines::pipeline_h kernel;
             u32 first = 0;
             u32 count = 0;
+            // after all of the levels before
+            u32 level = 0;
+        };
+
+        // a new ring's slots or count
+        struct clear_t
+        {
+            VkBuffer buffer = VK_NULL_HANDLE;
+            VkDeviceSize offset = 0;
+            VkDeviceSize size = 0;
         };
 
         // a world's particles as this frame's views read them
@@ -103,6 +118,7 @@ namespace tau::renderer::particles
             bool half = false;
             std::vector<run_t> runs;
             std::vector<u32> pages;
+            graph::pass_h clear;
             graph::pass_h update;
             // per ring: in this frame
             std::vector<bool> ring_drawn;
@@ -126,6 +142,7 @@ namespace tau::renderer::particles
         {
             // into g_kernels
             u32 kernels = 0;
+            u32 level = 0;
             gpu::ParticleGroup group;
         };
         struct kernels_t
@@ -135,6 +152,10 @@ namespace tau::renderer::particles
         };
         std::vector<gpu::ParticleEmitterData> g_emitters;
         std::vector<gpu::ParticleSpawn> g_spawns;
+        std::vector<gpu::ParticleStarted> g_started;
+        std::vector<clear_t> g_clears;
+        // the pages in the world's graph
+        std::vector<graph::buffer_h> g_pages;
         // the world's force fields
         VkDeviceAddress g_fields = 0;
         u32 g_field_count = 0;
@@ -217,36 +238,51 @@ namespace tau::renderer::particles
                 const u32 lane = slot % BLOCK;
                 const u32 count = static_cast<u32>(std::min<u64>(to - from, BLOCK - lane));
                 out.push_back({
-                    kernels, {emitter, slot - lane, lane | ((lane + count) << TAU_PARTICLE_LANE_BITS), spawn}
+                    kernels,
+                    r.level,
+                    {emitter, slot - lane, lane | ((lane + count) << TAU_PARTICLE_LANE_BITS), spawn}
                 });
                 from += count;
             }
         }
 
-        // a run per kernel, inside it as they came
+        // a run per level and kernel, inside it as they came
         VkDeviceAddress upload_groups(std::span<const entry_t> entries, pipelines::pipeline_h kernels_t::* kernel,
                                       std::vector<run_t>& runs)
         {
-            g_next.assign(g_kernels.size(), 0);
-            for (const entry_t& e : entries) { g_next[e.kernels]++; }
+            const u32 kernels = static_cast<u32>(g_kernels.size());
+            u32 levels = 0;
+            for (const entry_t& e : entries) { levels = std::max(levels, e.level + 1); }
+            g_next.assign(static_cast<size_t>(levels) * kernels, 0);
+            for (const entry_t& e : entries) { g_next[e.level * kernels + e.kernels]++; }
             runs.clear();
             u32 first = 0;
-            for (u32 k = 0; k < g_kernels.size(); k++)
+            for (u32 k = 0; k < g_next.size(); k++)
             {
                 const u32 count = std::exchange(g_next[k], first);
-                if (count != 0) { runs.push_back({g_kernels[k].*kernel, first, count}); }
+                if (count != 0) { runs.push_back({g_kernels[k % kernels].*kernel, first, count, k / kernels}); }
                 first += count;
             }
             g_groups.resize(entries.size());
-            for (const entry_t& e : entries) { g_groups[g_next[e.kernels]++] = e.group; }
+            for (const entry_t& e : entries) { g_groups[g_next[e.level * kernels + e.kernels]++] = e.group; }
             return upload_frame_data(g_groups.data(), g_groups.size() * sizeof(gpu::ParticleGroup));
+        }
+
+        // reads, writes and what they overwrite, between two dispatches of a pass
+        void dispatch_barrier(VkCommandBuffer cmd)
+        {
+            graph::memory_barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                  VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         }
 
         void dispatch_runs(const graph::record_ctx_t& rc, std::span<const run_t> runs, VkDeviceAddress params,
                            u32 globals)
         {
+            u32 level = 0;
             for (const run_t& r : runs)
             {
+                if (std::exchange(level, r.level) != r.level) { dispatch_barrier(rc.cmd); }
                 if (!pipelines::bind(rc, r.kernel, globals)) { continue; }
                 pipelines::push(rc.cmd, {params, 0, r.first, 0});
                 vkCmdDispatch(rc.cmd, r.count, 1, 1);
@@ -258,6 +294,14 @@ namespace tau::renderer::particles
             VkDeviceAddress params = 0;
             u32 globals_offset = 0;
         };
+
+        void record_clear_rings(const graph::record_ctx_t& rc, const void* data)
+        {
+            for (const clear_t& c : graph::pass_list<update_t, clear_t>(data))
+            {
+                vkCmdFillBuffer(rc.cmd, c.buffer, c.offset, c.size, 0);
+            }
+        }
 
         void record_update(const graph::record_ctx_t& rc, const void* data)
         {
@@ -332,14 +376,6 @@ namespace tau::renderer::particles
             regions::end_if_seen(rc, p.region);
         }
 
-        // reads, writes and what they overwrite, between two dispatches of the sort
-        void sort_barrier(VkCommandBuffer cmd)
-        {
-            graph::memory_barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                                  VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-        }
-
         u32 tiles_of(u32 count) { return (count + TAU_SORT_TILE - 1) / TAU_SORT_TILE; }
         u32 blocks_of(u32 count) { return (tiles_of(count) * TAU_SORT_DIGITS + TAU_SORT_SCAN - 1) / TAU_SORT_SCAN; }
 
@@ -386,7 +422,7 @@ namespace tau::renderer::particles
                     {
                         vkCmdDispatchIndirect(rc.cmd, counters, step.indirect);
                     }
-                    if (pass + 1 < TAU_SORT_PASSES || &step != &steps[3]) { sort_barrier(rc.cmd); }
+                    if (pass + 1 < TAU_SORT_PASSES || &step != &steps[3]) { dispatch_barrier(rc.cmd); }
                 }
             }
             regions::end_if_seen(rc, p.region);
@@ -525,17 +561,14 @@ namespace tau::renderer::particles
             return nullptr;
         }
 
+        graph::buffer_h import_page(graph::graph_t& g, const page_t& p)
+        { return graph::import_buffer(g, "Particles", reinterpret_cast<VkBuffer>(p.buffer), page_bytes(p), p.address); }
+
+        // by the views, which only read them
         void use_pages(graph::graph_t& g, graph::pass_h pass, const state_t& s, std::span<const u32> pages,
                        graph::access_e access)
         {
-            for (const u32 i : pages)
-            {
-                const page_t& p = s.pages[i];
-                const graph::buffer_h h =
-                    graph::import_buffer(g, "Particles", reinterpret_cast<VkBuffer>(p.buffer),
-                                         VkDeviceSize(p.blocks) * BLOCK * sizeof(gpu::Particle), p.address);
-                graph::use(g, pass, h, access);
-            }
+            for (const u32 i : pages) { graph::use(g, pass, import_page(g, s.pages[i]), access); }
         }
 
         const pixel_pipelines_t& draws_with(const world_frame_t& f)
@@ -569,6 +602,8 @@ namespace tau::renderer::particles
                 .field_count = g_field_count,
                 .fields = g_fields,
                 .inv_dt = s.owed_dt > 0.0 ? static_cast<f32>(1.0 / std::min(s.owed_dt, MAX_STEP)) : 0.0f,
+                .lifetime = r.lifetime,
+                .lifetime_random = r.lifetime_random,
             };
             if (r.light != particle_light_e::NONE) { e.flags |= TAU_PARTICLE_LIT; }
             if (r.light == particle_light_e::ROUND) { e.flags |= TAU_PARTICLE_ROUND; }
@@ -624,8 +659,9 @@ namespace tau::renderer::particles
     {
         const VkBufferCreateInfo info = {
             .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-            .size = VkDeviceSize(page.blocks) * BLOCK * sizeof(gpu::Particle),
-            .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+            .size = page_bytes(page),
+            .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+                     VK_BUFFER_USAGE_TRANSFER_DST_BIT,
         };
         VkBuffer buffer = VK_NULL_HANDLE;
         VmaAllocation allocation = VK_NULL_HANDLE;
@@ -660,12 +696,14 @@ namespace tau::renderer::particles
         g_spawns.clear();
         g_moving.clear();
         g_seen.clear();
+        g_clears.clear();
 
         if (g_frame_count == g_frames.size()) { g_frames.emplace_back(); }
         world_frame_t& f = g_frames[g_frame_count];
         f.world = &world;
         f.pages.clear();
         f.runs.clear();
+        f.clear = {};
         f.update = {};
         f.time = static_cast<f32>(s->time);
         f.pixel = false;
@@ -678,6 +716,7 @@ namespace tau::renderer::particles
         g_field_count = static_cast<u32>(fields.size());
         g_fields = fields.empty() || s->rings.empty() ? 0 : upload_frame_data(fields.data(), fields.size_bytes());
         g_emitter_of.assign(s->rings.size(), NONE);
+        const bool moves = s->owed_dt > 0.0 || !s->births.empty();
         for (u32 i = 0; i < s->rings.size(); i++)
         {
             const ring_t& r = s->rings[i];
@@ -693,8 +732,44 @@ namespace tau::renderer::particles
             f.half = f.half || (g_emitters.back().flags & TAU_PARTICLE_HALF) != 0;
             if (std::ranges::find(f.pages, r.page) == f.pages.end()) { f.pages.push_back(r.page); }
             add_groups(r, r.tail, r.head, kernels, emitter, TAU_PARTICLE_SPAWN_NONE, g_seen);
+            if (r.started && !r.cleared)
+            {
+                const page_t& page = s->pages[r.page];
+                const VkBuffer buffer = reinterpret_cast<VkBuffer>(page.buffer);
+                g_clears.push_back({buffer, r.first * sizeof(gpu::Particle), r.capacity * sizeof(gpu::Particle)});
+                g_clears.push_back({buffer, count_offset(page, r), sizeof(u32)});
+            }
             const u64 drawn = std::clamp(r.drawn, r.tail, r.head);
-            if (s->owed_dt > 0.0) { add_groups(r, r.tail, drawn, kernels, emitter, TAU_PARTICLE_SPAWN_NONE, g_moving); }
+            if (r.started ? moves : s->owed_dt > 0.0)
+            {
+                add_groups(r, r.tail, drawn, kernels, emitter, TAU_PARTICLE_SPAWN_NONE, g_moving);
+            }
+        }
+        for (u32 i = 0; i < s->rings.size(); i++)
+        {
+            const ring_t& r = s->rings[i];
+            if (r.starts.empty() || g_emitter_of[i] == NONE) { continue; }
+            g_started.clear();
+            for (const ring_t::start_t& start : r.starts)
+            {
+                const ring_t& to = s->rings[start.ring];
+                if (g_emitter_of[start.ring] == NONE) { continue; }
+                const page_t& page = s->pages[to.page];
+                g_started.push_back({
+                    .emitter = g_emitter_of[start.ring],
+                    .step = start.step,
+                    .on = start.on,
+                    .capacity = to.capacity,
+                    .burst = start.burst,
+                    .rate = start.rate,
+                    .head = page.address + count_offset(page, to),
+                    .hits = start.hits,
+                });
+            }
+            if (g_started.empty()) { continue; }
+            gpu::ParticleEmitterData& e = g_emitters[g_emitter_of[i]];
+            e.start_count = static_cast<u32>(g_started.size());
+            e.starts = upload_frame_data(g_started.data(), g_started.size() * sizeof(gpu::ParticleStarted));
         }
         for (const birth_t& b : s->births)
         {
@@ -724,7 +799,20 @@ namespace tau::renderer::particles
         g_frame_count++;
         f.group_count = static_cast<u32>(g_seen.size());
         f.emitters = upload_frame_data(g_emitters.data(), g_emitters.size() * sizeof(gpu::ParticleEmitterData));
+        for (entry_t& e : g_seen) { e.level = 0; }
         f.groups = upload_groups(g_seen, &kernels_t::look, f.runs);
+        g_pages.clear();
+        for (const u32 i : f.pages) { g_pages.push_back(import_page(g, s->pages[i])); }
+        const auto use_all = [&](graph::pass_h pass, graph::access_e access)
+        {
+            for (const graph::buffer_h page : g_pages) { graph::use(g, pass, page, access); }
+        };
+        if (!g_clears.empty())
+        {
+            f.clear = graph::add_pass(g, "ParticleClearRings", &record_clear_rings, update_t{},
+                                      std::span<const clear_t>(g_clears));
+            use_all(f.clear, graph::access_e::TRANSFER_DST);
+        }
         if (g_moving.empty()) { return; }
 
         gpu::ParticleParams params = {
@@ -739,7 +827,7 @@ namespace tau::renderer::particles
         f.update = graph::add_pass(g, "ParticleUpdate", &record_update,
                                    update_t{upload_frame_data(&params, sizeof(params)), desc.globals_offset},
                                    std::span<const run_t>(g_runs));
-        use_pages(g, f.update, *s, f.pages, graph::access_e::STORAGE_READ_WRITE);
+        use_all(f.update, graph::access_e::STORAGE_READ_WRITE);
         for (const graph::buffer_h h : {desc.tables.instances, desc.tables.parts, desc.tables.materials})
         {
             if (h.valid()) { graph::use(g, f.update, h, graph::access_e::STORAGE_READ); }
@@ -751,7 +839,8 @@ namespace tau::renderer::particles
         state_t* s = world_access_t::particles(world);
         const world_frame_t* f = frame_of(world);
         if (!s) { return; }
-        if (f && f->update.valid() && graph::failed(g, f->update)) { return; }
+        const auto failed = [&](graph::pass_h pass) { return pass.valid() && graph::failed(g, pass); };
+        if (f && (failed(f->clear) || failed(f->update))) { return; }
         s->owed_dt = 0.0;
         if (!f) { return; }
         for (u32 i = 0; i < s->rings.size(); i++)
@@ -761,6 +850,7 @@ namespace tau::renderer::particles
             r.drawn = r.head;
             r.drawn_to_world = r.to_world;
             r.carried = true;
+            r.cleared = true;
         }
         std::erase_if(s->births, [&](const birth_t& b) { return f->ring_drawn[b.ring]; });
     }
@@ -1013,7 +1103,8 @@ namespace tau::renderer::particles
     {
         const view_stats_t* v = g_stats.find(view_hash);
         if (!v || v->slots == 0) { return; }
-        out.line("particles: {} alive in {} rings ({} playing), {} slots looked at{}{}, {:.1f} MB", v->world.alive,
+        out.line("particles: {} alive{} in {} rings ({} playing), {} slots looked at{}{}, {:.1f} MB", v->world.alive,
+                 v->world.started != 0 ? fmt::format(", room for {} they start", v->world.started) : std::string(),
                  v->world.rings, v->world.playing, v->slots,
                  v->regions != 0 ? fmt::format(", {} view regions drawing theirs", v->regions) : std::string(),
                  v->layers != 0 ? fmt::format(", {} layers at half resolution", v->layers) : std::string(),

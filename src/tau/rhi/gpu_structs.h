@@ -1428,7 +1428,7 @@ namespace tau::gpu
         float3 position;
         float age; // seconds
         float3 velocity;
-        float lifetime;
+        float lifetime; // below 0: started by another one, its steps of Spawn are still to run
         // of its look's size; starts as the source's scale
         float scale;
         float rotation; // radians
@@ -1453,6 +1453,24 @@ namespace tau::gpu
         uint field_count;
         uint64_t fields; // ForceField
         float inv_dt;    // 1 / the seconds since they last moved, 0: none passed
+        uint start_count;
+        uint64_t starts; // ParticleStarted
+        // of those that others' particles start (Particle.lifetime < 0: not born yet)
+        float lifetime;
+        float lifetime_random;
+    };
+
+    // an emitter whose particles another one's start
+    struct ParticleStarted
+    {
+        uint emitter;
+        uint step; // of the other's Start Others
+        uint on;   // TAU_PARTICLE_ON_HIT ..
+        uint capacity;
+        float burst;   // at a hit or an end
+        float rate;    // a second from each living one
+        uint64_t head; // uint: how many were started so far, number n in slot n % capacity
+        uint hits;     // the first so many of a particle count
         uint _pad;
     };
 
@@ -1866,7 +1884,7 @@ namespace tau::gpu
     X(RegionParams, 64)                                                                                                \
     X(ForceField, 144)                                                                                                 \
     X(Particle, 52)                                                                                                    \
-    X(ParticleEmitterData, 160)                                                                                        \
+    X(ParticleEmitterData, 176)                                                                                        \
     X(ParticleSpawn, 96)                                                                                               \
     X(ParticleGroup, 16)                                                                                               \
     X(ParticleParams, 288)                                                                                             \

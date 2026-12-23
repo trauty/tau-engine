@@ -60,8 +60,7 @@ namespace tau::editor::particle_edit
                 ImGui::SameLine();
                 ImGui::AlignTextToFramePadding();
             }
-            const particles::stats_t stats = particles::stats(world);
-            ImGui::TextDisabled("%u alive", stats.alive);
+            ImGui::TextDisabled("%s", alive_text(world).c_str());
         }
 
         // the effect's own value, by the type beside it
@@ -244,6 +243,37 @@ namespace tau::editor::particle_edit
             // empty: of a node removed since the cook
             if (!place.empty()) { out.push_back(place + ": " + i.text); }
         }
+        return out;
+    }
+
+    std::string starter_name(const particle_effect_t& effect, u32 step)
+    {
+        const std::string place = detail::place_of(effect, step, nodes::library());
+        const size_t emitter = place.find(" > ");
+        const size_t own = place.rfind(" > ");
+        return own == std::string::npos ? "Nothing" : place.substr(0, emitter) + place.substr(own);
+    }
+
+    std::vector<std::string_view> unused_fields(const particle_effect_t& effect, const particle_emitter_t& emitter)
+    {
+        std::vector<std::string_view> out;
+        for (const reflection::field_t& field : reflection::type_of<particle_emitter_t>()->fields)
+        {
+            const auto sets = [&](const nodes::link_t& l) { return l.to == emitter.id && l.input == field.name; };
+            if (!detail::applies(effect, emitter, field.name, nodes::library()) &&
+                std::ranges::none_of(effect.links, sets))
+            {
+                out.push_back(field.name);
+            }
+        }
+        return out;
+    }
+
+    std::string alive_text(const world_t& world)
+    {
+        const particles::stats_t stats = particles::stats(world);
+        std::string out = std::to_string(stats.alive) + " alive";
+        if (stats.started > 0) { out += ", room for " + std::to_string(stats.started) + " they start"; }
         return out;
     }
 
