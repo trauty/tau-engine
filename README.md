@@ -1049,6 +1049,16 @@ the scene's active one, with the game's UI. Play brings the game's to the front 
 Editing); in Play the scene's flies through the running game and selects by clicks, the input stays off the game.
 Only the tab in front is rendered.
 
+### Bloom
+
+A camera's profile, and the profiles that volumes blend in, have `bloom`: light that spreads around what is bright.
+`strength` is the share of every pixel's light that spreads (0, the default: off; 0.05 looks like a lens, 0.2 is
+clearly soft), `radius` how far it goes (0 close around the light, 0.5 as in an eye, 1 a haze over the view). There is
+no threshold: a light glows as much as it is bright, so an emissive material glows more with a higher emission, and the
+image as a whole keeps its brightness. The glow covers the same share of the view at any resolution, and the game's UI
+stays sharp. The graphics setting `post.bloom` is the player's switch for it; presets leave it alone. It takes 0.07 ms
+at 2560x1440 on an RTX 4070.
+
 ### Prefabs and scenes
 
 `tau::prefab::spawn` (`tau/prefab.h`) makes an instance at once, also inside a

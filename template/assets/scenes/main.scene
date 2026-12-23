@@ -164,6 +164,60 @@
                 }
             },
             "id": "b5bcbccfd2a0853f"
+        },
+        {
+            "components": {
+                "camera_t": {
+                    "profile": {
+                        "ty": 9,
+                        "v": {
+                            "bloom": {
+                                "ty": 9,
+                                "v": {
+                                    "strength": {
+                                        "ty": 2,
+                                        "v": 0.05
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "tag_t": {
+                    "name": {
+                        "ty": 4,
+                        "v": "Camera"
+                    }
+                },
+                "transform_t": {
+                    "local_position": {
+                        "ty": 5,
+                        "v": [
+                            0.0,
+                            1.7,
+                            5.0
+                        ]
+                    },
+                    "local_rotation": {
+                        "ty": 13,
+                        "v": [
+                            0.0,
+                            0.0,
+                            0.0,
+                            1.0
+                        ]
+                    },
+                    "local_scale": {
+                        "ty": 5,
+                        "v": [
+                            1.0,
+                            1.0,
+                            1.0
+                        ]
+                    }
+                }
+            },
+            "id": "7d41c0be92f3a658"
         }
     ]
 }

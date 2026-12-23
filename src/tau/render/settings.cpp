@@ -1000,6 +1000,11 @@ namespace tau::reflection
                 tooltip("Large smoke at half resolution, several times as fast where it fills the view. Off: every "
                         "sprite at the image's own"));
 
+        using post_t = renderer::post_settings_t;
+        structure<post_t>(types, label("Post"))
+            .field<&post_t::bloom>(preference,
+                                   tooltip("The glow around bright lights, where the view's profile has one"));
+
         using memory_t = renderer::memory_settings_t;
         structure<memory_t>(types, label("Memory"))
             .field<&memory_t::budget_mb>(
@@ -1019,6 +1024,7 @@ namespace tau::reflection
             .field<&renderer::graphics_settings_t::probes>(label("Reflection Probes"))
             .field<&renderer::graphics_settings_t::volumetrics>()
             .field<&renderer::graphics_settings_t::particles>()
+            .field<&renderer::graphics_settings_t::post>()
             .field<&renderer::graphics_settings_t::memory>();
 
         using lighting_debug_t = renderer::lighting_debug_t;

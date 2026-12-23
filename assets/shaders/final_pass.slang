@@ -29,8 +29,8 @@ float3 to_10_bit(float3 e) { return floor(saturate(e) * 1023.0f + 0.5f) / 1023.0
 
 // scene-referred: vignette, white balance, contrast, saturation; then the tonemap and the encode; display-referred:
 // lift / gamma / gain and the LUTs on the encoded signal
-// LUT: the kernel with the LUTs (a branch the plain kernel keeps out: its code shape cost 0.015 ms untaken)
-void final_pass<let LUT : bool>(uint3 tid)
+// LUT, BLOOM: kernels of their own (a branch the plain kernel keeps out: the LUTs' code shape cost 0.015 ms untaken)
+void final_pass<let LUT : bool, let BLOOM : bool>(uint3 tid)
 {
     const FinalPassParams p = getBufferAs<FinalPassParams>(pc.object_buffer)[0];
     RWTexture2D<float4> display = getStorageImage(p.display);
@@ -46,6 +46,12 @@ void final_pass<let LUT : bool>(uint3 tid)
     }
 
     c = max(c, 0.0f);
+    if (BLOOM)
+    {
+        const float2 uv = min((float2(tid.xy) + 0.5f) * p.bloom_scale, p.bloom_max);
+        const float3 bloom = getTexture(p.bloom).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), uv, 0.0f).rgb;
+        c = lerp(c, bloom, p.bloom_strength);
+    }
     if ((p.flags & TAU_FINAL_VIGNETTE) != 0u)
     {
         const float2 centred = (float2(tid.xy) + 0.5f) / float2(size) - 0.5f;
@@ -80,10 +86,10 @@ void final_pass<let LUT : bool>(uint3 tid)
     display[tid.xy] = float4(to_10_bit(e), 1.0f);
 }
 
-// switch LUT: colour grading through the LUTs
+// switch LUT: colour grading through the LUTs; BLOOM: the bloom's share mixed in
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_final_pass<let LUT : bool>(uint3 tid: SV_DispatchThreadID) { final_pass<LUT>(tid); }
+void cs_final_pass<let LUT : bool, let BLOOM : bool>(uint3 tid: SV_DispatchThreadID) { final_pass<LUT, BLOOM>(tid); }
 
 struct OutputVertex
 {

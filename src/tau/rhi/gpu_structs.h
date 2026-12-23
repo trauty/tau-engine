@@ -990,7 +990,10 @@ namespace tau::gpu
         uint lut[2];         // sampled 3D ids: the crossfaded LUTs (profile_blend::lut_mix_t)
         float lut_amount[2]; // 0: unused
         float lut_size[2];   // texels per side
-        uint _pad[2];
+        uint bloom;          // sampled id (bloom.h)
+        float bloom_strength;
+        float2 bloom_scale; // its uv per pixel
+        float2 bloom_max;   // the uv of its last texel in use
     };
 
     // final_pass.slang's output pass: the display image into the final output
@@ -1262,6 +1265,17 @@ namespace tau::gpu
         uint order_clusters;
         uint order_waiting;
         uint order_lanes;
+    };
+
+    // bloom.slang: one level of the chain from another
+    struct BloomParams
+    {
+        uint2 src_size; // the levels' sizes, without their image's padding
+        uint2 dst_size;
+        uint src;      // storage id (cs_bloom_first: the HDR's sampled id)
+        uint dst;      // storage id
+        float coarser; // cs_bloom_up: src's share of the mix
+        uint _pad;
     };
 
     // up to TAU_HIZ_PASS_MIPS Hi-Z levels from the one above them (or the depth), one dispatch
@@ -1825,6 +1839,7 @@ namespace tau::gpu
     X(CullRecord, 48)                                                                                                  \
     X(CullBucket, 16)                                                                                                  \
     X(CullParams, 416)                                                                                                 \
+    X(BloomParams, 32)                                                                                                 \
     X(HizParams, 96)                                                                                                   \
     X(VisParams, 64)                                                                                                   \
     X(VisViewParams, 24)                                                                                               \
@@ -1872,7 +1887,7 @@ namespace tau::gpu
     X(FogLightsParams, 72)                                                                                             \
     X(FroxelRegionParams, 48)                                                                                          \
     X(FogApplyParams, 16)                                                                                              \
-    X(FinalPassParams, 160)                                                                                            \
+    X(FinalPassParams, 176)                                                                                            \
     X(OutputPassParams, 16)                                                                                            \
     X(PostEffectInput, 32)                                                                                             \
     X(SmaaParams, 80)                                                                                                  \

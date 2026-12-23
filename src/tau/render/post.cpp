@@ -6,6 +6,7 @@
 #include "tau/ecs.h"
 #include "tau/hash.h"
 #include "tau/log.h"
+#include "tau/render/post/bloom.h"
 #include "tau/render/post/exposure.h"
 #include "tau/render/post/final_pass.h"
 #include "tau/render/post/fsr3.h"
@@ -209,6 +210,7 @@ namespace tau::renderer::post
 
     void init()
     {
+        bloom::init();
         final_pass::init();
         smaa::init();
         taa::init();
@@ -217,6 +219,7 @@ namespace tau::renderer::post
 
     void shutdown()
     {
+        bloom::shutdown();
         final_pass::shutdown();
         smaa::shutdown();
         taa::shutdown();
@@ -298,7 +301,9 @@ namespace tau::renderer::post
         // a restart's exposure snap: every history before it (the anti-aliasing's too) keeps this frame's exposure
         if (!view.raw) { aa = exposure::rescale(g, view_hash, aa); }
         const graph::image_h hdr = run_stage(shader_kind_e::HDR_EFFECT, aa, VK_FORMAT_R16G16B16A16_SFLOAT);
-        graph::image_h display = final_pass::build_final(g, hdr, profile, view_hash, view.raw);
+        const bloom::result_t glow =
+            view.bloom && !view.raw ? bloom::build(g, hdr, profile.bloom, view_hash) : bloom::result_t{};
+        graph::image_h display = final_pass::build_final(g, hdr, glow, profile, view_hash, view.raw);
         display = smaa::build(g, display, view.aa);
         display = run_stage(shader_kind_e::DISPLAY_EFFECT, display, VK_FORMAT_A2B10G10R10_UNORM_PACK32);
         final_pass::build_output(g, display, t.final_output, profile, view_hash, view.raw);

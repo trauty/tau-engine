@@ -31,6 +31,7 @@ namespace tau::renderer::final_pass
         struct final_t
         {
             graph::image_h hdr;
+            graph::image_h bloom;
             graph::image_h display;
             gpu::FinalPassParams params;
             u32 view_hash;
@@ -43,7 +44,7 @@ namespace tau::renderer::final_pass
             u32 view_hash;
         };
 
-        // switch: the LUTs
+        // switches: the LUTs, the bloom
         pipelines::family_h g_final;
         pipelines::pipeline_h g_output;
 
@@ -187,8 +188,10 @@ namespace tau::renderer::final_pass
             gpu::FinalPassParams p = f.params;
             p.hdr = graph::sampled_id(*rc.graph, f.hdr);
             p.display = graph::storage_id(*rc.graph, f.display);
+            const bool bloom = f.bloom.valid();
+            if (bloom) { p.bloom = graph::sampled_id(*rc.graph, f.bloom); }
             const pipelines::pipeline_h pipeline =
-                pipelines::kernel(g_final, (p.flags & TAU_FINAL_LUT) != 0u ? 1u : 0u);
+                pipelines::kernel(g_final, ((p.flags & TAU_FINAL_LUT) != 0u ? 1u : 0u) | (bloom ? 2u : 0u));
             if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(f.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(*rc.graph, f.display);
@@ -208,7 +211,7 @@ namespace tau::renderer::final_pass
 
     void init()
     {
-        g_final = pipelines::find_family(SHADER_PATH, "cs_final_pass", {"lut"});
+        g_final = pipelines::find_family(SHADER_PATH, "cs_final_pass", {"lut", "bloom"});
         g_output = pipelines::find(SHADER_PATH, "fs_output");
     }
 
@@ -218,17 +221,28 @@ namespace tau::renderer::final_pass
         g_output = {};
     }
 
-    graph::image_h build_final(graph::graph_t& g, graph::image_h hdr, const view_profile_t& profile, u32 view_hash,
-                               bool raw)
+    graph::image_h build_final(graph::graph_t& g, graph::image_h hdr, const bloom::result_t& bloom,
+                               const view_profile_t& profile, u32 view_hash, bool raw)
     {
         if (!hdr.valid()) { return {}; }
         const VkExtent2D extent = graph::extent(g, hdr);
         const graph::image_h display = graph::create_image(
             g, "DisplayImage", {.format = DISPLAY_FORMAT, .width = extent.width, .height = extent.height});
 
-        const graph::pass_h pass = graph::add_pass(
-            g, "FinalPass", &record_final, final_t{hdr, display, params_of(profile, view_hash, raw), view_hash});
+        gpu::FinalPassParams params = params_of(profile, view_hash, raw);
+        if (bloom.image.valid())
+        {
+            const VkExtent2D image = graph::extent(g, bloom.image);
+            params.bloom_strength = std::clamp(profile.bloom.strength, 0.0f, 1.0f);
+            params.bloom_scale = {1.0f / static_cast<f32>(image.width * bloom::TEXEL),
+                                  1.0f / static_cast<f32>(image.height * bloom::TEXEL)};
+            params.bloom_max = {(static_cast<f32>(bloom.size.width) - 0.5f) / static_cast<f32>(image.width),
+                                (static_cast<f32>(bloom.size.height) - 0.5f) / static_cast<f32>(image.height)};
+        }
+        const graph::pass_h pass =
+            graph::add_pass(g, "FinalPass", &record_final, final_t{hdr, bloom.image, display, params, view_hash});
         graph::use(g, pass, hdr, graph::access_e::SAMPLED);
+        if (bloom.image.valid()) { graph::use(g, pass, bloom.image, graph::access_e::SAMPLED); }
         graph::use(g, pass, display, graph::access_e::STORAGE_WRITE);
         return display;
     }

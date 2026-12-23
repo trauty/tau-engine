@@ -204,6 +204,10 @@ namespace tau::renderer
         f32 sharpness = 0.0f;
     };
 
+    // the image effects a player may turn off; how strong they are is the view profile's
+    struct post_settings_t
+    { bool bloom = true; };
+
     // a target, not enforced: the profiler shows the GPU memory in use against it
     struct memory_settings_t
     {
@@ -225,6 +229,7 @@ namespace tau::renderer
         reflection_probe_settings_t probes;
         volumetric_settings_t volumetrics;
         particle_settings_t particles;
+        post_settings_t post;
         memory_settings_t memory;
     };
 

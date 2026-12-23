@@ -66,6 +66,17 @@ namespace tau
         bool operator==(const view_lut_t&) const = default;
     };
 
+    // post/bloom.h
+    struct TAU_ENGINE_API view_bloom_t
+    {
+        // the share of each pixel's light that spreads around it, 0: off
+        f32 strength = 0.0f;
+        // how far: 0 close around the light, 1 across the view
+        f32 radius = 0.5f;
+
+        bool operator==(const view_bloom_t&) const = default;
+    };
+
     struct TAU_ENGINE_API view_vignette_t
     {
         // 0: off
@@ -78,6 +89,7 @@ namespace tau
     struct TAU_ENGINE_API view_profile_t
     {
         view_exposure_t exposure;
+        view_bloom_t bloom;
         tonemap_e tonemap = tonemap_e::ACES;
         view_grade_t grade;
         view_lut_t lut;

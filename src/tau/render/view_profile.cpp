@@ -11,6 +11,7 @@ namespace tau::reflection
     {
         bool is_auto(const view_exposure_t& e) { return e.mode == exposure_mode_e::AUTO; }
         bool has_lut(const view_lut_t& l) { return l.asset.is_valid(); }
+        bool has_bloom(const view_bloom_t& b) { return b.strength > 0.0f; }
         bool has_vignette(const view_vignette_t& v) { return v.strength > 0.0f; }
 
     } // namespace
@@ -43,6 +44,16 @@ namespace tau::reflection
             .field<&view_exposure_t::adapt_to_dark>(min(0.0), units::PER_SECOND, tooltip("Towards a darker scene"),
                                                     visible_if<&is_auto>);
 
+        structure<view_bloom_t>(types, label("Bloom"),
+                                tooltip("Light spreading around what is bright, as in a lens or an eye"))
+            .field<&view_bloom_t::strength>(
+                range(0.0, 1.0),
+                tooltip("The share of each pixel's light that spreads. A few percent look like a lens, "
+                        "0: off"))
+            .field<&view_bloom_t::radius>(
+                range(0.0, 1.0), tooltip("How far: 0 close around the light, 0.5 as in an eye, 1 a haze over the view"),
+                visible_if<&has_bloom>);
+
         structure<view_grade_t>(types, label("Grade"),
                                 tooltip("Around the tonemap: on the scene's light first, then on the encoded signal"))
             .field<&view_grade_t::white_balance>(range(1000.0, 40000.0), logarithmic, units::KELVIN,
@@ -66,6 +77,7 @@ namespace tau::reflection
 
         data_type<view_profile_t>(types, label("View Profile"), icon("view_profile"), partial)
             .field<&view_profile_t::exposure>()
+            .field<&view_profile_t::bloom>()
             .field<&view_profile_t::tonemap>()
             .field<&view_profile_t::grade>()
             .field<&view_profile_t::lut>()

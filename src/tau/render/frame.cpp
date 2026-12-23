@@ -1258,6 +1258,7 @@ namespace tau::renderer::frame
                                 .profile = f.profile,
                                 .effects = f.post_enabled && !raw,
                                 .raw = raw,
+                                .bloom = v.settings->graphics.post.bloom,
                                 .aa = {// the path tracer's image as it converged
                                        .mode = v.view.aa_mode,
                                        .jitter = v.view.jitter,

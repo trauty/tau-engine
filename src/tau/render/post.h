@@ -30,11 +30,13 @@ namespace tau::renderer::post
         bool effects = true;
         // a debug view's values: clamped and encoded only, no effects and no anti-aliasing
         bool raw = false;
+        // the profile's bloom, where it has one (post_settings_t::bloom)
+        bool bloom = true;
         // the anti-aliasing's mode and what it reads of the view
         aa::view_t aa;
     };
 
-    // TAA or FSR -> HDR effects -> final pass -> SMAA -> display effects -> output pass, into v.final_output; the
-    // volumes blend at the view's position
+    // TAA or FSR -> HDR effects -> bloom -> final pass -> SMAA -> display effects -> output pass, into v.final_output;
+    // the volumes blend at the view's position
     void build(graph::graph_t& g, const frame::view_targets_t& v, const view_t& view);
 } // namespace tau::renderer::post
