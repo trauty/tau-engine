@@ -5,7 +5,8 @@
 // light's falloff and cone, the phase, its atlas visibility and the medium between it and the light, x the view's
 // transmittance from the froxels (and through the dense volumes the march takes, along the ray). The march scatters
 // every light in the dense volumes: their scattering here only without it. Jittered every frame and blended into its
-// own history at the in-scatter's depth.
+// own history at the in-scatter's depth by a pass of its own (cs_fog_lights_history: the neighbourhood the history is
+// clamped to crosses this one's groups).
 // Beside it the in-scatter's mean view depth and its spread along the ray (from the samples, weighted by their
 // luminance; blended in a history of their own): the transparent surfaces take the share in front of them
 // (tau_fog.slang fog_pixel_lights_front).
@@ -21,8 +22,6 @@ import tau_sampling;
 import tau_view;
 
 #include "tau/rhi/shader_shared.h"
-
-groupshared float3 g_cur[TAU_FOG_LIGHTS_GROUP * TAU_FOG_LIGHTS_GROUP];
 
 FogLightsParams params() { return getBufferAs<FogLightsParams>(pc.object_buffer)[0]; }
 
@@ -223,19 +222,15 @@ void light_scatter<let DENSE : bool, let REGIONS : bool>(FogLightsParams p, FogD
 
 // switches: DENSE the scene holds dense volumes: the lights through their grids, the samples through them where the
 // march takes them (else their medium scatters here); REGIONS the view has regions (this frame or last): a texel's
-// ray through its block's region's surfaces, each piece in its world, the transmittance from the virtual grid, its
-// history and its upsample kept to its region
+// ray through its block's region's surfaces, each piece in its world, the transmittance from the virtual grid
 [shader("compute")]
 [numthreads(TAU_FOG_LIGHTS_GROUP, TAU_FOG_LIGHTS_GROUP, 1)]
-void cs_fog_lights<let DENSE : bool, let REGIONS : bool>(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID)
-{ fog_lights<DENSE, REGIONS>(tid, gtid); }
-
-void fog_lights<let DENSE : bool, let REGIONS : bool>(uint3 tid, uint3 gtid)
+void cs_fog_lights<let DENSE : bool, let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
 {
     const FogLightsParams p = params();
+    if (any(tid.xy >= p.size)) { return; }
     FogData* f = fog_data();
-    const bool valid = all(tid.xy < p.size);
-    const uint2 base = min(tid.xy, p.size - 1u) * p.scale;
+    const uint2 base = tid.xy * p.scale;
     const FogBlock b = fog_block(p.depth, base, p.scale);
     const LightMedium lm = light_medium();
     const float jitter = screen_noise(tid.xy, NOISE_FOG_LIGHTS).x;
@@ -243,17 +238,16 @@ void fog_lights<let DENSE : bool, let REGIONS : bool>(uint3 tid, uint3 gtid)
     float3 S = 0.0f;
     // the samples' luminance and its first two moments in t
     float3 mom = 0.0f;
-    uint region = 0u;
     if (REGIONS)
     {
         // the ray between the surfaces it crosses, each piece in its world (the march's depth carried across)
-        region = fog_block_region(p.depth, base, p.scale);
+        const uint region = fog_block_region(p.depth, base, p.scale);
         const uint count = region != 0u ? min(view_region(region).level, TAU_REGION_DEPTH_MAX) : 0u;
         FogData* fv = region != 0u ? (FogData*)pc.material_buffer : f;
         const float3 cam = globals.camera_pos.xyz;
         float t0 = 0.0f;
         float tau = 0.0f;
-        for (uint k = 0u; valid && k <= count; ++k)
+        for (uint k = 0u; k <= count; ++k)
         {
             const float t1 = k < count
                                  ? min(plane_crossing(view_region(chain_region(region, k + 1u)).plane, cam, b.d, t0), b.t_end)
@@ -275,7 +269,7 @@ void fog_lights<let DENSE : bool, let REGIONS : bool>(uint3 tid, uint3 gtid)
     }
     else
     {
-        for (uint i = 0u; valid && i < p.count; ++i)
+        for (uint i = 0u; i < p.count; ++i)
         {
             light_scatter<DENSE, false>(p, f, f, lm, b, i, i, globals.camera_pos.xyz, b.d, 0.0f, b.t_end, 0.0f, jitter,
                                         march, S, mom);
@@ -291,10 +285,26 @@ void fog_lights<let DENSE : bool, let REGIONS : bool>(uint3 tid, uint3 gtid)
         dm = float2(mu, sqrt(max(mom.z / mom.x - mu * mu, 0.0f))) / b.ray_scale;
     }
 
-    // this frame's neighbourhood: the history clamped to it
-    g_cur[gtid.y * TAU_FOG_LIGHTS_GROUP + gtid.x] = S;
-    GroupMemoryBarrierWithGroupSync();
-    if (!valid) { return; }
+    // rounded stochastically, as the history: the half floats truncate
+    const uint3 nz = store_noise(uint3(tid.xy, 1u), NOISE_ROUND_FOG_LIGHTS);
+    const float4 u = noise_bytes(nz.x);
+    getStorageImage(p.raw)[tid.xy] = float4(round_half_stochastic(S, u.xyz), 0.0f);
+    getStorageImage(p.raw_depth)[tid.xy] =
+        float4(round_half_stochastic(dm, float2(u.w, noise_bytes(nz.y).x)), 0.0f, 0.0f);
+}
+
+// switch REGIONS: a texel's history and its upsample kept to its block's region
+[shader("compute")]
+[numthreads(TAU_FOG_LIGHTS_GROUP, TAU_FOG_LIGHTS_GROUP, 1)]
+void cs_fog_lights_history<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
+{
+    const FogLightsParams p = params();
+    if (any(tid.xy >= p.size)) { return; }
+    const uint2 base = tid.xy * p.scale;
+    const FogBlock b = fog_block(p.depth, base, p.scale);
+    const uint region = REGIONS ? fog_block_region(p.depth, base, p.scale) : 0u;
+    const float3 S = getStorageImage(p.raw)[tid.xy].rgb;
+    const float2 dm = getStorageImage(p.raw_depth)[tid.xy].xy;
     float3 o = S;
     float2 od = dm;
     // last frame's at the in-scatter's depth (the glow lies in the cone, not on the surface behind)
@@ -315,21 +325,10 @@ void fog_lights<let DENSE : bool, let REGIONS : bool>(uint3 tid, uint3 gtid)
             const float4 hv = getTexture(p.hist_in).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), huv, 0.0f);
             if (!fog_block_other(prev_guide, hv.a) && all(isfinite(hv)))
             {
-                float3 mn = S;
-                float3 mx = S;
-                for (int y = -1; y <= 1; ++y)
-                {
-                    for (int x = -1; x <= 1; ++x)
-                    {
-                        const int2 q = int2(gtid.xy) + int2(x, y);
-                        if (any(q < 0) || any(q >= int(TAU_FOG_LIGHTS_GROUP))) { continue; }
-                        if (any(uint2(int2(tid.xy) + int2(x, y)) >= p.size)) { continue; }
-                        const float3 v = g_cur[uint(q.y) * TAU_FOG_LIGHTS_GROUP + uint(q.x)];
-                        mn = min(mn, v);
-                        mx = max(mx, v);
-                    }
-                }
-                const float3 hc = clamp(hv.rgb * history_scale(), mn, mx);
+                float4 mn;
+                float4 mx;
+                fog_block_bounds(p.raw, tid.xy, p.size, mn, mx);
+                const float3 hc = clamp(hv.rgb * history_scale(), mn.rgb, mx.rgb);
                 o = lerp(hc, S, p.blend);
                 // the depth moments blended by the luminance each side brings
                 const float2 hd =

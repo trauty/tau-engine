@@ -828,6 +828,26 @@ public bool fog_block_history(FogBlock b, float mean, uint scale, uint2 size, ou
     return on;
 }
 
+// the 3x3 neighbourhood's bounds around texel px of a half-res pass's raw image (storage id), size texels: what its
+// history is clamped to
+public void fog_block_bounds(uint raw, uint2 px, uint2 size, out float4 mn, out float4 mx)
+{
+    RWTexture2D<float4> tex = getStorageImage(raw);
+    mn = tex[px];
+    mx = mn;
+    for (int y = -1; y <= 1; ++y)
+    {
+        for (int x = -1; x <= 1; ++x)
+        {
+            const int2 q = int2(px) + int2(x, y);
+            if (any(q < 0) || any(q >= int2(size))) { continue; }
+            const float4 v = tex[q];
+            mn = min(mn, v);
+            mx = max(mx, v);
+        }
+    }
+}
+
 // the region of the block from full-res pixel base on: its nearest pixel's (the guide's; the first pixel's where all
 // show the sky)
 public uint fog_block_region(uint depth, uint2 base, uint scale)

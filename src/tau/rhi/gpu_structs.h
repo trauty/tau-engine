@@ -900,6 +900,8 @@ namespace tau::gpu
         float blend;        // into the history (rescaled to this frame's exposure): 1 replaces
         uint2 size;         // texels
         uint flags;         // TAU_FROXEL_*: what scatters, the lights the per-pixel layer takes
+        uint raw;           // the march's texels before the history
+        uint raw_depth;
         uint _pad;
     };
 
@@ -936,6 +938,8 @@ namespace tau::gpu
         float blend;        // into the history (rescaled to this frame's exposure): 1 replaces
         uint2 size;         // texels
         uint region_out;    // storage id: FogData.lights_region (the regions kernel)
+        uint raw;           // storage ids: the texels before the history
+        uint raw_depth;
     };
 
     // froxels.slang's virtual grid (volumetrics.h; storage ids, sampled where noted), at pc.material_buffer of its
@@ -1882,9 +1886,9 @@ namespace tau::gpu
     X(FogData, 160)                                                                                                    \
     X(FogDenseVolume, 176)                                                                                             \
     X(FogDenseBakeParams, 160)                                                                                         \
-    X(FogDenseParams, 104)                                                                                             \
+    X(FogDenseParams, 112)                                                                                             \
     X(FroxelParams, 96)                                                                                                \
-    X(FogLightsParams, 72)                                                                                             \
+    X(FogLightsParams, 80)                                                                                             \
     X(FroxelRegionParams, 48)                                                                                          \
     X(FogApplyParams, 16)                                                                                              \
     X(FinalPassParams, 176)                                                                                            \
