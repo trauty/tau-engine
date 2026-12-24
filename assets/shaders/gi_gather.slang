@@ -1,10 +1,9 @@
 // the screen GI's gather (gi_screen.h): one cosine ray per gather texel, from this frame's pick in its block. The hit's
 // radiance, in order: last frame's lit image where the hit is the visible surface there (up to SCREEN_MAX m), the
 // radiance cache (hits from outside, lookup only), the hit's material at a coarse texture level x the probes just in
-// front of it (a hit from outside the cache misses; inside geometry stays black); past its handoff (8 m, farther out k
-// spacings of the texel's cascade: TAU_GI_HANDOFF_*) the far field there, a miss that far field blended into the sky.
-// Projected into the luma SH pair and blended into last frame's denoised pair, pre-exposed. The views read the raw
-// gather's nearest texel at each pixel, or the full-res GI
+// front of it (a hit from outside the cache misses; inside geometry stays black); a miss the sky. Projected into the
+// luma SH pair and blended into last frame's denoised pair, pre-exposed. The views read the raw gather's nearest texel
+// at each pixel, or the full-res GI
 import tau_fog;
 import tau_gbuffer;
 import tau_gi_screen;
@@ -147,12 +146,11 @@ bool gather_ray(GiGatherParams p, uint2 gp, out GatherRay r)
 }
 
 // the ray's radiance L from its hit t out (TAU_FOG_FAR: the sky) through the fog to pos: L T + J (1 - T), as if the
-// medium along the ray were uniform. J: the source function at the ray's midpoint (at most TAU_FOG_SOURCE_MAX out), so a
-// ray crossing the directional light's shafts sees them glow (read at pos itself, the coarse grid's cells straddle the
-// surface pos lies on and the ones behind a wall read the probes inside it); off the grid the medium at pos lit like
-// this pixel last frame. REGIONS: a region pixel's ray (pos, dir in the view's frame) runs in its world (f): the medium
-// there, J from the virtual grid's cells of that world alone (the grid's coarse cells at a far side's point straddle
-// the near side's walls)
+// medium along the ray were uniform. J: the source function at a random point of the ray (fog_source_distance), so rays
+// crossing the directional light's shafts see them glow; off the grid the medium there lit by the directional light and
+// like this pixel last frame. REGIONS: a region pixel's ray (pos, dir in the view's frame) runs in its world (f): the
+// medium there, J from the virtual grid's cells of that world alone (the grid's coarse cells at a far side's point
+// straddle the near side's walls)
 float3 gather_fog<let REGIONS : bool>(GiGatherParams p, int2 px, float3 pos, float3 dir, float t, float3 L,
                                       RegionFrame f)
 {
@@ -162,40 +160,33 @@ float3 gather_fog<let REGIONS : bool>(GiGatherParams p, int2 px, float3 pos, flo
     if (REGIONS) { region = f.region != 0u; }
     const float3 wpos = region ? f.point(pos) : pos;
     const float3 wdir = region ? f.dir(dir) : dir;
-    const float T = exp(-fog_optical_depth(fog, wpos, wdir, t));
+    const float tau = fog_optical_depth(fog, wpos, wdir, t);
+    const float T = exp(-tau);
     if (T >= 1.0f) { return L; }
-    const float3 mid = pos + dir * min(0.5f * t, TAU_FOG_SOURCE_MAX);
+    const float s = fog_source_distance(tau, t, unorm32(pcg3d(uint3(uint2(px), globals.noise_frame)).x));
     float3 J;
-    const bool found = region ? virtual_source((FogData*)pc.material_buffer, mid, f.region, J)
-                              : froxel_source_current(fog, mid, J);
+    const bool found = region ? virtual_source((FogData*)pc.material_buffer, pos + dir * s, f.region, J)
+                              : froxel_source_current(fog, pos + dir * s, J);
     if (!found)
     {
         const float3 prev = p.prev_gi != TAU_BINDLESS_NONE ? max(getStorageImage(p.prev_gi)[px].rgb, 0.0f) : 0.0f;
-        J = fog_source(fog, wpos, prev, globals.exposure);
+        J = fog_source(fog, wpos + wdir * s, prev * history_scale(), globals.exposure);
     }
     return L * T + J * (1.0f - T);
 }
 
-// the ray's radiance (its hit's, else the far field or the sky), through the fog, into the SH pair and its history
+// the ray's radiance (its hit's, else the sky), through the fog, into the SH pair and its history
 // REGIONS: origin and the hit in the world (f carries dir there), the rest in the view's frame (cs_gi_gather's)
 void gather_shade<let REGIONS : bool>(GiGatherParams p, uint2 gp, int2 px, float2 uv, float3 pos, float3 ng,
                                       float3 dir, float w, float age, GiData* gi, float to_view, float3 origin,
-                                      float resolved, bool found, TraceHit hit, RegionFrame f)
+                                      bool found, TraceHit hit, RegionFrame f)
 {
     const float3 wdir = REGIONS ? f.dir(dir) : dir;
-    const float handoff = max(TAU_GI_HANDOFF_MIN, resolved);
     float3 radiance = 0.0f;
     float hit_t = -1.0f;
     uint src = TAU_GI_SRC_VOLUME;
     bool changed = false;
-    // the probes, read once (their volume read inlined once): the far field past the handoff and on a miss, at a hit
-    // without a cache cell the light on its surface (emission + albedo x it)
-    bool read_probes = true;
-    float3 at = origin + wdir * handoff;
-    float3 towards = wdir;
-    float3 emission = 0.0f;
-    float3 albedo = 1.0f;
-    if (found && hit.t <= handoff)
+    if (found)
     {
         hit_t = hit.t;
         const Instance inst = getBufferAs<Instance>(globals.instances)[hit.instance];
@@ -210,7 +201,6 @@ void gather_shade<let REGIONS : bool>(GiGatherParams p, uint2 gp, int2 px, float
                                   REGIONS ? f.region : 0u, radiance))
         {
             src = TAU_GI_SRC_SCREEN;
-            read_probes = false;
         }
         else if (hit_from_outside(hit))
         {
@@ -220,42 +210,31 @@ void gather_shade<let REGIONS : bool>(GiGatherParams p, uint2 gp, int2 px, float
             {
                 radiance = cached * to_view;
                 src = TAU_GI_SRC_CACHE;
-                read_probes = false;
             }
             else
             {
-                // no probe's ray reached it, so the probes around it may stand behind its wall: read in front of it on
-                // the ray; the albedo from a coarse level
+                // no probe's ray reached it: emission + albedo x the probes, which may stand behind its wall around it:
+                // read in front of it on the ray; the albedo from a coarse level
                 const SurfaceInput s = hit_surface(hit, wdir, false);
                 const MaterialSample m = hit_material(hit.instance, s, FixedLod(TAU_GI_GATHER_FALLBACK_LOD));
-                emission = m.emission * globals.exposure;
-                albedo = m.albedo * (1.0f - m.metallic);
-                at = hit_pos - wdir * hit_backoff(resolved, hit.t);
-                towards = hit_ng;
+                const float3 at = hit_pos - wdir * hit_backoff(probe_handoff(gi, origin), hit.t);
+                radiance = m.emission * globals.exposure +
+                           m.albedo * (1.0f - m.metallic) * sample_irradiance_far(gi, at, hit_ng, true) * to_view;
             }
         }
-        else { read_probes = false; }
     }
-    if (read_probes)
+    else
     {
-        // a hit's fades in (a start, a cut), the far field is black until traced
-        radiance = emission + albedo * sample_irradiance_far(gi, at, towards, hit_t >= 0.0f) * to_view;
-        if (!found)
-        {
-            // enclosed, a sky ray is a rare bright spike the far field already holds on average; in the open the far
-            // field is about as bright as the sky, which is exact there
-            const float ratio =
-                luminance(radiance) / max(luminance(sky_irradiance_over_pi(wdir) * globals.exposure), 1e-4f);
-            radiance = lerp(radiance, sky_radiance(wdir, TAU_GI_GATHER_SKY_ANGLE) * globals.exposure,
-                            smoothstep(TAU_GI_GATHER_SKY_LO, TAU_GI_GATHER_SKY_HI, ratio));
-            src = TAU_GI_SRC_SKY;
-        }
+        radiance = sky_radiance(wdir, TAU_GI_GATHER_SKY_ANGLE) * globals.exposure;
+        src = TAU_GI_SRC_SKY;
     }
     // through the fog between here and the hit
     radiance = gather_fog<REGIONS>(p, px, pos, dir, hit_t >= 0.0f ? hit_t : TAU_FOG_FAR, radiance, f);
     const float lum = luminance(radiance);
     if (!all(isfinite(radiance)) || !(lum >= 0.0f)) { radiance = 0.0f; }
-    else if (lum > TAU_GI_GATHER_FIREFLY) { radiance *= TAU_GI_GATHER_FIREFLY / lum; }
+    // a ray's share of the history is 1 / (1 + age): it moves the mean by at most LIMIT, long history or fresh texel
+    const float limit = min(p.limit * (1.0f + age), TAU_GI_RADIANCE_MAX);
+    if (lum > limit) { radiance *= limit / lum; }
 
     float4 sh;
     float2 l1;
@@ -320,22 +299,13 @@ void cs_gi_gather<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
     const float3 wdir = REGIONS ? f.dir(dir) : dir;
     const float3 origin = offset_ray_origin(wpos, REGIONS ? f.dir(ng) : ng,
                                             drawn_lod(p.clusters, getStorageImageUint(p.vis)[px]));
-    const float resolved = probe_handoff(gi, wpos);
-    const float handoff = max(TAU_GI_HANDOFF_MIN, resolved);
     float3 radiance = 0.0f;
     float hit_t = -1.0f;
     uint src = TAU_GI_SRC_VOLUME;
     bool changed = false;
     TraceHit hit;
     const bool found = trace_closest(origin, wdir, TAU_GI_PROBE_RAY_DIST, TAU_RAY_MASK_GI, hit);
-    // the probes, read once (their volume read inlined once): the far field past the handoff and on a miss, at a hit
-    // without a cache cell the light on its surface (emission + albedo x it)
-    bool read_probes = true;
-    float3 at = origin + wdir * handoff;
-    float3 towards = wdir;
-    float3 emission = 0.0f;
-    float3 albedo = 1.0f;
-    if (found && hit.t <= handoff)
+    if (found)
     {
         hit_t = hit.t;
         const Instance inst = getBufferAs<Instance>(globals.instances)[hit.instance];
@@ -350,7 +320,6 @@ void cs_gi_gather<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
                                   REGIONS ? f.region : 0u, radiance))
         {
             src = TAU_GI_SRC_SCREEN;
-            read_probes = false;
         }
         else if (hit_from_outside(hit))
         {
@@ -360,42 +329,31 @@ void cs_gi_gather<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
             {
                 radiance = cached * to_view;
                 src = TAU_GI_SRC_CACHE;
-                read_probes = false;
             }
             else
             {
-                // no probe's ray reached it, so the probes around it may stand behind its wall: read in front of it on
-                // the ray; the albedo from a coarse level
+                // no probe's ray reached it: emission + albedo x the probes, which may stand behind its wall around it:
+                // read in front of it on the ray; the albedo from a coarse level
                 const SurfaceInput s = hit_surface(hit, wdir, false);
                 const MaterialSample m = hit_material(hit.instance, s, FixedLod(TAU_GI_GATHER_FALLBACK_LOD));
-                emission = m.emission * globals.exposure;
-                albedo = m.albedo * (1.0f - m.metallic);
-                at = hit_pos - wdir * hit_backoff(resolved, hit.t);
-                towards = hit_ng;
+                const float3 at = hit_pos - wdir * hit_backoff(probe_handoff(gi, origin), hit.t);
+                radiance = m.emission * globals.exposure +
+                           m.albedo * (1.0f - m.metallic) * sample_irradiance_far(gi, at, hit_ng, true) * to_view;
             }
         }
-        else { read_probes = false; }
     }
-    if (read_probes)
+    else
     {
-        // a hit's fades in (a start, a cut), the far field is black until traced
-        radiance = emission + albedo * sample_irradiance_far(gi, at, towards, hit_t >= 0.0f) * to_view;
-        if (!found)
-        {
-            // enclosed, a sky ray is a rare bright spike the far field already holds on average; in the open the far
-            // field is about as bright as the sky, which is exact there
-            const float ratio =
-                luminance(radiance) / max(luminance(sky_irradiance_over_pi(wdir) * globals.exposure), 1e-4f);
-            radiance = lerp(radiance, sky_radiance(wdir, TAU_GI_GATHER_SKY_ANGLE) * globals.exposure,
-                            smoothstep(TAU_GI_GATHER_SKY_LO, TAU_GI_GATHER_SKY_HI, ratio));
-            src = TAU_GI_SRC_SKY;
-        }
+        radiance = sky_radiance(wdir, TAU_GI_GATHER_SKY_ANGLE) * globals.exposure;
+        src = TAU_GI_SRC_SKY;
     }
     // through the fog between here and the hit
     radiance = gather_fog<REGIONS>(p, px, pos, dir, hit_t >= 0.0f ? hit_t : TAU_FOG_FAR, radiance, f);
     const float lum = luminance(radiance);
     if (!all(isfinite(radiance)) || !(lum >= 0.0f)) { radiance = 0.0f; }
-    else if (lum > TAU_GI_GATHER_FIREFLY) { radiance *= TAU_GI_GATHER_FIREFLY / lum; }
+    // a ray's share of the history is 1 / (1 + age): it moves the mean by at most LIMIT, long history or fresh texel
+    const float limit = min(p.limit * (1.0f + age), TAU_GI_RADIANCE_MAX);
+    if (lum > limit) { radiance *= limit / lum; }
 
     float4 sh;
     float2 l1;
@@ -540,7 +498,6 @@ void cs_gi_gather_shade<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
     const float3 origin = asfloat(rec[0].xyz);
     RegionFrame f;
     if (REGIONS) { f = region_frame(uint2(r.px)); }
-    const float resolved = probe_handoff(gi, REGIONS ? f.point(r.pos) : r.pos);
     const uint4 h = rec[2];
     TraceHit hit;
     hit.t = asfloat(h.x);
@@ -548,7 +505,7 @@ void cs_gi_gather_shade<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
     hit.prim = h.z;
     hit.bary = asfloat(rec[3].xy);
     hit.front_face = (h.w & 1u) != 0u;
-    gather_shade<REGIONS>(p, gp, r.px, r.uv, r.pos, r.ng, r.dir, r.w, r.age, gi, to_view, origin, resolved,
+    gather_shade<REGIONS>(p, gp, r.px, r.uv, r.pos, r.ng, r.dir, r.w, r.age, gi, to_view, origin,
                           (h.w & 2u) != 0u, hit, f);
 }
 

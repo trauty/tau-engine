@@ -3,6 +3,7 @@
 import tau_fog;
 import tau_globals;
 import tau_irradiance;
+import tau_lighting;
 import tau_noise;
 import tau_probes;
 import tau_radiance_cache;
@@ -246,36 +247,33 @@ void cs_gi_probe_update<let FAR_SIDES : bool>(uint3 gid: SV_GroupID, uint3 gtid:
     }
 
     // the fog: each ray's light attenuated along it and the medium's own light added, L T + J (1 - T), J the froxels'
-    // source function at the ray's midpoint (last frame's; FAR_SIDES: a far side's probes the virtual grid's cells of
-    // its world, GiData.anchor_regions), off the grid the medium's albedo x this probe's mean incoming radiance (as if
-    // the fog along the ray were lit like the probe): the irradiance holds the fogged light field, the fog's multiple
-    // scattering builds up through the probe <-> cache loop as the bounces do
+    // source function at a random point of the ray (fog_source_distance; last frame's; FAR_SIDES: a far side's probes
+    // the virtual grid's cells of its world, GiData.anchor_regions), off the grid the medium there lit by the
+    // directional light and this probe's mean incoming radiance (as if it were lit like the probe): the irradiance
+    // holds the fogged light field, the fog's multiple scattering builds up through the probe <-> cache loop as the
+    // bounces do
     FogData* fog = fog_data();
     bool fog_rays = false;
     if (fog != nullptr) { fog_rays = (fog.flags & TAU_FOG_RAYS) != 0u; }
     if (fog_rays)
     {
-        const FogMedium m = fog_medium(fog, origin);
-        const float3 J = m.sigma_t > 1e-6f
-                             ? (m.sigma_s / m.sigma_t) * valid_mean(rays) + m.emission * world_exposure / m.sigma_t
-                             : 0.0f;
+        const float3 mean = valid_mean(rays);
         const uint region = FAR_SIDES ? anchor_region(gi, origin) : 0u;
         GroupMemoryBarrierWithGroupSync();
         if (index < rays)
         {
-            const float T = exp(-fog_optical_depth(fog, origin, gs_dir[index], gs_hit_t[index]));
-            float3 Jr;
-            if (FAR_SIDES ? world_source_prev(
-                                fog, origin + gs_dir[index] * min(0.5f * gs_hit_t[index], TAU_FOG_SOURCE_MAX), region, Jr)
-                          : (fog.flags & TAU_FOG_SOURCE_PREV) != 0u &&
-                                froxel_source(fog,
-                                              origin + gs_dir[index] * min(0.5f * gs_hit_t[index], TAU_FOG_SOURCE_MAX),
-                                              Jr))
+            const float tau = fog_optical_depth(fog, origin, gs_dir[index], gs_hit_t[index]);
+            const float T = exp(-tau);
+            const uint3 q = pcg3d(uint3(k * TAU_GI_PROBES_PER_CASCADE + slot, index, gi.frame + globals.noise_offset));
+            const float3 at = origin + gs_dir[index] * fog_source_distance(tau, gs_hit_t[index], unorm32(q.z));
+            float3 J;
+            if (FAR_SIDES ? world_source_prev(fog, at, region, J)
+                          : (fog.flags & TAU_FOG_SOURCE_PREV) != 0u && froxel_source(fog, at, J))
             {
-                Jr *= world_exposure / max(globals.prev_exposure, 1e-30f);
+                J *= world_exposure / max(globals.prev_exposure, 1e-30f);
             }
-            else { Jr = J; }
-            gs_radiance[index] = gs_radiance[index] * T + Jr * (1.0f - T);
+            else { J = fog_source(fog, at, mean, world_exposure); }
+            gs_radiance[index] = gs_radiance[index] * T + J * (1.0f - T);
         }
         GroupMemoryBarrierWithGroupSync();
     }

@@ -151,7 +151,7 @@ namespace tau::renderer
 
     struct path_trace_settings_t
     {
-        u32 bounces = 4;
+        u32 bounces = 16;
         u32 max_samples = 4096;
         u32 seed = 0;
         path_trace_mode_e mode = path_trace_mode_e::FULL;

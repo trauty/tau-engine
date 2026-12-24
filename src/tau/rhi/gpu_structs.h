@@ -593,7 +593,8 @@ namespace tau::gpu
         uint prev_gi;
         float n_max;
         float n_dyn;
-        uint _pad[4];
+        float limit;       // a ray's luminance at most limit x (1 + age): TAU_GI_GATHER_LIMIT, more after a restart
+        uint _pad[3];
     };
 
     // compat: gi_gather.slang's split gather (cs_gi_gather_rays ... _shade)

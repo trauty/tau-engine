@@ -298,7 +298,8 @@ void cs_gi_cache_shade_plain(uint3 tid: SV_DispatchThreadID)
 
 // one ray of a job's bounce from origin: the cache at a hit inside the handoff (a miss: the gather's fallback, the
 // albedo x the probes in front of the hit), past it the far field at the handoff, no hit that far field blended into
-// the sky (as the gather); x the world exposure. t: how far the fog along it reaches
+// the sky (enclosed, a sky ray is a rare bright spike the far field already holds on average); x the world exposure.
+// t: how far the fog along it reaches
 float3 bounce_ray(GiData* gi, float3 origin, float3 dir, float handoff, out float t)
 {
     const float world_exposure = gi_world_exposure(gi);
@@ -330,7 +331,7 @@ float3 bounce_ray(GiData* gi, float3 origin, float3 dir, float handoff, out floa
     if (found) { return far; }
     const float ratio = luminance(far) / max(luminance(sky_irradiance_over_pi(dir) * world_exposure), 1e-4f);
     return lerp(far, sky_radiance(dir, TAU_GI_GATHER_SKY_ANGLE) * world_exposure,
-                smoothstep(TAU_GI_GATHER_SKY_LO, TAU_GI_GATHER_SKY_HI, ratio));
+                smoothstep(TAU_GI_BOUNCE_SKY_LO, TAU_GI_BOUNCE_SKY_HI, ratio));
 }
 
 // a thread per job: its bounce, E / pi x the world exposure, from gi.bounce_rays cosine rays around the hit's vertex
@@ -371,25 +372,21 @@ void cs_gi_cache_bounce<let FAR_SIDES : bool>(uint3 tid: SV_DispatchThreadID)
             float3 radiance = bounce_ray(gi, origin, dir, handoff, t);
             if (fog_rays)
             {
-                const FogMedium m = fog_medium(fog, origin);
-                const float T = exp(-fog_optical_depth(fog, origin, dir, t));
+                const float tau = fog_optical_depth(fog, origin, dir, t);
+                const float T = exp(-tau);
+                const float3 at = origin + dir * fog_source_distance(tau, t, unorm32(q.z));
                 float3 J;
-                if (FAR_SIDES ? world_source_prev(fog, origin + dir * min(0.5f * t, TAU_FOG_SOURCE_MAX), region, J)
-                              : (fog.flags & TAU_FOG_SOURCE_PREV) != 0u &&
-                                    froxel_source(fog, origin + dir * min(0.5f * t, TAU_FOG_SOURCE_MAX), J))
+                if (FAR_SIDES ? world_source_prev(fog, at, region, J)
+                              : (fog.flags & TAU_FOG_SOURCE_PREV) != 0u && froxel_source(fog, at, J))
                 {
                     J *= world_exposure / max(globals.prev_exposure, 1e-30f);
                 }
-                else
-                {
-                    J = m.sigma_t > 1e-6f ? (m.sigma_s / m.sigma_t) * radiance + m.emission * world_exposure / m.sigma_t
-                                          : 0.0f;
-                }
+                else { J = fog_source(fog, at, radiance, world_exposure); }
                 radiance = radiance * T + J * (1.0f - T);
             }
             const float lum = luminance(radiance);
             if (!all(isfinite(radiance)) || !(lum >= 0.0f)) { radiance = 0.0f; }
-            else if (lum > TAU_GI_GATHER_FIREFLY) { radiance *= TAU_GI_GATHER_FIREFLY / lum; }
+            else if (lum > TAU_GI_RADIANCE_MAX) { radiance *= TAU_GI_RADIANCE_MAX / lum; }
             e += radiance;
         }
         e /= float(max(rays, 1u));

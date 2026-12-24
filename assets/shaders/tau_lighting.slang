@@ -1125,3 +1125,23 @@ public void visit_local_lights<let AREA : int, let VIS : int, let MEDIUM : int, 
         v.light(s);
     }
 }
+
+// the medium's source function off the froxel grid at p (a GI ray's fog): albedo x (the directional light at coarse
+// visibility / 4 pi + the mean radiance gi) + emission / sigma_t, x exposure (gi is already); no local lights
+public float3 fog_source(FogData* f, float3 p, float3 gi, float exposure)
+{
+    const FogMedium m = fog_medium(f, p);
+    if (m.sigma_t <= 1e-6f) { return 0.0f; }
+    const float3 to_light = globals.dir_light_direction.xyz;
+    float3 lit = gi;
+    if ((globals.dir_light_flags & TAU_DIR_LIGHT_VALID) != 0u && to_light.y > -0.1f && f.dir_light_volumetric > 0.0f)
+    {
+        const float vis = dir_light_visibility_coarse(dir_light_maps(), p, to_light);
+        if (vis > 0.0f)
+        {
+            lit += globals.dir_light_illuminance.xyz *
+                   (vis * fog_dir_light_transmittance_dense(p) * f.dir_light_volumetric * exposure / (4.0f * PI));
+        }
+    }
+    return (m.sigma_s * lit + m.emission * exposure) / m.sigma_t;
+}

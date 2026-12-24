@@ -402,19 +402,20 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_GI_BOUNCE 1u // the cache shading adds the light bounced off other surfaces (last frame's): multi-bounce
 // the cache bounce's rays per shade at most (gi.bounce_rays)
 #define TAU_GI_BOUNCE_MAX_RAYS 4u
-// the probes are read only at the end of a traced ray, HANDOFF_SPACINGS spacings of the finest cascade holding its
-// origin out (a cascade resolves nothing smaller than its spacing); the gather's handoff at least HANDOFF_MIN m (its
-// traced near field)
+// a bounce ray reads the probes HANDOFF_SPACINGS spacings of the finest cascade holding its origin out (a cascade
+// resolves nothing smaller than its spacing); on a miss blended into the sky by their luminance over the sky's,
+// BOUNCE_SKY_LO..BOUNCE_SKY_HI
 #define TAU_GI_HANDOFF_SPACINGS 2.0f
-#define TAU_GI_HANDOFF_MIN 8.0f
+#define TAU_GI_BOUNCE_SKY_LO 0.25f
+#define TAU_GI_BOUNCE_SKY_HI 0.75f
 // the shading's top-K: the brightest shadowed lights tested at most
 #define TAU_GI_SHADOW_TOPK 16u
 // the screen side (gi_screen.h): one cosine ray per gather texel (a full-res pixel of its scale^2 block, the pick
-// rotating per frame); up to its handoff (TAU_GI_HANDOFF_*) its hit's radiance (last frame's lit image up to SCREEN_MAX
-// m, the cache, the fallback material at texture level FALLBACK_LOD x the probes), past it and on a miss the far field
-// at the handoff (a miss: blended into the sky by the far field's luminance over the sky's, SKY_LO..SKY_HI); radiance
-// pre-exposed, luminance clamped at FIREFLY; weight pi / max(cos, MIN_COS). Last frame's lit image only where its pixel
-// spans at most SCREEN_FOOTPRINT m of the hit's surface (half the denoise's world sigma)
+// rotating per frame); its hit's radiance (last frame's lit image up to SCREEN_MAX m, the cache, the fallback material
+// at texture level FALLBACK_LOD x the probes), on a miss the sky; radiance pre-exposed, its luminance at most LIMIT x
+// (1 + the history's frames), RADIANCE_MAX after a restart and with a long one (the SH's half floats at the largest
+// weight); weight pi / max(cos, MIN_COS). Last frame's lit image only where its pixel spans at most SCREEN_FOOTPRINT m
+// of the hit's surface (half the denoise's world sigma)
 #define TAU_GI_GATHER_GROUP 8u
 // compat: the split gather's direction bins and its trace group
 #define TAU_GI_GATHER_BINS 256u
@@ -422,9 +423,8 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_GI_GATHER_SCREEN_MAX 2.0f
 #define TAU_GI_GATHER_SCREEN_FOOTPRINT (0.5f * TAU_GI_DENOISE_WORLD_SIGMA)
 #define TAU_GI_GATHER_MIN_COS 0.1f
-#define TAU_GI_GATHER_FIREFLY 20.0f
-#define TAU_GI_GATHER_SKY_LO 0.25f
-#define TAU_GI_GATHER_SKY_HI 0.75f
+#define TAU_GI_GATHER_LIMIT 8.0f
+#define TAU_GI_RADIANCE_MAX 4000.0f
 #define TAU_GI_GATHER_FALLBACK_LOD 6.0f
 // the sky's footprint at a ray (radians): the cosine lobe's light needs no sharper sky
 #define TAU_GI_GATHER_SKY_ANGLE 0.5f
@@ -594,8 +594,8 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_FROXEL_GI_DIV 2u
 // view depth of the first slice boundary, metres
 #define TAU_FROXEL_NEAR 0.5f
-// a ray's fog source: read at its midpoint, at most this far out
-#define TAU_FOG_SOURCE_MAX 15.0f
+// a GI ray's fog source is read at most this far out
+#define TAU_FOG_SOURCE_MAX 30.0f
 // fog_lights.slang: the group, the equiangular distribution's distance to the light at least (metres; the falloff's
 // own floor)
 #define TAU_FOG_LIGHTS_GROUP 8u

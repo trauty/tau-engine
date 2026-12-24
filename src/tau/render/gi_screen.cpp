@@ -53,6 +53,8 @@ namespace tau::renderer::gi_screen
             // the young blur: the view's matrix last frame, the frames it has left
             mat4 young_view = mat4::zero();
             u32 young_left = 0;
+            // the frames without the gather's limit left after its history started over
+            u32 restart_left = 0;
         };
         history::view_map_t<view_state_t> g_views;
 
@@ -75,6 +77,7 @@ namespace tau::renderer::gi_screen
             f32 n_dyn = 0.0f;
             u32 view_hash = 0;
             u32 young = 0;
+            f32 limit = TAU_GI_GATHER_LIMIT;
             // the region kernels
             bool regions = false;
         };
@@ -101,6 +104,7 @@ namespace tau::renderer::gi_screen
                 .prev_gi = graph::storage_id(g, d.prev_gi),
                 .n_max = d.n_max,
                 .n_dyn = d.n_dyn,
+                .limit = d.limit,
             };
         }
 
@@ -349,6 +353,15 @@ namespace tau::renderer::gi_screen
             return vs.young_left > 0;
         }
 
+        // the limit on a ray's light: none for TAU_GI_YOUNG_FRAMES after a view's history started over (every pixel is
+        // fresh, the view would fade in from black)
+        f32 ray_limit(view_state_t& vs, bool restart)
+        {
+            if (restart) { vs.restart_left = TAU_GI_YOUNG_FRAMES; }
+            else if (vs.restart_left > 0) { vs.restart_left--; }
+            return vs.restart_left > 0 ? TAU_GI_RADIANCE_MAX : TAU_GI_GATHER_LIMIT;
+        }
+
         void use_occlusion(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& t)
         {
             if (!t.gi_screen.occlusion.valid()) { return; }
@@ -503,6 +516,7 @@ namespace tau::renderer::gi_screen
             .n_dyn = gather_dyn,
             .view_hash = view.name_hash,
             .young = young(vs, view, !t.history.valid) ? 1u : 0u,
+            .limit = ray_limit(vs, !t.history.valid),
             .regions = regions::active(t),
         };
         const auto gather_uses = [&](graph::pass_h pass)
@@ -527,7 +541,7 @@ namespace tau::renderer::gi_screen
                 graph::use(g, pass, im, access_e::STORAGE_WRITE);
             }
             visbuffer::use_drawn_lod(g, pass, world, t);
-            // the cache, the probes and the far field; the hits' tables
+            // the cache and the probes; the hits' tables
             graph::use(g, pass, world.gi.cache, access_e::STORAGE_READ);
             gi::use(g, pass, world);
             sky::use(g, pass, world.sky);

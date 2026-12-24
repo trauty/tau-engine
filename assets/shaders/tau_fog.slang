@@ -1206,10 +1206,11 @@ public bool world_source_prev(FogData* f, float3 p, uint region, out float3 J)
            virtual_source_in(f, mul(v.prev_to_view, float4(p, 1.0f)), v.prev_id, true, J);
 }
 
-// the medium's source function at p for a GI estimate gi (E / pi, the mean incoming radiance, in the caller's units):
-// albedo x gi + emission; exposure: the caller's
-public float3 fog_source(FogData* f, float3 p, float3 gi, float exposure)
+// how far out a ray over t (its optical depth tau) reads the source function, u in [0, 1): spread as its own light is,
+// as if the medium were uniform, at most TAU_FOG_SOURCE_MAX. One fixed point misses the shafts beside it and takes the
+// one it lies in for the whole ray
+public float fog_source_distance(float tau, float t, float u)
 {
-    const FogMedium m = fog_medium(f, p);
-    return m.sigma_t > 1e-6f ? (m.sigma_s * gi + m.emission * exposure) / m.sigma_t : 0.0f;
+    const float reach = min(t, TAU_FOG_SOURCE_MAX);
+    return tau > 1e-3f ? min(-log(1.0f - u * (1.0f - exp(-tau))) / tau, 1.0f) * reach : u * reach;
 }
