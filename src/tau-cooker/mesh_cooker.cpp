@@ -415,9 +415,80 @@ namespace tau::cooker::mesh
             std::vector<u16> primitives;
         };
 
-        // one level's triangles as meshlets appended to `out`
-        mesh_lod_t meshlets_of(const std::vector<u32>& indices, const f32* positions, u32 vertex_count, f32 error,
-                               meshlets_t& out)
+        // the triangles by the pieces that hang together (vertices at one place are one), in their first one's order
+        std::vector<std::vector<u32>> loose_pieces(const std::vector<u32>& indices, const f32* positions,
+                                                   u32 vertex_count)
+        {
+            std::vector<u32> root(vertex_count);
+            meshopt_generatePositionRemap(root.data(), positions, vertex_count, 12);
+            const auto find = [&](u32 v)
+            {
+                while (root[v] != v)
+                {
+                    root[v] = root[root[v]];
+                    v = root[v];
+                }
+                return v;
+            };
+            for (size_t t = 0; t + 2 < indices.size(); t += 3)
+            {
+                const u32 a = find(indices[t]);
+                root[find(indices[t + 1])] = a;
+                root[find(indices[t + 2])] = a;
+            }
+            std::vector<u32> piece_of(vertex_count, ~0u);
+            std::vector<std::vector<u32>> pieces;
+            for (size_t t = 0; t + 2 < indices.size(); t += 3)
+            {
+                u32& piece = piece_of[find(indices[t])];
+                if (piece == ~0u)
+                {
+                    piece = static_cast<u32>(pieces.size());
+                    pieces.emplace_back();
+                }
+                pieces[piece].insert(pieces[piece].end(), indices.begin() + static_cast<std::ptrdiff_t>(t),
+                                     indices.begin() + static_cast<std::ptrdiff_t>(t) + 3);
+            }
+            return pieces;
+        }
+
+        // a meshlet as thin along its widest triangle's normal as a pane (both its sides in one): that axis as
+        // mesh_meshlet_t::cone holds it, else 0
+        u32 pane_axis(const u32* vertices, const u8* triangles, u32 triangle_count, u32 vertex_count,
+                      const f32* positions, f32 radius)
+        {
+            constexpr f32 THIN = 0.1f;
+            const auto at = [&](u32 v)
+            {
+                const f32* p = positions + vertices[v] * 3ull;
+                return vec3{p[0], p[1], p[2]};
+            };
+            vec3 axis = {0.0f, 0.0f, 0.0f};
+            for (u32 t = 0; t < triangle_count; t++)
+            {
+                const vec3 a = at(triangles[t * 3]);
+                const vec3 n = cross(at(triangles[t * 3 + 1]) - a, at(triangles[t * 3 + 2]) - a);
+                if (dot(n, n) > dot(axis, axis)) { axis = n; }
+            }
+            const f32 len = length(axis);
+            if (!(len > 0.0f)) { return 0; }
+            axis = axis * (1.0f / len);
+            f32 lo = FLT_MAX;
+            f32 hi = -FLT_MAX;
+            for (u32 v = 0; v < vertex_count; v++)
+            {
+                const f32 d = dot(at(v), axis);
+                lo = std::min(lo, d);
+                hi = std::max(hi, d);
+            }
+            if (hi - lo > THIN * radius) { return 0; }
+            const auto s8 = [](f32 x) { return u32(u8(static_cast<i8>(std::lround(x * 127.0f)))); };
+            return s8(axis.x) | s8(axis.y) << 8 | s8(axis.z) << 16;
+        }
+
+        // triangles as meshlets appended to `out`; panes: pane_axis where they have no cone
+        void append_meshlets(const std::vector<u32>& indices, const f32* positions, u32 vertex_count, bool panes,
+                             meshlets_t& out)
         {
             const size_t bound =
                 meshopt_buildMeshletsBound(indices.size(), MESHLET_MAX_VERTICES, MESHLET_MAX_TRIANGLES);
@@ -427,9 +498,6 @@ namespace tau::cooker::mesh
             const size_t n = meshopt_buildMeshlets(built.data(), vertices.data(), triangles.data(), indices.data(),
                                                    indices.size(), positions, vertex_count, 12, MESHLET_MAX_VERTICES,
                                                    MESHLET_MAX_TRIANGLES, MESHLET_CONE_WEIGHT);
-
-            const mesh_lod_t lod = {static_cast<u32>(out.meshlets.size()), static_cast<u32>(n),
-                                    static_cast<u32>(indices.size() / 3), error};
             for (size_t i = 0; i < n; i++)
             {
                 const meshopt_Meshlet& m = built[i];
@@ -444,20 +512,47 @@ namespace tau::cooker::mesh
                 r.radius = b.radius;
                 r.cone = u32(u8(b.cone_axis_s8[0])) | u32(u8(b.cone_axis_s8[1])) << 8 |
                          u32(u8(b.cone_axis_s8[2])) << 16 | u32(u8(b.cone_cutoff_s8)) << 24;
+                if (panes && b.cone_cutoff_s8 == 127)
+                {
+                    r.cone = pane_axis(mv, mt, m.triangle_count, m.vertex_count, positions, b.radius) | 127u << 24;
+                }
                 r.vertex_offset = static_cast<u32>(out.vertices.size());
                 r.triangle_offset = static_cast<u32>(out.triangles.size());
                 r.counts = m.vertex_count | m.triangle_count << 8;
                 out.vertices.insert(out.vertices.end(), mv, mv + m.vertex_count);
                 out.triangles.insert(out.triangles.end(), mt, mt + m.triangle_count * 3);
             }
+        }
+
+        // one level's triangles as meshlets appended to `out`; loose: each piece that hangs together on its own
+        mesh_lod_t meshlets_of(const std::vector<u32>& indices, const f32* positions, u32 vertex_count, f32 error,
+                               bool loose, meshlets_t& out)
+        {
+            // more pieces (a pile of shards): no pane is worth sorting among them
+            constexpr size_t MOST_PIECES = 2048;
+            mesh_lod_t lod = {static_cast<u32>(out.meshlets.size()), 0, static_cast<u32>(indices.size() / 3), error};
+            std::vector<std::vector<u32>> pieces;
+            if (loose) { pieces = loose_pieces(indices, positions, vertex_count); }
+            if (pieces.empty() || pieces.size() > MOST_PIECES)
+            {
+                append_meshlets(indices, positions, vertex_count, loose, out);
+            }
+            else
+            {
+                for (const std::vector<u32>& piece : pieces)
+                {
+                    append_meshlets(piece, positions, vertex_count, true, out);
+                }
+            }
+            lod.meshlet_count = static_cast<u32>(out.meshlets.size()) - lod.first_meshlet;
             return lod;
         }
 
-        // level 0 and the chain below it, as meshlet runs in `out`
-        u32 build_lods(const geometry_t& g, meshlets_t& out, mesh_lod_t* lods)
+        // level 0 and the chain below it, as meshlet runs in `out` (transparent: the drawn level's loose pieces apart)
+        u32 build_lods(const geometry_t& g, bool transparent, meshlets_t& out, mesh_lod_t* lods)
         {
             const f32* pos = floats(g.streams[POSITION]);
-            lods[0] = meshlets_of(g.indices, pos, g.vertex_count, 0.0f, out);
+            lods[0] = meshlets_of(g.indices, pos, g.vertex_count, 0.0f, transparent, out);
             // a ray hit's primitive (level 0 in meshlet order) to its meshlet
             for (u32 m = 0; m < lods[0].meshlet_count; m++)
             {
@@ -494,7 +589,7 @@ namespace tau::cooker::mesh
                 error += e * scale;
                 dst.resize(n);
                 meshopt_optimizeVertexCache(dst.data(), dst.data(), n, g.vertex_count);
-                lods[level] = meshlets_of(dst, pos, g.vertex_count, error, out);
+                lods[level] = meshlets_of(dst, pos, g.vertex_count, error, false, out);
                 cur.swap(dst);
                 level++;
             }
@@ -606,7 +701,7 @@ namespace tau::cooker::mesh
                 part.first_meshlet_triangle_byte = static_cast<u32>(meshlets.triangles.size());
                 part.first_primitive_meshlet = static_cast<u32>(meshlets.primitives.size());
                 meshlets_t own;
-                part.lod_count = build_lods(piece, own, part.lods);
+                part.lod_count = build_lods(piece, source.transparent, own, part.lods);
                 if (own.meshlets.size() > 0xFFFF)
                 {
                     TAU_LOG_ERROR("MESH_COOKER", "A part of {} meshlets: more than a u16 names", own.meshlets.size());

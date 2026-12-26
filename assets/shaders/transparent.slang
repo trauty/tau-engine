@@ -1,13 +1,14 @@
 // the transparent domain (transparency.h), forward over the fogged image: level-0 meshlets back to front, a
 // double-sided one's back faces before its front faces, depth-tested against the opaque surfaces (a view region's
-// through its camera, clipped at its exit, against a depth of its own; a clipped instance at its plane too), blended dst = colour + dst x transmittance
-// (dual source). Thin surfaces: of the covered share (alpha) the transmission x (1 - F) passes
-// tinted by the albedo (no refraction offset), the rest reflects and scatters with the albedo x (1 - transmission). Lit
-// by the directional light and the light grid's lights through the shadow maps (fixed taps, else rays), the GI from
-// the froxels' SH (the probes outside the grid), the reflection probes over the specular ambient at ao 1; fogged at
-// its own depth.
-//   ms_transparent: a workgroup per entry at pc.material_buffer (a level-0 meshlet of the instance pc.custom_data,
-//   | TAU_TRANSPARENT_BACK: its back faces, else its front faces; the other side culled here)
+// through its camera, clipped at its exit, against a depth of its own; a clipped instance at its plane too), blended
+// dst = colour + dst x transmittance (dual source). Thin surfaces: of the covered share (alpha) the transmission x
+// (1 - F) passes tinted by the albedo (no refraction offset), the rest reflects and scatters with the albedo x
+// (1 - transmission). Lit by the directional light and the light grid's lights through the shadow maps (fixed taps,
+// else rays), the GI from its vertices' (transparent_light.slang), a wide meshlet's from the froxels' SH (the probes
+// outside the grid and where no medium is in view), the reflection probes over the specular ambient at ao 1; fogged
+// at its own depth.
+//   ms_transparent: a workgroup per TransparentEntry at pc.material_buffer (a level-0 meshlet of the instance
+//   pc.custom_data, its back faces or its front faces; the other side culled here)
 //   vs_transparent: without mesh shaders, an entry's triangle slots (tau_meshlet), the side test per corner
 //   fs_transparent<C>, fs_transparent_shaded<C> (shade() through TransparentLight), fs_transparent_plain (no class);
 //   each with the switch FULL: the local lights through the medium, the dense volumes and the per-pixel lights' share,
@@ -42,6 +43,9 @@ struct TransparentVertex
     float4 position : SV_Position;
     // TransparentParams' clip (a view region's exit), object_clip (the instance's plane)
     float clip[2] : SV_ClipDistance;
+    // the GI as radiance SH per channel, raw (vertex_light)
+    [[vk::location(0)]]
+    float4 light[3] : TEXCOORD0;
 };
 
 // the vertex path's: the fragments' input (TransparentInput) and the clip distances
@@ -49,7 +53,10 @@ struct TransparentVertexOut
 {
     float4 position : SV_Position;
     float clip[2] : SV_ClipDistance;
-    nointerpolation uint id : TEXCOORD0;
+    [[vk::location(0)]]
+    float4 light[3] : TEXCOORD0;
+    [[vk::location(3)]]
+    nointerpolation uint id : TEXCOORD3;
 };
 
 struct TransparentPrimitive
@@ -62,7 +69,10 @@ struct TransparentPrimitive
 struct TransparentInput
 {
     float4 position : SV_Position;
-    nointerpolation uint id : TEXCOORD0;
+    [[vk::location(0)]]
+    float4 light[3] : TEXCOORD0;
+    [[vk::location(3)]]
+    nointerpolation uint id : TEXCOORD3;
 };
 
 [RenderTargetsConfig]
@@ -77,6 +87,15 @@ struct TransparentOut
     float4 trans : SV_Target1;
 };
 
+// the light at an entry's vertex; none kept: L0 below 0
+void vertex_light(TransparentEntry entry, uint local, out float4 light[3])
+{
+    [ForceUnroll]
+    for (uint k = 0; k < 3; ++k) { light[k] = float4(-1.0f, 0.0f, 0.0f, 0.0f); }
+    if (entry.light == ~0u) { return; }
+    light = ((TransparentVertexLight*)params().light)[entry.light * TAU_MESHLET_MAX_VERTICES + local].sh;
+}
+
 // per triangle its (absolute) meshlet << TAU_MESHLET_TRIANGLE_BITS | triangle: vis_surface's naming
 [shader("mesh")]
 [numthreads(TAU_MESHLET_MAX_VERTICES, 1, 1)]
@@ -89,9 +108,9 @@ void ms_transparent(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
 {
     Instance* inst = (Instance*)globals.instances + pc.custom_data;
     const MeshPart part = getBufferAs<MeshPart>(globals.mesh_parts)[inst.part];
-    const uint entry = ((uint*)pc.material_buffer)[gid.x];
-    const uint local = entry & ~TAU_TRANSPARENT_BACK;
-    const bool back = (entry & TAU_TRANSPARENT_BACK) != 0u;
+    const TransparentEntry entry = ((TransparentEntry*)pc.material_buffer)[gid.x];
+    const uint local = entry.meshlet & ~TAU_TRANSPARENT_BACK;
+    const bool back = (entry.meshlet & TAU_TRANSPARENT_BACK) != 0u;
     if (local >= part.lods[0].meshlet_count)
     {
         SetMeshOutputCounts(0, 0);
@@ -109,6 +128,7 @@ void ms_transparent(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
         o.position = mul(globals.view_proj, float4(w, 1.0f));
         o.clip[0] = dot(params().clip.xyz, w) + params().clip.w;
         o.clip[1] = dot(params().object_clip.xyz, w) + params().object_clip.w;
+        vertex_light(entry, lane, o.light);
         verts[lane] = o;
     }
     for (uint t = lane; t < triangle_count; t += TAU_MESHLET_MAX_VERTICES)
@@ -131,13 +151,14 @@ TransparentVertexOut vs_transparent(uint vid: SV_VulkanVertexID)
     const SlotCorner s = group_corner(vid);
     Instance* inst = (Instance*)globals.instances + pc.custom_data;
     const MeshPart part = getBufferAs<MeshPart>(globals.mesh_parts)[inst.part];
-    const uint entry = ((uint*)pc.material_buffer)[s.group];
-    const uint local = entry & ~TAU_TRANSPARENT_BACK;
-    const bool back = (entry & TAU_TRANSPARENT_BACK) != 0u;
+    const TransparentEntry entry = ((TransparentEntry*)pc.material_buffer)[s.group];
+    const uint local = entry.meshlet & ~TAU_TRANSPARENT_BACK;
+    const bool back = (entry.meshlet & TAU_TRANSPARENT_BACK) != 0u;
     TransparentVertexOut o;
     o.position = SLOT_CULLED;
     o.clip = { 1.0f, 1.0f };
     o.id = 0u;
+    o.light = { float4(0.0f), float4(0.0f), float4(0.0f) };
     if (local >= part.lods[0].meshlet_count) { return o; }
     const uint meshlet = part.lods[0].first_meshlet + local;
     const Meshlet m = ((Meshlet*)part.meshlets)[meshlet];
@@ -154,38 +175,54 @@ TransparentVertexOut vs_transparent(uint vid: SV_VulkanVertexID)
     o.clip[0] = dot(params().clip.xyz, w) + params().clip.w;
     o.clip[1] = dot(params().object_clip.xyz, w) + params().object_clip.w;
     o.id = meshlet << TAU_MESHLET_TRIANGLE_BITS | s.triangle;
+    vertex_light(entry, meshlet_local_triangle(part, m, s.triangle)[s.corner], o.light);
     return o;
 }
 
-// E / pi arriving around d (raw): the froxels' GI SH where the grid holds pos, else the probes, the sky x
-// ambient_scale without GI; 0 with the surfaces' GI off
-float3 transparent_irradiance(float3 pos, float3 d, float3 v)
+// E / pi around d of a radiance SH per channel
+float3 sh_irradiance(float4 sh[3], float3 d)
+{ return float3(sh_irradiance_over_pi(sh[0], d), sh_irradiance_over_pi(sh[1], d), sh_irradiance_over_pi(sh[2], d)); }
+
+// the GI at pos as radiance SH (raw): its vertices' (light), else the froxels' where the grid holds pos; false: neither
+bool transparent_sh(float3 pos, float4 light[3], out float4 sh[3])
 {
-    if ((globals.flags & TAU_GLOBAL_NO_SURFACE_GI) != 0u) { return 0.0f; }
-    float4 r, g, b;
-    if (froxel_gi_sh(fog_data(), pos, r, g, b))
-    {
-        return float3(sh_irradiance_over_pi(r, d), sh_irradiance_over_pi(g, d), sh_irradiance_over_pi(b, d)) /
-               max(globals.exposure, 1e-30f);
-    }
+    sh = light;
+    if (light[0].x >= 0.0f) { return true; }
+    if (!froxel_gi_sh(fog_data(), pos, sh)) { return false; }
+    [ForceUnroll]
+    for (uint k = 0; k < 3; ++k) { sh[k] /= max(globals.exposure, 1e-30f); }
+    return true;
+}
+
+// E / pi arriving around d (raw) where transparent_sh knows none: the probes, the sky x ambient_scale without GI
+float3 probe_irradiance(float3 pos, float3 d, float3 v)
+{
     if (globals.gi == 0) { return sky_irradiance_over_pi(d) * globals.ambient_scale; }
     GiData* gi = (GiData*)globals.gi;
     return sample_irradiance(gi, pos, d, v) / gi_world_exposure(gi);
 }
 
-// transparent_irradiance around n and around r, the froxels' SH fetched once for both
-void transparent_irradiance2(float3 pos, float3 v, float3 n, float3 r, out float3 en, out float3 er)
+// probe_irradiance around n, and around r with n's weights
+float3 probe_irradiance_pair(float3 pos, float3 n, float3 r, float3 v, out float3 e_r)
 {
-    float4 sr, sg, sb;
-    if (froxel_gi_sh(fog_data(), pos, sr, sg, sb))
+    if (globals.gi == 0)
     {
-        const float e = max(globals.exposure, 1e-30f);
-        en = float3(sh_irradiance_over_pi(sr, n), sh_irradiance_over_pi(sg, n), sh_irradiance_over_pi(sb, n)) / e;
-        er = float3(sh_irradiance_over_pi(sr, r), sh_irradiance_over_pi(sg, r), sh_irradiance_over_pi(sb, r)) / e;
-        return;
+        e_r = sky_irradiance_over_pi(r) * globals.ambient_scale;
+        return sky_irradiance_over_pi(n) * globals.ambient_scale;
     }
-    en = transparent_irradiance(pos, n, v);
-    er = transparent_irradiance(pos, r, v);
+    GiData* gi = (GiData*)globals.gi;
+    const float inv = 1.0f / gi_world_exposure(gi);
+    const float3 e = sample_irradiance_pair(gi, pos, n, r, v, e_r) * inv;
+    e_r *= inv;
+    return e;
+}
+
+// E / pi arriving around d (raw), 0 with the surfaces' GI off
+float3 transparent_irradiance(float3 pos, float4 light[3], float3 d, float3 v)
+{
+    if ((globals.flags & TAU_GLOBAL_NO_SURFACE_GI) != 0u) { return 0.0f; }
+    float4 sh[3];
+    return transparent_sh(pos, light, sh) ? sh_irradiance(sh, d) : probe_irradiance(pos, d, v);
 }
 
 // the light at a transparent surface; n: the shading normal on the viewer's side; FULL: the _full kernels' terms
@@ -196,6 +233,8 @@ struct TransparentLight<let FULL : int, let UNTESTED : bool> : ILightContext
     float3 n;
     float3 v;
     LightRefs lights;
+    // vertex_light
+    float4 light[3];
 
     void each_light<V : ILightVisitor>(inout V visitor)
     {
@@ -218,14 +257,14 @@ struct TransparentLight<let FULL : int, let UNTESTED : bool> : ILightContext
             lights, no_light_tiles(), pos, ng, n, rays, ~0u, visitor);
     }
 
-    float3 diffuse_ambient(float3 dir) { return transparent_irradiance(pos, dir, v); }
+    float3 diffuse_ambient(float3 dir) { return transparent_irradiance(pos, light, dir, v); }
 
     // the GI towards dir, the reflection probes in its place where they cover
     float3 specular_ambient(float3 dir, float roughness)
     {
         if ((globals.flags & TAU_GLOBAL_NO_SURFACE_GI) != 0u) { return 0.0f; }
-        return refl_probe_environment(globals.refl_probes, transparent_irradiance(pos, dir, v), 1.0f, pos, n, dir,
-                                      roughness, diffuse_ambient(n), globals.gi != 0u);
+        return refl_probe_environment(globals.refl_probes, transparent_irradiance(pos, light, dir, v), 1.0f, pos, n,
+                                      dir, roughness, diffuse_ambient(n), globals.gi != 0u);
     }
 
     float occlusion() { return 1.0f; }
@@ -248,9 +287,17 @@ float3 transparent_standard<let FULL : int, let UNTESTED : bool>(TransparentLigh
     radiance += eval_local_lights<1, FULL != 0 ? 2 : 0, UNTESTED>(c.lights, no_light_tiles(), c.pos, c.ng, m.normal,
                                                                   c.v, b, rays);
     if ((globals.flags & TAU_GLOBAL_NO_SURFACE_GI) != 0u) { return radiance; }
-    float3 gi, li;
-    transparent_irradiance2(c.pos, c.v, m.normal, reflect(-c.v, m.normal), gi, li);
-    const float3 kd = ambient_diffuse_weight(alb, m.albedo, m.metallic);
+    const float3 r = reflect(-c.v, m.normal);
+    float4 sh[3];
+    float3 gi;
+    float3 li;
+    if (transparent_sh(c.pos, c.light, sh))
+    {
+        gi = sh_irradiance(sh, m.normal);
+        li = sh_irradiance(sh, r);
+    }
+    else { gi = probe_irradiance_pair(c.pos, m.normal, r, c.v, li); }
+    const float3 kd = ambient_diffuse_weight(alb, b);
     const float3 dir = specular_dominant_dir(m.normal, c.v, m.roughness);
     const float3 env =
         refl_probe_environment(globals.refl_probes, li, 1.0f, c.pos, m.normal, dir, m.roughness, gi, globals.gi != 0u);
@@ -302,7 +349,8 @@ TransparentOut transparent_main<G : ITransparentShade, let FULL : int, let UNTES
     if (nv0 < 1e-3f) { m.normal = normalize(m.normal + vs.s.geo_normal * (1e-3f - nv0)); }
     m.roughness = max(specular_aa_roughness(m.roughness, m.normal_len, vs.var_ss), ROUGHNESS_MIN);
     m.transmission = saturate(m.transmission);
-    const TransparentLight<FULL, UNTESTED> light = { vs.s.position, vs.s.geo_normal, m.normal, v, params().lights };
+    const TransparentLight<FULL, UNTESTED> light = { vs.s.position, vs.s.geo_normal, m.normal, v, params().lights,
+                                                   vtx.light };
     const float3 radiance = shade.radiance(vs.block, vs.s, m, vs.tex, light) + m.emission;
 
     const float nv = saturate(dot(m.normal, v));

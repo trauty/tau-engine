@@ -88,8 +88,7 @@ public struct ParticleOnSurfaces : IParticleMove
             float3 surface = 0.0f;
             if (found)
             {
-                m = hit_geo_normal(seen);
-                if (dot(m, dir) > 0.0f) { m = -m; }
+                m = hit_facing_normal(seen, dir);
                 touch = seen.t - back - radius / max(-dot(m, dir), 1.0f / AHEAD);
                 surface = moved * e.inv_dt;
             }

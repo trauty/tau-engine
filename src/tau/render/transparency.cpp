@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
 #include <span>
 #include <utility>
 #include <vector>
@@ -36,6 +37,7 @@ namespace tau::renderer::transparency
     namespace
     {
         constexpr const char* SHADER_PATH = "engine://assets/shaders/transparent.slang";
+        constexpr const char* LIGHT_PATH = "engine://assets/shaders/transparent_light.slang";
         // the instance and part tables are read by the mesh shader and the surface rebuild
         // switches: full (the local lights through the medium, dense volumes, per-pixel lights), untested (untested
         // lights around the view a ray each)
@@ -45,13 +47,30 @@ namespace tau::renderer::transparency
         u32 g_max_groups = 65535;
         history::view_map_t<stats_t> g_stats;
 
-        // a visible level-0 meshlet of a transparent instance
+        // gpu::TransparentEntry.light: from the froxels
+        constexpr u32 NO_LIGHT = ~0u;
+
+        // a visible level-0 meshlet of a transparent instance; dist2: to its sphere's centre, once in order at most the
+        // one's before it
         struct item_t
         {
             f32 dist2 = 0.0f;
             u32 slot = 0;
             u32 meshlet = 0;
             u32 instance = 0;
+            u32 light = NO_LIGHT;
+            vec3 center;
+        };
+        // a wide flat meshlet: a plane the order goes by
+        struct pane_t
+        {
+            vec3 center;
+            vec3 normal;
+            f32 radius = 0.0f;
+            // its radius by its distance, squared
+            f32 wide = 0.0f;
+            u32 slot = 0;
+            u32 meshlet = 0;
         };
         struct instance_t
         {
@@ -87,7 +106,7 @@ namespace tau::renderer::transparency
         {
             std::array<vec4, 11> planes;
             u32 plane_count = 0;
-            std::vector<u32> entries;
+            std::vector<gpu::TransparentEntry> entries;
             std::vector<run_t> runs;
             std::vector<gpu::ParticleSurface> surfaces;
             u32 drawn = 0;
@@ -96,6 +115,11 @@ namespace tau::renderer::transparency
         // a view's build: its own list, then one per view region (regions::list's order)
         std::vector<item_t> g_items;
         std::vector<instance_t> g_instances;
+        std::vector<pane_t> g_panes;
+        // the order's panes: at most, their radius at least (m), and as a share of their distance
+        constexpr size_t MOST_PANES = 96;
+        constexpr f32 MIN_PANE = 0.25f;
+        constexpr f32 WIDE_PANE = 0.02f;
         std::vector<list_t> g_lists;
         // where an item's distance falls behind the one before it
         struct gap_t
@@ -106,6 +130,47 @@ namespace tau::renderer::transparency
         std::vector<gap_t> g_gaps;
         // past each surface's last item
         std::vector<u32> g_ends;
+
+        // the GI at the vertices of the instances drawn (transparent_light.slang), a block of meshlets each: kept while
+        // they are drawn, blended over LIGHT_HISTORY s (the probes change in steps)
+        constexpr const char* LIGHT_NAME = "TransparentLight";
+        constexpr f32 LIGHT_HISTORY = 0.2f;
+        // a wider meshlet (m): too few vertices for its light, the froxels' instead
+        constexpr f32 LIGHT_RADIUS = 0.5f;
+        // meshlets at most (3 KB each); frames unseen until a block is given away, a meshlet's light old
+        constexpr u32 LIGHT_MOST = 4096;
+        constexpr u32 BLOCK_FRAMES = 120;
+        constexpr u32 LIGHT_FRAMES = 8;
+        struct block_t
+        {
+            u32 part = 0;
+            u32 first = 0;
+            u32 count = 0;
+            u64 used = 0;
+        };
+        struct lights_t
+        {
+            // by the instance's scene and slot
+            std::map<std::pair<const render_scene_t*, u32>, block_t> blocks;
+            // per meshlet of the buffer the frame its light is from, 0: none
+            std::array<u64, LIGHT_MOST> seen = {};
+            // the frame that found no room
+            u64 full = ~0ull;
+            // frame::noise_frame, fewer than before: started over (measure::start)
+            u32 noise_frame = 0;
+            // this build's: the meshlets to light
+            std::vector<gpu::TransparentLightEntry> updates;
+            graph::buffer_h buffer;
+        };
+        lights_t g_lights;
+        pipelines::pipeline_h g_light;
+        struct light_pass_t
+        {
+            VkDeviceAddress entries = 0;
+            graph::buffer_h light;
+            u32 count = 0;
+            u32 view_hash = 0;
+        };
 
         // its runs after it (graph::pass_list)
         struct pass_t
@@ -120,6 +185,7 @@ namespace tau::renderer::transparency
             bool fog = false;
             particles::sprites_t sprites;
             graph::image_h depth;
+            graph::buffer_h light;
         };
 
         struct copy_t
@@ -129,12 +195,98 @@ namespace tau::renderer::transparency
             VkExtent2D extent{};
         };
 
+        // an instance's block; none: no room
+        block_t* find_block(const render_scene_t* scene, u32 slot, u32 part, u32 meshlets)
+        {
+            const u64 frame = frame::frame_number();
+            auto& blocks = g_lights.blocks;
+            const auto known = blocks.find({scene, slot});
+            if (known != blocks.end())
+            {
+                block_t& b = known->second;
+                b.used = frame;
+                if (b.part == part && b.count == meshlets) { return &b; }
+                blocks.erase(known);
+            }
+            if (meshlets > LIGHT_MOST || g_lights.full == frame) { return nullptr; }
+            std::erase_if(blocks, [&](const auto& b) { return b.second.used + BLOCK_FRAMES < frame; });
+            std::vector<std::pair<u32, u32>> taken;
+            for (const auto& [key, b] : blocks) { taken.push_back({b.first, b.count}); }
+            std::sort(taken.begin(), taken.end());
+            u32 at = 0;
+            for (const auto& [first, count] : taken)
+            {
+                if (first - at >= meshlets) { break; }
+                at = first + count;
+            }
+            if (at + meshlets > LIGHT_MOST)
+            {
+                g_lights.full = frame;
+                return nullptr;
+            }
+            std::fill_n(g_lights.seen.begin() + at, meshlets, 0ull);
+            return &(blocks[{scene, slot}] = {part, at, meshlets, frame});
+        }
+
+        // a meshlet's light, brought up to date once a frame
+        u32 light_of(const block_t& b, u32 slot, u32 meshlet)
+        {
+            const u64 frame = frame::frame_number();
+            u64& seen = g_lights.seen[b.first + meshlet];
+            if (seen != frame)
+            {
+                const bool fresh = seen == 0 || seen + LIGHT_FRAMES < frame;
+                g_lights.updates.push_back({slot, meshlet, b.first + meshlet, fresh ? 1u : 0u});
+                seen = frame;
+            }
+            return b.first + meshlet;
+        }
+
+        void record_light(const graph::record_ctx_t& rc, const void* data)
+        {
+            const light_pass_t& p = *static_cast<const light_pass_t*>(data);
+            if (!pipelines::bind(rc, g_light, frame::view_globals_offset(p.view_hash))) { return; }
+            const gpu::TransparentLightParams params = {
+                .entries = p.entries,
+                .light = graph::address(*rc.graph, p.light),
+                .blend = std::min(frame::history_dt() / LIGHT_HISTORY, 1.0f),
+            };
+            pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
+            vkCmdDispatch(rc.cmd, p.count, 1, 1);
+        }
+
+        // the GI at this build's meshlets, before the lists that draw them
+        void add_light(graph::graph_t& g, const frame::world_targets_t& w, u32 view_hash)
+        {
+            if (g_lights.blocks.empty()) { return; }
+            g_lights.buffer = graph::persistent_buffer(
+                g, LIGHT_NAME, {u64(LIGHT_MOST) * TAU_MESHLET_MAX_VERTICES * sizeof(gpu::TransparentVertexLight)});
+            if (graph::restarted(g, g_lights.buffer))
+            {
+                for (gpu::TransparentLightEntry& e : g_lights.updates) { e.fresh = 1; }
+                for (u64& seen : g_lights.seen) { seen = seen == frame::frame_number() ? seen : 0; }
+            }
+            if (g_lights.updates.empty()) { return; }
+            const light_pass_t d = {
+                .entries = upload_frame_data(g_lights.updates.data(),
+                                             g_lights.updates.size() * sizeof(gpu::TransparentLightEntry)),
+                .light = g_lights.buffer,
+                .count = static_cast<u32>(g_lights.updates.size()),
+                .view_hash = view_hash,
+            };
+            const graph::pass_h pass = graph::add_pass(g, "TransparentLight", &record_light, d);
+            graph::use(g, pass, g_lights.buffer, graph::access_e::STORAGE_READ_WRITE);
+            frame::use_tables(g, pass, w);
+            gi::use(g, pass, w);
+        }
+
         void record(const graph::record_ctx_t& rc, const void* data)
         {
             const pass_t& p = *static_cast<const pass_t*>(data);
             gpu::TransparentParams params = {
                 .lights = light_grid::refs(*rc.graph, p.lights),
                 .fog = p.fog ? 1u : 0u,
+                .light = p.light.valid() ? graph::address(*rc.graph, p.light) : 0,
                 .clip = p.clip,
                 .object_clip = {0.0f, 0.0f, 0.0f, 1.0f},
             };
@@ -167,8 +319,9 @@ namespace tau::renderer::transparency
                 }
                 for (u32 at = 0; at < r.count; at += g_max_groups)
                 {
-                    pipelines::push(rc.cmd,
-                                    {run_params, p.entries + VkDeviceAddress(r.first + at) * sizeof(u32), r.slot, 0});
+                    pipelines::push(rc.cmd, {run_params,
+                                             p.entries + VkDeviceAddress(r.first + at) * sizeof(gpu::TransparentEntry),
+                                             r.slot, 0});
                     pipelines::draw_groups(rc.cmd, std::min(r.count - at, g_max_groups), 1);
                 }
             }
@@ -194,17 +347,6 @@ namespace tau::renderer::transparency
         {
             if (material_class >= TAU_MATERIAL_CLASS_MAX) { return pipelines::kernel(g_plain, switches); }
             return pipelines::kernel(classes::shaded(material_class) ? g_shaded : g_class, switches, material_class);
-        }
-
-        // inside every plane (the box's farthest corner along each normal)
-        bool box_visible(std::span<const vec4> planes, const vec3& lo, const vec3& hi)
-        {
-            for (const vec4& p : planes)
-            {
-                const vec3 far = {p.x >= 0.0f ? hi.x : lo.x, p.y >= 0.0f ? hi.y : lo.y, p.z >= 0.0f ? hi.z : lo.z};
-                if (p.x * far.x + p.y * far.y + p.z * far.z + p.w < 0.0f) { return false; }
-            }
-            return true;
         }
 
         vec3 to_world_normal(const gpu::Instance& inst, const vec3& v)
@@ -233,29 +375,58 @@ namespace tau::renderer::transparency
             return to_world_normal(inst, axis);
         }
 
-        // a meshlet's sphere in the world, the normal of a flat one or of a thin part's (else 0)
-        gpu::ParticleSurface surface_of(const item_t& it)
+        // the normal of a flat meshlet, of a pane's (both its sides in one) or of a thin part's (else 0)
+        vec3 flat_normal(const instance_t& in, u32 meshlet)
         {
-            const instance_t& in = g_instances[it.instance];
-            const vec4 s = it.meshlet < in.spheres.size() ? in.spheres[it.meshlet] : in.box;
-            const vec4* m = in.row->world.rows;
-            gpu::ParticleSurface out = {};
-            for (i32 r = 0; r < 3; r++) { out.center[r] = m[r].x * s.x + m[r].y * s.y + m[r].z * s.z + m[r].w; }
-            out.radius = s.w * in.scale;
-            out.distance = std::sqrt(it.dist2);
-            if (it.meshlet >= in.cones.size()) { return out; }
-            const u32 cone = in.cones[it.meshlet];
+            if (meshlet >= in.cones.size()) { return {0.0f, 0.0f, 0.0f}; }
+            const u32 cone = in.cones[meshlet];
             const auto part = [&](u32 shift) { return static_cast<f32>(static_cast<i8>(cone >> shift)); };
             // within ~2 degrees, the cone's rounding aside
             constexpr f32 FLAT = 6.0f;
+            // no cone: the axis is a pane's (mesh_meshlet_t::cone)
+            constexpr f32 PANE = 127.0f;
             const vec3 axis = {part(0), part(8), part(16)};
-            // both sides of a pane in one meshlet
-            if (part(24) > FLAT || dot(axis, axis) == 0.0f) { out.normal = in.thin; }
-            else
-            {
-                out.normal = to_world_normal(*in.row, axis);
-            }
+            if ((part(24) > FLAT && part(24) != PANE) || dot(axis, axis) == 0.0f) { return in.thin; }
+            return to_world_normal(*in.row, axis);
+        }
+
+        // a meshlet's sphere in the world, its flat_normal
+        gpu::ParticleSurface surface_of(const item_t& it)
+        {
+            const instance_t& in = g_instances[it.instance];
+            gpu::ParticleSurface out = {};
+            out.center = it.center;
+            out.radius = (it.meshlet < in.spheres.size() ? in.spheres[it.meshlet] : in.box).w * in.scale;
+            out.distance = std::sqrt(it.dist2);
+            out.normal = flat_normal(in, it.meshlet);
             return out;
+        }
+
+        // the items first .. last far to near: what lies behind a pane before it, what lies in front after it, pane by
+        // pane from `pane` on; what no pane divides by the distance (ties by slot and meshlet: the same order every
+        // run). Their centres' distances alone would swap a wide pane with what it covers as the camera moves; this
+        // order changes only as the camera passes a pane's plane, where the pane is seen edge-on
+        void order(const vec3& eye, size_t first, size_t last, size_t pane)
+        {
+            using it_t = std::vector<item_t>::iterator;
+            const auto at = [](size_t i) { return g_items.begin() + static_cast<std::ptrdiff_t>(i); };
+            for (; pane < g_panes.size() && last - first > 1; pane++)
+            {
+                const pane_t& p = g_panes[pane];
+                const f32 side = dot(p.normal, eye - p.center);
+                const it_t behind = std::partition(at(first), at(last), [&](const item_t& i)
+                                                   { return dot(p.normal, i.center - p.center) * side < 0.0f; });
+                const it_t self = std::partition(behind, at(last), [&](const item_t& i)
+                                                 { return i.slot == p.slot && i.meshlet == p.meshlet; });
+                order(eye, first, static_cast<size_t>(behind - g_items.begin()), pane + 1);
+                first = static_cast<size_t>(self - g_items.begin());
+            }
+            std::sort(at(first), at(last),
+                      [](const item_t& a, const item_t& b)
+                      {
+                          if (a.dist2 != b.dist2) { return a.dist2 > b.dist2; }
+                          return a.slot != b.slot ? a.slot < b.slot : a.meshlet < b.meshlet;
+                      });
         }
 
         // a into b when both lie in one plane: a window's meshlets
@@ -319,94 +490,134 @@ namespace tau::renderer::transparency
             }
         }
 
-        // the level-0 meshlets of the scene's transparent instances inside planes, far to near from eye by their
-        // spheres' centres (ties by slot and meshlet: the same order every run), each double-sided one's back faces
-        // before its front faces, in runs of one instance and pipeline (and surface: with_surfaces)
-        void collect(render_scene_t& scene, const vec3& eye, u32 switches, bool with_surfaces, list_t& out)
+        // what collect holds while it reads the scene, in scene.cpp's order
+        struct tables_t
         {
-            const std::span<const vec4> planes(out.planes.data(), out.plane_count);
-            g_items.clear();
-            g_instances.clear();
-            // one lock each for the whole list, in scene.cpp's order
-            const auto instances = table::lock(std::as_const(scene.instances));
-            const geometry::parts_lock_t parts = geometry::lock_parts();
-            const materials::rows_lock_t material_rows = materials::lock_rows();
-            for (const u32 slot : scene.transparent)
+            table::locked_t<const table::table_t> instances;
+            geometry::parts_lock_t parts;
+            materials::rows_lock_t materials;
+        };
+
+        // an instance's level-0 meshlets inside planes into g_items, its wide flat ones into g_panes
+        void add_items(const render_scene_t& scene, const tables_t& tables, u32 slot, const vec3& eye,
+                       std::span<const vec4> planes, u32 switches, bool with_light)
+        {
+            const gpu::Instance& inst = *tables.instances.row<gpu::Instance>(0, slot);
+            if ((inst.flags & TAU_INSTANCE_REMOVED) != 0) { return; }
+            const geometry::part_cull_t part = tables.parts.cull(inst.part);
+            if (part.level0_meshlets == 0) { return; }
+            const gpu::MaterialRow row = tables.materials.row(inst.material);
+            if ((row.flags & TAU_MATERIAL_DOMAIN_MASK) != TAU_MATERIAL_DOMAIN_TRANSPARENT) { return; }
+
+            // the world box of the part's box
+            const vec4* m = inst.world.rows;
+            const vec3 center = (part.aabb_min + part.aabb_max) * 0.5f;
+            const vec3 half = (part.aabb_max - part.aabb_min) * 0.5f;
+            vec3 lo, hi;
+            for (i32 r = 0; r < 3; r++)
             {
-                const gpu::Instance& inst = *instances.row<gpu::Instance>(0, slot);
-                if ((inst.flags & TAU_INSTANCE_REMOVED) != 0) { continue; }
-                const geometry::part_cull_t part = parts.cull(inst.part);
-                if (part.level0_meshlets == 0) { continue; }
-                const gpu::MaterialRow row = material_rows.row(inst.material);
-                if ((row.flags & TAU_MATERIAL_DOMAIN_MASK) != TAU_MATERIAL_DOMAIN_TRANSPARENT) { continue; }
-
-                // the world box of the part's box
-                const vec4* m = inst.world.rows;
-                const vec3 center = (part.aabb_min + part.aabb_max) * 0.5f;
-                const vec3 half = (part.aabb_max - part.aabb_min) * 0.5f;
-                vec3 lo, hi;
-                for (i32 r = 0; r < 3; r++)
-                {
-                    const f32 c = m[r].x * center.x + m[r].y * center.y + m[r].z * center.z + m[r].w;
-                    const f32 e = std::abs(m[r].x) * half.x + std::abs(m[r].y) * half.y + std::abs(m[r].z) * half.z;
-                    lo[r] = c - e;
-                    hi[r] = c + e;
-                }
-                if (!box_visible(planes, lo, hi)) { continue; }
-                const pipelines::pipeline_h pipeline = pipeline_of(row.material_class, switches);
-                if (pipelines::get(pipeline) == VK_NULL_HANDLE) { continue; }
-
-                // the spheres in world space (radius by the largest axis scale); none kept: the part's box
-                const std::span<const vec4> spheres = parts.spheres(inst.part);
-                f32 scale = 0.0f;
-                for (i32 c = 0; c < 3; c++)
-                {
-                    scale = std::max(scale, m[0][c] * m[0][c] + m[1][c] * m[1][c] + m[2][c] * m[2][c]);
-                }
-                scale = std::sqrt(scale);
-                const bool clipped = (inst.flags & TAU_INSTANCE_CLIPPED) != 0;
-                const vec4 clip = clipped ? *instances.row<vec4>(3, slot) : vec4(0.0f, 0.0f, 0.0f, 1.0f);
-                const u32 instance = static_cast<u32>(g_instances.size());
-                const size_t before = g_items.size();
-                for (u32 i = 0; i < part.level0_meshlets; i++)
-                {
-                    const vec4 s = i < spheres.size() ? spheres[i] : vec4{center.x, center.y, center.z, length(half)};
-                    const vec3 c = {m[0].x * s.x + m[0].y * s.y + m[0].z * s.z + m[0].w,
-                                    m[1].x * s.x + m[1].y * s.y + m[1].z * s.z + m[1].w,
-                                    m[2].x * s.x + m[2].y * s.y + m[2].z * s.z + m[2].w};
-                    const f32 r = s.w * scale;
-                    bool inside = true;
-                    for (const vec4& p : planes) { inside = inside && p.x * c.x + p.y * c.y + p.z * c.z + p.w >= -r; }
-                    if (!inside || clip.x * c.x + clip.y * c.y + clip.z * c.z + clip.w < -r) { continue; }
-                    const vec3 to = c - eye;
-                    g_items.push_back({dot(to, to), slot, i, instance});
-                }
-                if (g_items.size() == before) { continue; }
-                g_instances.push_back({
-                    pipeline,
-                    (row.flags & TAU_MATERIAL_DOUBLE_SIDED) != 0,
-                    clip,
-                    &inst,
-                    spheres,
-                    parts.cones(inst.part),
-                    {center.x, center.y, center.z, length(half)},
-                    scale,
-                    with_surfaces ? thin_axis(inst, half) : vec3{0.0f, 0.0f, 0.0f}
-                });
+                const f32 c = m[r].x * center.x + m[r].y * center.y + m[r].z * center.z + m[r].w;
+                const f32 e = std::abs(m[r].x) * half.x + std::abs(m[r].y) * half.y + std::abs(m[r].z) * half.z;
+                lo[r] = c - e;
+                hi[r] = c + e;
             }
-            std::sort(g_items.begin(), g_items.end(),
-                      [](const item_t& a, const item_t& b)
+            // out of view, but wide: its panes still divide the others, or turning away would change their order
+            const bool visible = box_in_planes(planes, lo, hi);
+            const vec3 to_box = (lo + hi) * 0.5f - eye;
+            if (!visible && length(hi - lo) < WIDE_PANE * length(to_box)) { return; }
+            const pipelines::pipeline_h pipeline = pipeline_of(row.material_class, switches);
+            if (pipelines::get(pipeline) == VK_NULL_HANDLE) { return; }
+
+            // the spheres in world space (radius by the largest axis scale); none kept: the part's box
+            const std::span<const vec4> spheres = tables.parts.spheres(inst.part);
+            f32 scale = 0.0f;
+            for (i32 c = 0; c < 3; c++)
+            {
+                scale = std::max(scale, m[0][c] * m[0][c] + m[1][c] * m[1][c] + m[2][c] * m[2][c]);
+            }
+            scale = std::sqrt(scale);
+            const bool clipped = (inst.flags & TAU_INSTANCE_CLIPPED) != 0;
+            const vec4 clip = clipped ? *tables.instances.row<vec4>(3, slot) : vec4(0.0f, 0.0f, 0.0f, 1.0f);
+            const instance_t in = {
+                pipeline,
+                (row.flags & TAU_MATERIAL_DOUBLE_SIDED) != 0,
+                clip,
+                &inst,
+                spheres,
+                tables.parts.cones(inst.part),
+                {center.x, center.y, center.z, length(half)},
+                scale,
+                thin_axis(inst, half)
+            };
+            const u32 instance = static_cast<u32>(g_instances.size());
+            const size_t before = g_items.size();
+            block_t* block = nullptr;
+            bool no_block = !with_light;
+            for (u32 i = 0; i < part.level0_meshlets; i++)
+            {
+                const vec4 s = i < spheres.size() ? spheres[i] : vec4{center.x, center.y, center.z, length(half)};
+                const vec3 c = {m[0].x * s.x + m[0].y * s.y + m[0].z * s.z + m[0].w,
+                                m[1].x * s.x + m[1].y * s.y + m[1].z * s.z + m[1].w,
+                                m[2].x * s.x + m[2].y * s.y + m[2].z * s.z + m[2].w};
+                const f32 r = s.w * scale;
+                if (clip.x * c.x + clip.y * c.y + clip.z * c.z + clip.w < -r) { continue; }
+                const vec3 to = c - eye;
+                const f32 dist2 = dot(to, to);
+                if (r >= MIN_PANE && r * r >= WIDE_PANE * WIDE_PANE * dist2)
+                {
+                    const vec3 normal = flat_normal(in, i);
+                    if (dot(normal, normal) > 0.0f)
+                    {
+                        g_panes.push_back({c, normal, r, r * r / std::max(dist2, 1e-6f), slot, i});
+                    }
+                }
+                if (!visible || !sphere_in_planes(planes, c, r)) { continue; }
+                u32 light = NO_LIGHT;
+                if (r <= LIGHT_RADIUS && !no_block)
+                {
+                    if (!block) { block = find_block(&scene, slot, inst.part, part.level0_meshlets); }
+                    no_block = block == nullptr;
+                    if (block) { light = light_of(*block, slot, i); }
+                }
+                g_items.push_back({dist2, slot, i, instance, light, c});
+            }
+            if (g_items.size() != before) { g_instances.push_back(in); }
+        }
+
+        // g_items far to near from eye (order), g_panes the ones that divided them
+        void sort_items(const vec3& eye)
+        {
+            // the widest in the view are kept; the widest in the world go first: they divide the most, and in one order
+            // from everywhere
+            if (g_panes.size() > MOST_PANES)
+            {
+                std::nth_element(g_panes.begin(), g_panes.begin() + MOST_PANES, g_panes.end(),
+                                 [](const pane_t& a, const pane_t& b) { return a.wide > b.wide; });
+                g_panes.resize(MOST_PANES);
+            }
+            std::sort(g_panes.begin(), g_panes.end(),
+                      [](const pane_t& a, const pane_t& b)
                       {
-                          if (a.dist2 != b.dist2) { return a.dist2 > b.dist2; }
+                          if (a.radius != b.radius) { return a.radius > b.radius; }
                           return a.slot != b.slot ? a.slot < b.slot : a.meshlet < b.meshlet;
                       });
-            if (with_surfaces) { add_surfaces(out); }
+            order(eye, 0, g_items.size(), 0);
+            // the particles between go by the distances: never more than what is drawn before
+            for (size_t i = 1; i < g_items.size(); i++)
+            {
+                g_items[i].dist2 = std::min(g_items[i].dist2, g_items[i - 1].dist2);
+            }
+        }
+
+        // g_items as entries, each double-sided one's back faces before its front faces, in runs of one instance and
+        // pipeline (and surface: with_surfaces)
+        void add_runs(list_t& out, bool with_surfaces)
+        {
             u32 surface = 0;
             for (u32 i = 0; i < g_items.size(); i++)
             {
                 const item_t& it = g_items[i];
                 const instance_t& in = g_instances[it.instance];
-                const u32 sides = in.two_sided ? 2u : 1u;
                 while (with_surfaces && i >= g_ends[surface]) { surface++; }
                 if (out.runs.empty() || out.runs.back().slot != it.slot || !(out.runs.back().pipeline == in.pipeline) ||
                     out.runs.back().surface != surface)
@@ -415,17 +626,28 @@ namespace tau::renderer::transparency
                     out.runs.push_back(
                         {it.slot, in.pipeline, static_cast<u32>(out.entries.size()), 0, surface, clipped, in.clip});
                 }
-                if (in.two_sided)
-                {
-                    out.entries.push_back(it.meshlet | TAU_TRANSPARENT_BACK);
-                    out.entries.push_back(it.meshlet);
-                }
-                else
-                {
-                    out.entries.push_back(it.meshlet);
-                }
-                out.runs.back().count += sides;
+                if (in.two_sided) { out.entries.push_back({it.meshlet | TAU_TRANSPARENT_BACK, it.light}); }
+                out.entries.push_back({it.meshlet, it.light});
+                out.runs.back().count += in.two_sided ? 2 : 1;
             }
+        }
+
+        // the scene's transparent instances inside the list's planes: its entries and runs, its surfaces
+        void collect(render_scene_t& scene, const vec3& eye, u32 switches, bool with_surfaces, bool with_light,
+                     list_t& out)
+        {
+            g_items.clear();
+            g_instances.clear();
+            g_panes.clear();
+            const tables_t tables = {table::lock(std::as_const(scene.instances)), geometry::lock_parts(),
+                                     materials::lock_rows()};
+            for (const u32 slot : scene.transparent)
+            {
+                add_items(scene, tables, slot, eye, {out.planes.data(), out.plane_count}, switches, with_light);
+            }
+            sort_items(eye);
+            if (with_surfaces) { add_surfaces(out); }
+            add_runs(out, with_surfaces);
             out.drawn = static_cast<u32>(g_instances.size());
             out.meshlets = static_cast<u32>(g_items.size());
         }
@@ -466,13 +688,18 @@ namespace tau::renderer::transparency
 
             const char* name = region != 0 ? (glass ? "RegionTransparency" : "RegionParticles")
                                            : (glass ? "Transparency" : "Particles");
-            if (glass) { data.entries = upload_frame_data(list.entries.data(), list.entries.size() * sizeof(u32)); }
+            if (glass)
+            {
+                data.entries =
+                    upload_frame_data(list.entries.data(), list.entries.size() * sizeof(gpu::TransparentEntry));
+            }
             const graph::pass_h pass = graph::add_pass(g, name, &record, data, std::span<const run_t>(list.runs));
             graph::use(g, pass, t.scene_color, access_e::COLOR_READ_WRITE);
             graph::use(g, pass, data.depth, access_e::DEPTH_READ);
             if (sprites) { particles::use(g, pass, data.sprites, data.depth); }
             if (data.predicate.valid()) { graph::use(g, pass, data.predicate, access_e::CONDITIONAL); }
             if (!glass) { return; }
+            if (data.light.valid()) { graph::use(g, pass, data.light, access_e::STORAGE_READ); }
             if (region != 0) { volumetrics::use_region_grid(g, pass); }
             frame::use_tables(g, pass, w);
             light_grid::use(g, pass, data.lights);
@@ -521,6 +748,7 @@ namespace tau::renderer::transparency
         g_plain = pipelines::find_family(SHADER_PATH, "fs_transparent_plain", {"full", "untested"});
         g_class = pipelines::find_family(SHADER_PATH, "fs_transparent", {"full", "untested"});
         g_shaded = pipelines::find_family(SHADER_PATH, "fs_transparent_shaded", {"full", "untested"});
+        g_light = pipelines::find(LIGHT_PATH, "cs_transparent_light");
         g_max_groups = pipelines::max_groups();
     }
 
@@ -531,9 +759,12 @@ namespace tau::renderer::transparency
         g_shaded = {};
         g_items = {};
         g_instances = {};
+        g_panes = {};
         g_lists = {};
         g_gaps = {};
         g_ends = {};
+        g_light = {};
+        g_lights = {};
         g_stats.clear();
     }
 
@@ -553,6 +784,12 @@ namespace tau::renderer::transparency
                           t.fog.lights.valid();
         const bool untested = light_shadows::untested_in_view(w, view.name_hash);
         const u32 switches = (full ? 1u : 0u) | (untested ? 2u : 0u);
+        g_lights.updates.clear();
+        g_lights.buffer = {};
+        // runs repeat from measure::start on
+        if (frame::noise_frame() < g_lights.noise_frame) { g_lights.blocks.clear(); }
+        g_lights.noise_frame = frame::noise_frame();
+        const bool with_light = w.gi.irradiance.valid() && pipelines::get(g_light) != VK_NULL_HANDLE;
         // the view's list, then its regions': each through its pyramid (the exit, the surface's edges) from its camera
         const std::span<const regions::region_t> region_list =
             t.regions.count > 0 ? regions::list() : std::span<const regions::region_t>{};
@@ -569,12 +806,14 @@ namespace tau::renderer::transparency
             frustum_planes(from.view_proj, list.planes.data());
             if (r) { std::copy_n(r->planes, 5, list.planes.data() + 6); }
             list.plane_count = r ? 11 : 6;
-            if (glass) { collect(*scene, from.position, switches, with_particles, list); }
+            if (glass) { collect(*scene, from.position, switches, with_particles, with_light, list); }
             any = any || !list.runs.empty();
         }
         if (!any) { return; }
 
         view_stats.copied = own_target(g, t, fogged);
+        if (glass) { add_light(g, w, view.name_hash); }
+        const graph::buffer_h light = g_lights.buffer;
 
         // with regions every list draws against a depth of its own: the deepest level first, the view's last
         graph::image_h depth = t.scene_depth;
@@ -602,13 +841,14 @@ namespace tau::renderer::transparency
                                .region = r.id,
                                .view_hash = r.view_hash,
                                .fog = fogged,
-                               .depth = depth},
+                               .depth = depth,
+                               .light = light},
                               full, with_particles && regions::pixels(r.view_hash) != 0, view_stats);
                 }
             }
         }
-        add_draws(g, w, t, g_lists[0], {.view_hash = view.name_hash, .fog = fogged, .depth = depth}, full,
-                  with_particles, view_stats);
+        add_draws(g, w, t, g_lists[0], {.view_hash = view.name_hash, .fog = fogged, .depth = depth, .light = light},
+                  full, with_particles, view_stats);
     }
 
     stats_t stats(u32 view_hash)

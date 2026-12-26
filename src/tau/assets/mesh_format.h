@@ -63,7 +63,7 @@ namespace tau
         // bounding sphere, part space
         vec3 center;
         f32 radius = 0.0f;
-        // normal cone: s8 axis xyz, s8 cutoff (meshopt_Bounds)
+        // normal cone: s8 axis xyz, s8 cutoff (meshopt_Bounds); cutoff 127, no cone: the thin axis of a pane, else 0
         u32 cone = 0;
         // into the part's meshlet vertices / bytes into its meshlet triangles (3 per triangle: / 3 is the first
         // triangle; level 0 comes first, so a level-0 BLAS primitive is that + the triangle)

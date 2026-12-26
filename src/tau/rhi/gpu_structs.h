@@ -848,7 +848,8 @@ namespace tau::gpu
         float far;                  // view depth of the grid's last slice boundary
         uint3 dims;                 // the grid's cells (flags & TAU_FOG_GRID)
         float near;
-        uint integrated; // sampled ids (3D): (in-scatter x exposure, transmittance) to each slice's far boundary
+        uint integrated; // sampled ids (3D): (in-scatter x exposure, transmittance) to each slice's far boundary,
+                         // 0: none lit (no medium of the grid's in view)
         uint source;     // the isotropic source function x the exposure it was written at (FROXEL_GI_DIV coarser)
         uint gi_sh[3];   // radiance SH x exposure per channel (L0, L1 xyz), FROXEL_GI_DIV coarser
         uint dense_count;
@@ -1470,10 +1471,41 @@ namespace tau::gpu
         LightRefs lights;
         uint fog; // 1: the fog was applied over the image this frame, surfaces take it at their own depth
         uint _pad;
+        uint64_t light; // TransparentVertexLight (TransparentEntry.light), 0: none
+        uint64_t _pad2;
         // world, kept where dot(xyz, p) + w >= 0: a view region's exit (the view's own: 0, 0, 0, 1)
         float4 clip;
         // the same for the drawn instance: its clip_plane_t (TAU_INSTANCE_CLIPPED), else 0, 0, 0, 1
         float4 object_clip;
+    };
+
+    // a meshlet the transparent pass draws
+    struct TransparentEntry
+    {
+        uint meshlet; // of level 0, | TAU_TRANSPARENT_BACK: its back faces
+        uint light;   // its vertices' light: TAU_MESHLET_MAX_VERTICES from light x that on; ~0: none
+    };
+
+    // the GI at a transparent mesh's vertex, kept across frames (transparent_light.slang)
+    struct TransparentVertexLight
+    {
+        float4 sh[3]; // radiance SH per channel (L0, L1 xyz), raw
+    };
+
+    struct TransparentLightEntry
+    {
+        uint instance;
+        uint meshlet; // of level 0
+        uint light;   // TransparentEntry.light
+        uint fresh;   // 1: nothing kept
+    };
+
+    struct TransparentLightParams
+    {
+        uint64_t entries; // TransparentLightEntry, a workgroup each
+        uint64_t light;   // TransparentVertexLight
+        float blend;      // into what is kept
+        uint _pad;
     };
 
     // a force field (force_field_t, tau_force_field.slang): how the air moves in its shape, [-1, 1]^3 in its local
@@ -1918,7 +1950,11 @@ namespace tau::gpu
     X(GbufferViewParams, 152)                                                                                          \
     X(ScreenAmbientRefs, 32)                                                                                           \
     X(DirectLightParams, 192)                                                                                          \
-    X(TransparentParams, 96)                                                                                           \
+    X(TransparentParams, 112)                                                                                          \
+    X(TransparentEntry, 8)                                                                                             \
+    X(TransparentVertexLight, 48)                                                                                      \
+    X(TransparentLightEntry, 16)                                                                                       \
+    X(TransparentLightParams, 24)                                                                                      \
     X(OutlineParams, 96)                                                                                               \
     X(DirLightCascade, 112)                                                                                            \
     X(DirLightCascades, 480)                                                                                           \

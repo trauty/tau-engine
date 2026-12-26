@@ -132,9 +132,6 @@ public float3 env_brdf(SurfaceBrdf b) { return specular_albedo(specular_f0(b.alb
 public float3 env_brdf(float3 n, float3 v, float3 albedo, float roughness, float metallic)
 { return env_brdf(surface_brdf(n, v, albedo, roughness, metallic)); }
 
-// eval_brdf_cos's diffuse (1 - F) over the ambient: about 1 - F0; base: the diffuse albedo before it
-public float3 ambient_diffuse_weight(float3 base, float3 albedo, float metallic)
-{ return base * (1.0f - metallic) * (1.0f - specular_f0(albedo, metallic)); }
 // the diffuse's albedo under the ambient; base: its colour (glass scatters less than its albedo)
 public float3 ambient_diffuse_weight(float3 base, SurfaceBrdf b)
 { return base * ((1.0f - b.metallic) * b.share); }

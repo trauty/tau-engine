@@ -1,8 +1,8 @@
 // the light a view's particles scatter and the fog in front of them, once a particle (render/particles.h), in place in
 // their sprites. A particle is a ball in the medium: the directional light through its cascades, the light grid's lights
-// through their faces and the GI from the froxels' SH (the probes outside their grid) as two-band SH, kept as a mean and
-// a main direction. FULL as in transparent.slang: the lights through the medium, the dense volumes, the per-pixel lights.
-// One drawn over its piece's half-resolution layer is dimmed by what of the layer is in front of it
+// through their faces and the GI from the probes that see it, kept as a mean and a main direction. FULL as in
+// transparent.slang: the lights through the medium, the dense volumes, the per-pixel lights. One drawn over its piece's
+// half-resolution layer is dimmed by what of the layer is in front of it
 import tau_fog;
 import tau_globals;
 import tau_irradiance;
@@ -10,12 +10,9 @@ import tau_lighting;
 import tau_lights;
 import tau_math;
 import tau_particle_layers;
-import tau_probes;
 import tau_rgb9e5;
-import tau_sh;
 import tau_shadow;
 import tau_sky;
-import tau_view;
 import tau_world_grid;
 
 #include "tau/rhi/shader_shared.h"
@@ -44,7 +41,7 @@ void add_dir_light<let FULL : bool>(inout Incoming o, float3 pos)
     if ((globals.dir_light_flags & TAU_DIR_LIGHT_VALID) == 0u || globals.dir_light_direction.y <= -0.1f) { return; }
     const float vis = dir_light_visibility_volume(dir_light_maps(), pos);
     if (vis <= 0.0f) { return; }
-    const float t = FULL ? fog_dir_light_transmittance_dense(pos) : fog_dir_light_transmittance(pos);
+    const float t = dir_light_medium_t<FULL>(pos);
     o.add(globals.dir_light_illuminance.xyz * (vis * t), globals.dir_light_direction.xyz);
 }
 
@@ -69,24 +66,15 @@ void add_local_lights<let FULL : bool>(inout Incoming o, LightRefs r, float3 pos
     }
 }
 
-void add_gi(inout Incoming o, float3 pos, float3 v)
+void add_gi(inout Incoming o, float3 pos)
 {
     if ((globals.flags & TAU_GLOBAL_NO_SURFACE_GI) != 0u) { return; }
-    const float raw = 1.0f / max(globals.exposure, 1e-30f);
-    float4 r, g, b;
-    if (froxel_gi_sh(fog_data(), pos, r, g, b))
-    {
-        o.mean += max(float3(r.x, g.x, b.x) * SH_Y0, 0.0f) * raw;
-        o.dir += float3(luminance(float3(r.y, g.y, b.y)), luminance(float3(r.z, g.z, b.z)),
-                        luminance(float3(r.w, g.w, b.w))) * (SH_Y1 / 3.0f * raw);
-        return;
-    }
     if (globals.gi != 0u)
     {
         GiData* gi = (GiData*)globals.gi;
         const float to_raw = 1.0f / gi_world_exposure(gi);
         float3 e_pos[3], e_neg[3];
-        sample_irradiance_axes(gi, pos, v, e_pos, e_neg);
+        sample_irradiance_point(gi, pos, e_pos, e_neg);
         for (uint a = 0; a < 3; ++a)
         {
             o.mean += (e_pos[a] + e_neg[a]) * (to_raw / 6.0f);
@@ -165,7 +153,7 @@ void cs_particle_light<let FULL : bool>(uint3 tid: SV_DispatchThreadID)
     Incoming o = { float3(0.0f), float3(0.0f) };
     add_dir_light<FULL>(o, pos);
     add_local_lights<FULL>(o, p.lights, pos);
-    add_gi(o, pos, normalize(globals.camera_pos.xyz - pos));
+    add_gi(o, pos);
     if (!all(isfinite(o.mean)) || !all(isfinite(o.dir))) { return; }
     s.light = pack_rgb9e5(o.mean * globals.exposure);
     if ((flags & TAU_PARTICLE_ROUND) != 0u)

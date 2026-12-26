@@ -1334,23 +1334,6 @@ public float4 fog_at<let VOLUMES : bool>(FogData* f, float2 uv, float d)
     return float4(near.rgb + near.a * beyond.rgb, near.a * beyond.a);
 }
 
-// the GI as radiance SH x exposure at a world point inside the grid, per channel (L0, L1 xyz)
-public bool froxel_gi_sh(FogData* f, float3 pos, out float4 r, out float4 g, out float4 b)
-{
-    r = g = b = 0.0f;
-    if (f == nullptr) { return false; }
-    if ((f.flags & TAU_FOG_GRID) == 0u) { return false; }
-    float3 c;
-    if (!froxel_coord(f, globals.view_proj, pos, c)) { return false; }
-    const float3 dim = float3(froxel_gi_dims(f));
-    c = clamp(c, 0.5f / dim, 1.0f - 0.5f / dim);
-    const SamplerState s = getSampler(SAMPLER_LINEAR_CLAMP);
-    r = getTexture3D(f.gi_sh[0]).SampleLevel(s, c, 0.0f);
-    g = getTexture3D(f.gi_sh[1]).SampleLevel(s, c, 0.0f);
-    b = getTexture3D(f.gi_sh[2]).SampleLevel(s, c, 0.0f);
-    return true;
-}
-
 // the GI as radiance SH x exposure per channel (L0, L1 xyz) at grid coordinate c (froxel_coord's) of the images ids
 // (FogData.gi_sh's)
 public void froxel_gi_tap(uint ids[3], float3 c, out float4 sh[3])
