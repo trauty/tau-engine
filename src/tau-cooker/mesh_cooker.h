@@ -14,6 +14,8 @@ namespace tau::cooker::mesh
         asset_guid_t material_guid = 0;
         std::string material_path;
         std::string material_name;
+        // drawn blended, sorted by meshlet: none holds pieces that do not hang together
+        bool transparent = false;
     };
 
     bool write_mesh(const model::mesh_desc_t& mesh, std::span<const submesh_source_t> submeshes,

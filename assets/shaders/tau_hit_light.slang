@@ -2,10 +2,12 @@
 // a radiance cache cell at coarse visibility) and HitLight, the ILightContext a shaded class sees there
 module tau_hit_light;
 
+import tau_brdf;
 import tau_fog;
 import tau_globals;
 import tau_irradiance;
 import tau_lighting;
+import tau_lights;
 import tau_material;
 import tau_probes;
 import tau_shadow;
@@ -60,6 +62,33 @@ public float3 reflection_hit_model<let VIS : int>(float3 radiance, float3 pos, f
         irradiance = sky_irradiance_over_pi(n) * globals.ambient_scale;
     }
     return radiance + m.albedo * irradiance;
+}
+
+// a reflection / capture hit's direct light, added to `radiance`: the directional light and the local lights
+// (VIS_FILTER the cascades and the screen's filters, VIS_RAYS rays: a probe capture doesn't change with the view).
+// n: Lambert's normal; dir: the ray's; albedo: what is left to add, x hit_ambient; raw
+public float3 reflection_hit_model<let VIS : int>(float3 radiance, float3 pos, float3 ng, float3 n, float3 dir,
+                                                  MaterialSample m, LightRefs lights, uint shadow_max,
+                                                  out float3 albedo)
+{
+    // what the mirror (hit_mirror) leaves
+    albedo = ambient_diffuse_weight(m.albedo, surface_brdf(n, -dir, m.albedo, m.roughness, m.metallic));
+    if (VIS != VIS_RAYS)
+    {
+        radiance += eval_dir_light_in<true>(dir_light_maps(), pos, ng, n, -dir, lambert_brdf(albedo), no_drawn_lod());
+    }
+    else
+    {
+        const float3 dir_light = eval_dir_light_unshadowed(ng, n, -dir, lambert_brdf(albedo));
+        const bool shadows = (globals.dir_light_flags & TAU_DIR_LIGHT_SHADOWS) != 0u;
+        if (any(dir_light > 0.0f) &&
+            (!shadows ||
+             trace_visible(offset_ray_origin(pos, ng), globals.dir_light_direction.xyz, 1e5f, TAU_RAY_MASK_SHADOW)))
+        {
+            radiance += dir_light * fog_dir_light_transmittance_dense(pos);
+        }
+    }
+    return radiance + eval_local_lights_lambert<1, VIS>(lights, pos, ng, n, albedo, shadow_max);
 }
 
 // a radiance cache cell's bounce towards d, E / pi x the world exposure: `traced`, its rays' (gi.bounce_rays > 0: one

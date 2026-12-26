@@ -148,7 +148,7 @@ public bool trace_occluder(float3 origin, float3 dir, float tmax, uint mask, out
 }
 
 // the surface at a hit: geometric normal facing the ray, vertex normal on its side
-// normal_map: the tangent frame from vertex tangents, else from the triangle's uv gradient
+// normal_map: the tangent frame from vertex tangents, else from the triangle (uv_frame)
 public SurfaceInput hit_surface(TraceHit hit, float3 dir, bool normal_map)
 {
     const HitTriangle h = hit_triangle(hit.instance, hit.prim, hit.bary);
@@ -161,7 +161,8 @@ public SurfaceInput hit_surface(TraceHit hit, float3 dir, bool normal_map)
 
     float3 geo = normalize(mul(h.inst.normal, float4(cross(p1 - p0, p2 - p0), 0.0f)));
     float3 n = dot(vn, vn) > 0.0f ? normalize(mul(h.inst.normal, float4(vn, 0.0f))) : geo;
-    if (dot(geo, dir) > 0.0f) { geo = -geo; }
+    const bool front = dot(geo, dir) <= 0.0f;
+    if (!front) { geo = -geo; }
     if (dot(n, geo) < 0.0f) { n = -n; }
     const float3 position = mul(h.inst.world, float4(p0 * h.w.x + p1 * h.w.y + p2 * h.w.z, 1.0f));
 
@@ -176,6 +177,7 @@ public SurfaceInput hit_surface(TraceHit hit, float3 dir, bool normal_map)
         const float3 tv = t0.xyz * h.w.x + tangents[h.v.y].xyz * h.w.y + tangents[h.v.z].xyz * h.w.z;
         const float3 tw = mul(h.inst.world, float4(tv, 0.0f));
         s.tangent = normalize(tw - n * dot(n, tw));
+        // turned over with the normal on a back face, as the visibility resolve's
         s.bitangent = cross(n, s.tangent) * (t0.w < 0.0f ? -1.0f : 1.0f);
     }
     else
@@ -185,13 +187,11 @@ public SurfaceInput hit_surface(TraceHit hit, float3 dir, bool normal_map)
         const float3 e2 = mul(h.inst.world, float4(p2 - p0, 0.0f));
         const float2 d1 = uvs[h.v.y] - uvs[h.v.x];
         const float2 d2 = uvs[h.v.z] - uvs[h.v.x];
-        const float det = d1.x * d2.y - d2.x * d1.y;
-        if (abs(det) < 1e-12f) { return s; }
-        const float3 tt = (e1 * d2.y - e2 * d1.y) / det;
-        const float3 bb = (e2 * d1.x - e1 * d2.x) / det;
-        s.tangent = normalize(tt - n * dot(n, tt));
-        s.bitangent = normalize(bb - n * dot(n, bb));
+        if (abs(d1.x * d2.y - d2.x * d1.y) < 1e-12f) { return s; }
+        uv_frame(e1, e2, d1, d2, n, s.tangent, s.bitangent);
+        if (!front) { s.bitangent = -s.bitangent; }
     }
+    if (!front) { s.tangent = -s.tangent; }
     s.normal_map = true;
     return s;
 }

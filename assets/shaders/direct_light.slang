@@ -10,6 +10,7 @@ import tau_gbuffer;
 import tau_gi_screen;
 import tau_irradiance;
 import tau_lighting;
+import tau_lights;
 import tau_refl_probes;
 import tau_sampling;
 import tau_screen_ambient;
@@ -76,6 +77,16 @@ float4 traced_reflection(DirectLightParams p, uint2 px, float roughness)
     return float4(r.rgb / max(globals.exposure, 1e-30f), w);
 }
 
+// the traced reflections at the pixel (raw radiance) and their weight; 0 without them
+float4 traced_reflection(DirectLightParams p, uint2 px, float roughness, float metallic)
+{
+    const float w = traced_weight(roughness, metallic);
+    if (p.refl == TAU_BINDLESS_NONE || w <= 0.0f) { return 0.0f; }
+    const float4 r = getStorageImage(p.refl)[px];
+    if (!(r.a > 0.0f)) { return 0.0f; }
+    return float4(r.rgb / max(globals.exposure, 1e-30f), w);
+}
+
 // the engine's model: the directional light (filtered visibility or the cascades / a ray, contact shadows), the local
 // lights and the ambient: the screen GI (the diffuse's light x the directional occlusion's factor, x the spec ratio the
 // specular's under the specular occlusion), the raw gather under its view (its light for both), else the probes; raw
@@ -116,6 +127,21 @@ float3 standard_radiance<let AREA : int, let MEDIUM : int, let DENSE : bool, let
     // the traced reflections in its place below their threshold (they see their own occluders: no specular occlusion)
     const float4 refl = traced_reflection(p, px, roughness);
     return radiance + kd * diffuse + lerp(env, refl.rgb, refl.a) * env_brdf(n, v, albedo, roughness, metallic);
+}
+
+// the engine's model: the direct light's radiance and the ambient: the screen GI (the diffuse's light x the directional
+// occlusion's factor, x the spec ratio the specular's under the specular occlusion), the raw gather under its view (its
+// light for both), else the probes; raw radiance
+float3 with_ambient<let REGIONS : bool>(DirectLightParams p, uint2 px, float3 pos, float3 ng, float3 n, float3 v,
+                                        SurfaceBrdf b, RegionFrame f, float3 radiance)
+{
+    const float3 kd = ambient_diffuse_weight(b.albedo, b);
+    float3 diffuse, env;
+    ambient_light<REGIONS>(p.ambient, p.depth, px, pos, REGIONS ? f.view_dir(ng) : ng, n, v, b.roughness,
+                           REGIONS ? f.region : 0u, diffuse, env);
+    // the traced reflections in its place below their threshold (they see their own occluders: no specular occlusion)
+    const float4 refl = traced_reflection(p, px, b.roughness, b.metallic);
+    return radiance + kd * diffuse + lerp(env, refl.rgb, refl.a) * env_brdf(b);
 }
 
 // a G-buffer pixel with something drawn

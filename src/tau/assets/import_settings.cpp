@@ -2,6 +2,7 @@
 
 #include "tau/asset.h"
 #include "tau/assets/material.h"
+#include "tau/assets/texture.h"
 #include "tau/log.h"
 #include "tau/reflection_json.h"
 
@@ -78,6 +79,7 @@ namespace tau::reflection
     {
         bool is_hdri(const texture_import_t& t) { return t.kind == texture_kind_e::HDRI; }
         bool not_hdri(const texture_import_t& t) { return t.kind != texture_kind_e::HDRI; }
+        bool is_data(const texture_import_t& t) { return t.kind == texture_kind_e::DATA; }
     } // namespace
 
     void reflect_import_settings(types_t& types)
@@ -103,7 +105,11 @@ namespace tau::reflection
                 min(0.0),
                 tooltip("The brightest luminance as a multiple of the cooked mean (a sun cut out for a directional "
                         "light). 0: off"),
-                visible_if<&is_hdri>);
+                visible_if<&is_hdri>)
+            .field<&texture_import_t::normal_map>(
+                tooltip("For a roughness map (green): the normal map of the same material. Bumps too small to see from "
+                        "afar make the surface rougher there instead of sparkle. A model import fills it in"),
+                visible_if<&is_data>);
 
         structure<material_remap_t>(types)
             .field<&material_remap_t::name>(label("Model Material"))

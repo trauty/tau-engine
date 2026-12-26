@@ -107,9 +107,7 @@ struct Vertex
     float3 ng;
     float3 n;
     float3 v;
-    float3 albedo;
-    float roughness;
-    float metallic;
+    SurfaceBrdf brdf;
     float g;
     bool medium;
 };
@@ -118,7 +116,7 @@ struct Vertex
 float3 scatter(Vertex x, float3 l)
 {
     if (x.medium) { return hg_phase(dot(-x.v, l), x.g); }
-    return eval_any_brdf_cos(x.n, x.v, l, x.albedo, x.roughness, x.metallic);
+    return eval_any_brdf_cos(x.n, x.v, l, x.brdf);
 }
 
 // the light the vertex scatters towards v, each light traced once through the glass and the fog (one shadow call for
@@ -214,7 +212,9 @@ float3 trace_path<let MEDIA : int>(PathTraceParams p, uint2 pixel, uint2 size, u
         const bool found = trace_closest(origin, dir, 1e5f, mask, hit, seg_min);
         // indirect: no emission or light at the first event
         const bool primary_direct = bounce == 0u && indirect != 0u;
-        Vertex x = { float3(0.0f), float3(0.0f), float3(0.0f), float3(0.0f), float3(0.0f), 0.0f, 0.0f, 0.0f, false };
+        // the indirect modes: Lambert at the first event only, the light on its way there by the full BRDF
+        const bool lambert = diffuse_only && (indirect == 0u || bounce == 0u);
+        Vertex x = { float3(0.0f), float3(0.0f), float3(0.0f), float3(0.0f), lambert_brdf(0.0f), 0.0f, false };
 
         if (MEDIA != 0 && fog != nullptr)
         {
@@ -269,7 +269,7 @@ float3 trace_path<let MEDIA : int>(PathTraceParams p, uint2 pixel, uint2 size, u
                 if (!through)
                 {
                     const float tr = saturate(m.transmission);
-                    const float p_t = tr * (1.0f - transparent_fresnel(m, dir, diffuse_only));
+                    const float p_t = tr * (1.0f - transparent_fresnel(m, dir, lambert));
                     if (rng_next(rng) < p_t)
                     {
                         throughput *= m.albedo;
@@ -304,24 +304,21 @@ float3 trace_path<let MEDIA : int>(PathTraceParams p, uint2 pixel, uint2 size, u
             // the shading normal bent towards the viewer where it faces away
             x.n = m.normal;
             if (dot(x.n, x.v) < 1e-3f) { x.n = normalize(x.n + x.ng * (1e-3f - dot(x.n, x.v))); }
-            if (diffuse_only)
+            if (lambert)
             {
                 // irradiance: a white first surface gives E / pi
-                x.albedo = bounce == 0u && indirect == 2u ? float3(1.0f) : m.albedo * (1.0f - m.metallic);
-                x.roughness = -1.0f;
-                x.metallic = 0.0f;
+                x.brdf = lambert_brdf(bounce == 0u && indirect == 2u ? float3(1.0f)
+                                                                     : m.albedo * (1.0f - m.metallic));
             }
             else
             {
-                x.albedo = m.albedo;
-                x.roughness = max(m.roughness, 0.03f);
-                x.metallic = m.metallic;
+                x.brdf = surface_brdf(x.n, x.v, m.albedo, max(m.roughness, 0.03f), m.metallic);
             }
         }
 
         const float3 sl =
             sample_cone(globals.dir_light_direction.xyz, globals.dir_light_cos, float2(rng_next(rng), rng_next(rng)));
-        if (!primary_direct) { radiance += throughput * vertex_light<MEDIA>(p, fog, x, sl, diffuse_only, rng); }
+        if (!primary_direct) { radiance += throughput * vertex_light<MEDIA>(p, fog, x, sl, lambert, rng); }
         if (direct_only) { break; }
 
         if (MEDIA != 0 && x.medium)
@@ -330,13 +327,13 @@ float3 trace_path<let MEDIA : int>(PathTraceParams p, uint2 pixel, uint2 size, u
             seg_min = 0.0f;
             dir = sample_hg(dir, x.g, float2(rng_next(rng), rng_next(rng)));
         }
-        else if (!diffuse_only)
+        else if (!lambert)
         {
             // the lobe by the expected weights: Fresnel at F0 against the diffuse albedo
-            const float a = x.roughness * x.roughness;
-            const float3 f0 = specular_f0(x.albedo, x.metallic);
-            const float ws = luminance(f0) + 0.1f * (1.0f - x.roughness);
-            const float wd = luminance(x.albedo * (1.0f - x.metallic));
+            const float a = x.brdf.roughness * x.brdf.roughness;
+            const float3 f0 = specular_f0(x.brdf.albedo, x.brdf.metallic);
+            const float ws = luminance(f0) + 0.1f * (1.0f - x.brdf.roughness);
+            const float wd = luminance(x.brdf.albedo * (1.0f - x.brdf.metallic));
             const float p_s = clamp(ws / max(ws + wd, 1e-4f), 0.1f, 0.9f);
             float3 tb, bb;
             make_basis(x.n, tb, bb);
@@ -352,21 +349,19 @@ float3 trace_path<let MEDIA : int>(PathTraceParams p, uint2 pixel, uint2 size, u
                 next = sample_cosine(x.n, float2(rng_next(rng), rng_next(rng)));
             }
             const float pdf = p_s * pdf_ggx_vndf(x.n, x.v, next, a) + (1.0f - p_s) * max(dot(x.n, next), 0.0f) / PI;
-            if (dot(next, x.ng) <= 0.0f || dot(next, x.n) <= 0.0f || pdf <= 1e-6f) { break; }
-            throughput *= eval_brdf_cos(x.n, x.v, next, x.albedo, x.roughness, x.metallic) / pdf;
+            if (dot(next, x.n) <= 0.0f || pdf <= 1e-6f) { break; }
+            throughput *= eval_brdf_cos(x.n, x.v, next, x.brdf) / pdf;
             origin = offset_ray_origin(x.pos, x.ng);
             seg_min = 0.0f;
-            dir = next;
+            dir = above_surface(next, x.ng);
         }
         else
         {
-            const float3 next = sample_cosine(x.n, float2(rng_next(rng), rng_next(rng)));
-            if (dot(next, x.ng) <= 0.0f) { break; }
             // cos / pdf cancels Lambert's 1 / pi
-            throughput *= x.albedo;
+            throughput *= x.brdf.albedo;
             origin = offset_ray_origin(x.pos, x.ng);
             seg_min = 0.0f;
-            dir = next;
+            dir = above_surface(sample_cosine(x.n, float2(rng_next(rng), rng_next(rng))), x.ng);
         }
         if (!roulette(bounce, throughput, rng)) { break; }
         ++bounce;

@@ -170,6 +170,51 @@ public float3 area_light_shade(Light light, LightShape shape, float3 pos, float3
     return radiance * (albedo * (1.0 - metallic) * (1.0 - f) * diff + specular_albedo(f0, amp) * spec);
 }
 
+// BRDF x cos integrated over the light (lambert_brdf: Lambert only), times its radiance and range
+// window; ng: a light entirely below the geometric surface gives nothing
+public float3 area_light_shade(Light light, LightShape shape, float3 pos, float3 ng, float3 n, float3 v,
+                               SurfaceBrdf s)
+{
+    const float3 to = light.position - pos;
+    const float d2 = dot(to, to);
+    if (d2 >= light.range * light.range) { return 0.0; }
+    float3 a, b, nq;
+    float area;
+    if (!area_light_quad(light, shape, pos, a, b, nq, area)) { return 0.0; }
+    const float3 q0 = to - a - b, q1 = to + a - b, q2 = to + a + b, q3 = to - a + b;
+    if (max(max(dot(ng, q0), dot(ng, q1)), max(dot(ng, q2), dot(ng, q3))) <= 0.0) { return 0.0; }
+    const float3 radiance = light.color * (range_window(d2, light.range) / max(area, 1e-8));
+
+    // the frame (t1, t2, n) with v in the t1-n plane, as the fit's
+    const float nv = dot(n, v);
+    float3 t1 = v - n * nv;
+    const float lt = length(t1);
+    float3 tb;
+    if (lt > 1e-4) { t1 /= lt; }
+    else
+    {
+        make_basis(n, t1, tb);
+    }
+    const float3 t2 = cross(n, t1);
+    const float3 p0 = float3(dot(q0, t1), dot(q0, t2), dot(q0, n));
+    const float3 p1 = float3(dot(q1, t1), dot(q1, t2), dot(q1, n));
+    const float3 p2 = float3(dot(q2, t1), dot(q2, t2), dot(q2, n));
+    const float3 p3 = float3(dot(q3, t1), dot(q3, t2), dot(q3, n));
+    const float diff = ltc_quad(p0, p1, p2, p3);
+    if (s.roughness < 0.0) { return s.albedo * diff * radiance; }
+
+    const float4 m = getTexture(globals.ltc_lut)
+                         .SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), ltc_uv(s.roughness, nv), 0.0);
+    const float3x3 minv = float3x3(m.x, 0.0, m.y, 0.0, 1.0, 0.0, m.z, 0.0, m.w);
+    float spec = ltc_quad(mul(minv, p0), mul(minv, p1), mul(minv, p2), mul(minv, p3));
+
+    // an emissive decal's light: no highlight where traced reflections show its glow (a sharp rectangle in a glossy
+    // floor); rougher surfaces keep it, the only highlight they get
+    if ((light.flags & TAU_LIGHT_DIFFUSE_ONLY) != 0u && globals.refl_rough_max > 0.0)
+    { spec *= 1.0 - traced_weight(s.roughness, s.metallic); }
+    return radiance * (ambient_diffuse_weight(s.albedo, s) * diff + env_brdf(s) * spec);
+}
+
 // an area light as one direction (to its centre) for a shaded class: the illuminance a plane facing that direction gets
 // from the whole quad (pi x its clamped cosine integral x the radiance), range window included; below: the quad lies
 // entirely below the geometric surface; false: out of range or behind a rectangle

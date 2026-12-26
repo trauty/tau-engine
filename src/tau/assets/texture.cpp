@@ -11,6 +11,7 @@
 #include "tau/rhi/vulkan.h"
 #include "vulkan/vulkan_core.h"
 
+#include <KHR/khr_df.h>
 #include <charconv>
 #include <cstddef>
 #include <cstring>
@@ -23,6 +24,20 @@
 
 namespace tau
 {
+    namespace
+    {
+        // Basis with x in the colour and y in the alpha, as the cooker writes normal maps; a .ktx2 from elsewhere may
+        // hold three channels in the colour
+        bool is_two_channel(const ktxTexture2* tex)
+        {
+            const u32* block = tex->pDfd + 1;
+            const u32 channel = KHR_DFDSVAL(block, 0, CHANNELID);
+            return KHR_DFDVAL(block, MODEL) == KHR_DF_MODEL_ETC1S
+                       ? channel == KHR_DF_CHANNEL_ETC1S_RRR
+                       : channel == KHR_DF_CHANNEL_UASTC_RRRG || channel == KHR_DF_CHANNEL_UASTC_RG;
+        }
+    } // namespace
+
     std::optional<texture_t> asset_loader_t<texture_t>::load(const std::string& path, std::span<const u8> bytes)
     {
         // libktx decodes into its own memory, then one copy into the staging ring: zstd reads back what it wrote,
@@ -56,7 +71,10 @@ namespace tau
 
             ktx_transcode_fmt_e target_format = KTX_TTF_BC7_RGBA;
 
-            if (type_str == "normal") { target_format = KTX_TTF_BC5_RG; }
+            if (type_str == "normal")
+            {
+                if (is_two_channel(k_tex)) { target_format = KTX_TTF_BC5_RG; }
+            }
             else if (type_str == "data")
             {
                 if (num_channels == 1) { target_format = KTX_TTF_BC4_R; }
@@ -103,6 +121,12 @@ namespace tau
         VkFormat format = (VkFormat)k_tex->vkFormat;
         tex.cube = k_tex->numFaces == 6;
         tex.mips = k_tex->numLevels;
+        {
+            char* baked = nullptr;
+            u32 baked_len = 0;
+            tex.baked_normals = ktxHashList_FindValue(&k_tex->kvDataHead, "tau_tex_baked_normals", &baked_len,
+                                                      (void**)&baked) == KTX_SUCCESS;
+        }
         const u32 layers = tex.cube ? 6u : 1u;
 
         VkImageCreateInfo image_info = {
@@ -137,6 +161,11 @@ namespace tau
                 .image = tex.image,
                 .viewType = type,
                 .format = format,
+                // a grey file's single channel in all three, as it reads uncompressed
+                .components = format == VK_FORMAT_BC4_UNORM_BLOCK
+                                  ? VkComponentMapping{VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_R,
+                                                       VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_ONE}
+                                  : VkComponentMapping{},
                 .subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
                                      .baseMipLevel = 0,
                                      .levelCount = k_tex->numLevels,

@@ -111,7 +111,7 @@ public struct MaterialSample
     public float metallic;
     // shading normal (SurfaceInput.normal without a normal map)
     public float3 normal;
-    // length of the filtered normal map texel (1: no variance)
+    // length of the filtered normal map texel (1: no variance, or not known: a compressed map holds no length)
     public float normal_len;
     // the transparent domain: the covered share's light passing through tinted by the albedo (thin, no refraction)
     public float transmission;
@@ -129,6 +129,19 @@ public MaterialSample material_sample(SurfaceInput s)
     o.normal_len = 1.0f;
     o.transmission = 0.0f;
     return o;
+}
+
+// the frame of a normal map on a triangle without vertex tangents, as a mesh's tangents give it (glTF, MikkTSpace): x
+// along u, y up the image, against v. e, d: the edges from one corner to the others, in the world and in uv; n: either
+// side's normal
+public void uv_frame(float3 e1, float3 e2, float2 d1, float2 d2, float3 n, out float3 tangent, out float3 bitangent)
+{
+    const float side = d1.x * d2.y < d2.x * d1.y ? -1.0f : 1.0f;
+    const float3 along_u = (e1 * d2.y - e2 * d1.y) * side;
+    const float3 against_v = (e1 * d2.x - e2 * d1.x) * side;
+    tangent = normalize(along_u - n * dot(n, along_u));
+    const float3 b = cross(n, tangent);
+    bitangent = dot(b, against_v) < 0.0f ? -b : b;
 }
 
 // tangent space normal map on the vertex normal; degenerate frames keep the vertex normal

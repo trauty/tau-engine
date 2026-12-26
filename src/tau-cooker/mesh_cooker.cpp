@@ -155,6 +155,8 @@ namespace tau::cooker::mesh
             std::vector<f32> corner_tangents(corners * 4);
             meshopt_generateTangents(corner_tangents.data(), g.indices.data(), corners, floats(g.streams[POSITION]),
                                      g.vertex_count, 12, floats(g.streams[NORMAL]), 12, floats(g.streams[UV0]), 8, 0);
+            // the bitangent it means goes along v, down the image; glTF's normal maps have y up
+            for (size_t c = 0; c < corners; c++) { corner_tangents[c * 4 + 3] = -corner_tangents[c * 4 + 3]; }
 
             // unindexed: one vertex per corner
             geometry_t flat;

@@ -34,10 +34,11 @@ public bool albedo_shaded(float a) { return a < 0.5f; }
 public bool albedo_glow(float a) { return abs(a - 0.5f) < 1.0f / 3.0f; }
 
 // specular AA: alpha^2 widened by the normal variance in the pixel footprint (Kaplanyan 2016, var_ss from the
-// normal's change across the pixel) and the shortened filtered normal map (Toksvig, normal_len)
+// normal's change across the pixel) and the shortened filtered normal map (Toksvig, normal_len); 8 bits a channel leave
+// a unit normal's length up to 0.006 off, which alone would make a mirror as rough as 0.33
 public float specular_aa_roughness(float roughness, float normal_len, float var_ss)
 {
-    const float var_tx = saturate((1.0f - normal_len) / max(normal_len, 1e-3f));
+    const float var_tx = saturate((1.0f - normal_len) / max(normal_len, 1e-3f) - 0.006f);
     const float a2 = roughness * roughness * roughness * roughness + min(2.0f * (var_ss + var_tx), 0.18f);
     return clamp(sqrt(sqrt(saturate(a2))), 0.02f, 1.0f);
 }

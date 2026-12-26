@@ -36,6 +36,8 @@ namespace tau
         // an HDRI: six faces (+X, -X, +Y, -Y, +Z, -Z), sampled through cube_id
         bool cube = false;
         u32 mips = 1;
+        // a roughness map whose levels hold the bumps its normal map loses (texture_import_t::normal_map)
+        bool baked_normals = false;
         VkImageView cube_view = VK_NULL_HANDLE;
         renderer::bindless_h cube_bindless;
         u32 cube_id = renderer::BINDLESS_NONE;

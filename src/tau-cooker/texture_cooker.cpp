@@ -110,6 +110,148 @@ namespace tau::cooker::texture
             return to;
         }
 
+        // linear values, rgba
+        struct image_f_t
+        {
+            u32 width = 0;
+            u32 height = 0;
+            std::vector<f32> rgba;
+        };
+
+        image_f_t half_size(const image_f_t& from)
+        {
+            image_f_t to{std::max(1u, from.width / 2), std::max(1u, from.height / 2), {}};
+            to.rgba.resize(static_cast<size_t>(to.width) * to.height * 4);
+            stbir_resize(from.rgba.data(), static_cast<i32>(from.width), static_cast<i32>(from.height), 0,
+                         to.rgba.data(), static_cast<i32>(to.width), static_cast<i32>(to.height), 0, STBIR_RGBA_NO_AW,
+                         STBIR_TYPE_FLOAT, STBIR_EDGE_CLAMP, STBIR_FILTER_BOX);
+            return to;
+        }
+
+        void fit(image_f_t& image, u32 width, u32 height)
+        {
+            while (image.width > width || image.height > height) { image = half_size(image); }
+        }
+
+        vec3 unit_normal(const vec3& n)
+        {
+            const f32 len = length(n);
+            return len > 1e-3f ? n / len : vec3(0.0f, 0.0f, 1.0f);
+        }
+
+        // a normal map's texels at unit length: 8 bits and JPEG leave a file's shorter, which reads as bumps that are
+        // not there. No blue: the file holds x and y
+        image_f_t unit_normals(const image_t& from)
+        {
+            image_f_t to{from.width, from.height, {}};
+            to.rgba.resize(from.rgba.size());
+            for (size_t i = 0; i < from.rgba.size(); i += 4)
+            {
+                const u8* p = &from.rgba[i];
+                vec3 n(static_cast<f32>(p[0]) / 127.5f - 1.0f, static_cast<f32>(p[1]) / 127.5f - 1.0f,
+                       static_cast<f32>(p[2]) / 127.5f - 1.0f);
+                if (p[2] == 0) { n.z = std::sqrt(std::max(1.0f - n.x * n.x - n.y * n.y, 0.0f)); }
+                n = unit_normal(n);
+                to.rgba[i] = n.x;
+                to.rgba[i + 1] = n.y;
+                to.rgba[i + 2] = n.z;
+                to.rgba[i + 3] = static_cast<f32>(p[3]) / 255.0f;
+            }
+            return to;
+        }
+
+        // unit: x and y are all that is kept, z is rebuilt from them. Else the filtered vectors: their length tells how
+        // far the texels below disagree
+        image_t normal_texels(const image_f_t& from, bool unit)
+        {
+            const auto byte = [](f32 v) { return static_cast<u8>(std::clamp(v * 255.0f + 0.5f, 0.0f, 255.0f)); };
+            image_t to{from.width, from.height, {}};
+            to.rgba.resize(from.rgba.size());
+            for (size_t i = 0; i < from.rgba.size(); i += 4)
+            {
+                vec3 n(from.rgba[i], from.rgba[i + 1], from.rgba[i + 2]);
+                if (const f32 len = length(n); unit && len > 1e-3f) { n = n / len; }
+                to.rgba[i] = byte(n.x * 0.5f + 0.5f);
+                to.rgba[i + 1] = byte(n.y * 0.5f + 0.5f);
+                // 0 says there is no z
+                to.rgba[i + 2] = std::max<u8>(byte(n.z * 0.5f + 0.5f), 1);
+                to.rgba[i + 3] = byte(from.rgba[i + 3]);
+            }
+            return to;
+        }
+
+        // the normals a roughness map takes up, at its top level's size, at unit length again: the bumps finer than it
+        // are drawn up close and must not count there
+        image_f_t roughness_bumps(std::span<const u8> bytes, const std::string& owner, u32 width, u32 height)
+        {
+            i32 file_width = 0;
+            i32 file_height = 0;
+            i32 channels = 0;
+            stbi_uc* pixels = stbi_load_from_memory(bytes.data(), static_cast<i32>(bytes.size()), &file_width,
+                                                    &file_height, &channels, STBI_rgb_alpha);
+            if (!pixels)
+            {
+                TAU_LOG_WARN("TEXTURE_COOKER", "{}: its normal map does not decode, its roughness stays as it is",
+                             owner);
+                return {};
+            }
+            image_t top{static_cast<u32>(file_width), static_cast<u32>(file_height), {}};
+            top.rgba.assign(pixels, pixels + static_cast<size_t>(file_width) * file_height * 4);
+            stbi_image_free(pixels);
+
+            image_f_t bumps = unit_normals(top);
+            if (bumps.width <= width && bumps.height <= height) { return bumps; }
+
+            fit(bumps, width, height);
+            for (size_t i = 0; i < bumps.rgba.size(); i += 4)
+            {
+                f32* n = &bumps.rgba[i];
+                const vec3 unit = unit_normal({n[0], n[1], n[2]});
+                std::copy_n(&unit.x, 3, n);
+            }
+            return bumps;
+        }
+
+        // the spread of the normals a texel at x, y of a level of this size stands for: 1 / kappa of the von
+        // Mises-Fisher lobe whose mean is as long as theirs
+        f32 normal_variance(const image_f_t& bumps, u32 width, u32 height, u32 x, u32 y)
+        {
+            const u32 bx = std::min(x * bumps.width / width, bumps.width - 1);
+            const u32 by = std::min(y * bumps.height / height, bumps.height - 1);
+            const f32* n = &bumps.rgba[(static_cast<size_t>(by) * bumps.width + bx) * 4];
+            const f32 r2 = std::min(n[0] * n[0] + n[1] * n[1] + n[2] * n[2], 1.0f);
+            const f32 r = std::max(std::sqrt(r2), 1e-3f);
+            return (1.0f - r2) / (r * (3.0f - r2));
+        }
+
+        // alpha^2 = roughness^4 is what adds up: a level's is the mean of its texels' plus twice the spread of the
+        // normals that the normal map's same level no longer shows
+        image_f_t alpha2_of(const image_t& from)
+        {
+            image_f_t to{from.width, from.height, {}};
+            to.rgba.resize(from.rgba.size());
+            for (size_t i = 0; i < from.rgba.size(); i += 4)
+            {
+                const f32 r = static_cast<f32>(from.rgba[i + 1]) / 255.0f;
+                to.rgba[i] = r * r * r * r;
+            }
+            return to;
+        }
+
+        void bake_roughness(image_t& level, const image_f_t& alpha2, const image_f_t& bumps)
+        {
+            for (u32 y = 0; y < level.height; y++)
+            {
+                for (u32 x = 0; x < level.width; x++)
+                {
+                    const size_t i = (static_cast<size_t>(y) * level.width + x) * 4;
+                    const f32 a2 = alpha2.rgba[i] + 2.0f * normal_variance(bumps, level.width, level.height, x, y);
+                    level.rgba[i + 1] =
+                        static_cast<u8>(std::sqrt(std::sqrt(std::clamp(a2, 0.0f, 1.0f))) * 255.0f + 0.5f);
+                }
+            }
+        }
+
         void add_kv(ktxTexture2* tex, const char* key, const std::string& value)
         { ktxHashList_AddKVPair(&tex->kvDataHead, key, static_cast<u32>(value.length()) + 1, value.c_str()); }
 
@@ -766,7 +908,7 @@ namespace tau::cooker::texture
         return meta;
     }
 
-    u64 working_set(const std::string& input_path, const texture_import_t& settings)
+    u64 working_set(const std::string& input_path, const texture_import_t& settings, const std::string& normal_path)
     {
         std::error_code ec;
         const u64 file_bytes = std::filesystem::file_size(input_path, ec);
@@ -780,15 +922,32 @@ namespace tau::cooker::texture
         i32 channels = 0;
         if (!stbi_info(input_path.c_str(), &width, &height, &channels)) { return file_bytes * 8; }
 
-        const u64 per_pixel = settings.kind == texture_kind_e::HDRI ? 72 : 32;
-        return file_bytes + static_cast<u64>(width) * static_cast<u64>(height) * per_pixel;
+        // vectors and alpha^2 as floats beside the bytes
+        const u64 per_pixel = settings.kind == texture_kind_e::HDRI     ? 72
+                              : settings.kind == texture_kind_e::NORMAL ? 64
+                              : !normal_path.empty()                    ? 64
+                                                                        : 32;
+        u64 normals = 0;
+        i32 nw = 0;
+        i32 nh = 0;
+        // the normal map's own size: its floats, the levels and the bytes they come from
+        if (!normal_path.empty() && stbi_info(normal_path.c_str(), &nw, &nh, &channels))
+        {
+            const u64 normal_bytes = std::filesystem::file_size(normal_path, ec);
+            normals = (ec ? 0 : normal_bytes) + static_cast<u64>(nw) * static_cast<u64>(nh) * 26;
+        }
+        return file_bytes + static_cast<u64>(width) * static_cast<u64>(height) * per_pixel + normals;
     }
 
     bool cook_texture(const std::string& input_path, const std::string& output_path, const texture_import_t& settings,
-                      u32 threads)
+                      const std::string& normal_path, u32 threads)
     {
-        std::ifstream file(input_path, std::ios::binary);
-        const std::vector<u8> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        const auto read = [](const std::string& path)
+        {
+            std::ifstream file(path, std::ios::binary);
+            return std::vector<u8>((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        };
+        const std::vector<u8> bytes = read(input_path);
         if (bytes.empty())
         {
             TAU_LOG_ERROR("TEXTURE_COOKER", "Failed to read texture: {}", input_path);
@@ -796,11 +955,13 @@ namespace tau::cooker::texture
         }
 
         const std::string extension = to_lower(std::filesystem::path(input_path).extension().string());
-        return cook_texture_bytes(bytes, extension, output_path, settings, input_path, threads);
+        const std::vector<u8> normal_map = normal_path.empty() ? std::vector<u8>{} : read(normal_path);
+        return cook_texture_bytes(bytes, extension, output_path, settings, input_path, normal_map, threads);
     }
 
     bool cook_texture_bytes(std::span<const u8> bytes, const std::string& extension, const std::string& output_path,
-                            const texture_import_t& settings, const std::string& owner, u32 threads)
+                            const texture_import_t& settings, const std::string& owner, std::span<const u8> normal_map,
+                            u32 threads)
     {
         const std::string& input_path = owner;
         TAU_LOG_INFO("TEXTURE_COOKER", "Cooking texture: {} -> {}", input_path, output_path);
@@ -826,13 +987,27 @@ namespace tau::cooker::texture
         top.rgba.assign(pixels, pixels + static_cast<size_t>(width) * height * 4);
         stbi_image_free(pixels);
 
+        const bool is_normal = settings.kind == texture_kind_e::NORMAL;
+        image_f_t vectors = is_normal ? unit_normals(top) : image_f_t{};
+        const bool is_roughness = settings.kind == texture_kind_e::DATA && !normal_map.empty();
+        image_f_t alpha2 = is_roughness ? alpha2_of(top) : image_f_t{};
+        const auto halve = [&]
+        {
+            top = half_size(top, srgb);
+            if (is_normal) { vectors = half_size(vectors); }
+            if (is_roughness) { alpha2 = half_size(alpha2); }
+        };
+
         if (settings.max_size > 0)
         {
             while (std::max(top.width, top.height) > settings.max_size && std::max(top.width, top.height) > 1)
             {
-                top = half_size(top, srgb);
+                halve();
             }
         }
+
+        image_f_t bumps = is_roughness ? roughness_bumps(normal_map, owner, top.width, top.height) : image_f_t{};
+        const bool baked = !bumps.rgba.empty();
 
         const u32 mip_count =
             settings.mips ? static_cast<u32>(std::floor(std::log2(std::max(top.width, top.height)))) + 1 : 1;
@@ -857,14 +1032,26 @@ namespace tau::cooker::texture
             return false;
         }
 
-        image_t level = std::move(top);
         for (u32 i = 0; i < mip_count; i++)
         {
-            if (i > 0) { level = half_size(level, srgb); }
+            if (i > 0) { halve(); }
+            image_t level =
+                is_normal ? normal_texels(vectors, settings.compression != texture_compression_e::NONE) : top;
+            if (baked)
+            {
+                fit(bumps, level.width, level.height);
+                bake_roughness(level, alpha2, bumps);
+            }
             ktxTexture_SetImageFromMemory(ktxTexture(tex), i, 0, 0, level.rgba.data(), level.rgba.size());
         }
 
         add_kv(tex, "tau_tex_type", kind_key(settings.kind));
+        if (baked)
+        {
+            // green differs from red now
+            channels = std::max(channels, 3);
+            add_kv(tex, "tau_tex_baked_normals", "1");
+        }
         add_kv(tex, "tau_tex_channels", std::to_string(channels));
         add_kv(tex, "tau_tex_mean", mean);
 

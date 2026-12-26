@@ -9,7 +9,7 @@
 namespace tau::cooker::texture
 {
     // the texture cache key: bump when the output changes (this cooker, libktx / Basis, stb)
-    inline constexpr u32 COOK_VERSION = 3;
+    inline constexpr u32 COOK_VERSION = 5;
     // the lut cache key
     inline constexpr u32 LUT_COOK_VERSION = 1;
 
@@ -18,16 +18,17 @@ namespace tau::cooker::texture
 
     nlohmann::json prepare_meta(const std::string& input_path, const nlohmann::json& project_defaults);
 
-    // estimated peak bytes of one cook, from the image header
-    u64 working_set(const std::string& input_path, const texture_import_t& settings);
+    // estimated peak bytes of one cook, from the images' headers; normal_path as cook_texture's
+    u64 working_set(const std::string& input_path, const texture_import_t& settings, const std::string& normal_path);
 
-    // threads: cores the Basis encoder may use, 0: all
+    // normal_path: settings.normal_map's source, empty for none; threads: cores the Basis encoder may use, 0: all
     bool cook_texture(const std::string& input_path, const std::string& output_path, const texture_import_t& settings,
-                      u32 threads = 0);
+                      const std::string& normal_path = {}, u32 threads = 0);
 
     // a .cube (Adobe / Resolve, 3D or 1D, any domain) into the lut asset's RGBA16F 3D KTX2 over [0, 1]^3
     bool cook_lut(const std::string& input_path, const std::string& output_path);
 
     bool cook_texture_bytes(std::span<const u8> bytes, const std::string& extension, const std::string& output_path,
-                            const texture_import_t& settings, const std::string& owner, u32 threads = 0);
+                            const texture_import_t& settings, const std::string& owner,
+                            std::span<const u8> normal_map = {}, u32 threads = 0);
 } // namespace tau::cooker::texture

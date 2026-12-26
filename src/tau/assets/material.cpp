@@ -4,6 +4,7 @@
 #include "tau/assets/material_format.h"
 #include "tau/assets/shader.h"
 #include "tau/bytes.h"
+#include "tau/hash.h"
 #include "tau/log.h"
 #include "tau/render/materials.h"
 #include "tau/rhi/context.h"
@@ -12,6 +13,7 @@
 #include <algorithm>
 #include <cstring>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace tau
@@ -105,6 +107,15 @@ namespace tau
         }
     } // namespace
 
+    // a class's [Hidden] uint <texture field>_baked: texture_t::baked_normals of what is bound
+    void material_t::set_baked(u32 name_hash, bool baked)
+    {
+        const shader_t* layout = assets::get(shader);
+        const shader_member_t* member = layout ? layout->module.members.find(name_hash) : nullptr;
+        if (!member) { return; }
+        set_if_present<u32>(hash_string(std::string(member->name) + "_baked"), baked ? 1u : 0u);
+    }
+
     void material_t::changed()
     {
         if (row != ~0u) { renderer::materials::update(row, *this); }
@@ -169,6 +180,7 @@ namespace tau
 
         textures.erase(name_hash);
         set_if_present<u32>(name_hash, renderer::BINDLESS_NONE);
+        set_baked(name_hash, false);
     }
 
     void material_t::refresh_texture(u32 name_hash)
@@ -180,6 +192,7 @@ namespace tau
         if (!tex) { tex = assets::get(assets::load<texture_t>(FALLBACK_TEXTURE_PATH)); }
 
         set<u32>(name_hash, tex ? tex->bindless_id : renderer::BINDLESS_NONE);
+        set_baked(name_hash, tex && tex->baked_normals);
     }
 
     void material_t::set_domain(material_domain_e new_domain, f32 cutoff)

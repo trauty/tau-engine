@@ -13,6 +13,9 @@ public struct Pbr : IMaterialClass
     // g roughness, b metallic
     [Texture]
     uint metal_rough_tex;
+    // set with the texture: its levels hold the bumps the normal map loses (texture_import_t::normal_map)
+    [Hidden]
+    uint metal_rough_tex_baked;
     [Texture]
     uint normal_tex;
     [Texture]
@@ -47,8 +50,8 @@ public struct Pbr : IMaterialClass
 
         if (s.normal_map && normal_tex != BINDLESS_NONE)
         {
-            float3 tn = tex.sample(normal_tex, tex_sampler, s.uv).xyz * 2.0f - 1.0f;
-            o.normal_len = length(tn);
+            float3 tn = decode_normal_map(tex.sample(normal_tex, tex_sampler, s.uv));
+            if (metal_rough_tex_baked == 0u) { o.normal_len = length(tn); }
             tn.xy *= normal_scale;
             o.normal = apply_normal_map(s, tn);
         }

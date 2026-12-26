@@ -140,7 +140,7 @@ public VisSurface vis_surface_from(uint2 cluster, uint id, int2 px, float4x4 vie
     // bad vertex normals
     if (dot(n, ng) < 0.0f) { n = reflect(n, ng); }
 
-    // tangent frame: vertex tangents, else from the position and uv derivatives
+    // tangent frame: vertex tangents, else from the triangle's edges
     float3 tangent;
     float3 bitangent;
     float4 tv = 0.0f;
@@ -153,18 +153,16 @@ public VisSurface vis_surface_from(uint2 cluster, uint id, int2 px, float4x4 vie
     {
         const float3 tw = mul(o.inst.world, float4(tv.xyz, 0.0f));
         tangent = normalize(tw - n * dot(n, tw));
+        // cross() turns over with the normal: against the front's here, what the back's needs
         bitangent = cross(n, tangent) * (tv.w < 0.0f ? -1.0f : 1.0f);
     }
     else
     {
-        const float3 dp2perp = cross(o.dpdy, n);
-        const float3 dp1perp = cross(n, o.dpdx);
-        tangent = dp2perp * duvx.x + dp1perp * duvy.x;
-        bitangent = dp2perp * duvx.y + dp1perp * duvy.y;
-        const float inv = rsqrt(max(max(dot(tangent, tangent), dot(bitangent, bitangent)), 1e-20f));
-        tangent *= inv;
-        bitangent *= inv;
+        uv_frame(w1 - w0, w2 - w0, u1 - u0, u2 - u0, n, tangent, bitangent);
+        if (!front) { bitangent = -bitangent; }
     }
+    // a back face shows the front's bumps from behind: the whole normal turned over
+    if (!front) { tangent = -tangent; }
 
     o.s = surface_input(world, n, ng, uv, normalize(camera - world));
     o.s.tangent = tangent;

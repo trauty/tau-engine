@@ -192,15 +192,15 @@ public void apply_decals<L : ITexLookup>(DecalRefs r, float3 eye, SurfaceInput s
         if ((has_normal || has_detail) && weights.y > 0.0f)
         {
             // the decal's tangent frame on this surface: its x axis made perpendicular to the normal, the box's -y
-            // (dP/dv) for the bitangent, as the material normal maps
-            float3 tn = has_normal ? decal_sample(normal_tex, sampler, uv, dx, dy).xyz * 2.0f - 1.0f
+            // (dP/dv) for the bitangent: their normal maps have y down the image, a glTF material's up it
+            float3 tn = has_normal ? decode_normal_map(decal_sample(normal_tex, sampler, uv, dx, dy))
                                    : float3(0.0f, 0.0f, 1.0f);
             if (has_detail)
             {
                 // tiles per metre: the box's size along x / y is 1 / |row|
                 const float2 tiles = float2(1.0f / length(r0.xyz), 1.0f / length(r1.xyz)) * m.detail_scale;
                 const float3 dn =
-                    decal_sample(detail_tex, sampler, uv * tiles, dx * tiles, dy * tiles).xyz * 2.0f - 1.0f;
+                    decode_normal_map(decal_sample(detail_tex, sampler, uv * tiles, dx * tiles, dy * tiles));
                 // UDN blend
                 tn = float3(tn.xy + dn.xy * m.detail_strength, tn.z);
             }

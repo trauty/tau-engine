@@ -27,6 +27,13 @@ public RWTexture2DArray<uint> global_storage_images_array_uint[];
 [[vk::binding(0, 1)]]
 public ConstantBuffer<GlobalData> globals;
 
+// the traced reflections' weight at a surface: 1, fading to 0 over the top refl_fade of the roughness they reach
+public float traced_weight(float roughness, float metallic)
+{
+    const float reach = globals.refl_rough_max;
+    return saturate((reach - roughness) / max(globals.refl_fade * reach, 1e-4f));
+}
+
 // sampler_type_e
 public static const uint SAMPLER_LINEAR_REPEAT = TAU_SAMPLER_LINEAR_REPEAT;
 public static const uint SAMPLER_LINEAR_CLAMP = TAU_SAMPLER_LINEAR_CLAMP;

@@ -286,6 +286,37 @@ namespace tau::cooker::model
             return kinds;
         }
 
+        material_domain_e domain_of(const material_desc_t& m)
+        {
+            if (m.alpha_mode == alpha_mode_e::BLEND || m.transmission > 0.0f) { return material_domain_e::TRANSPARENT; }
+            return m.alpha_mode == alpha_mode_e::MASK ? material_domain_e::MASKED : material_domain_e::OPAQUE;
+        }
+
+        bool same_mapping(const texture_ref_t& a, const texture_ref_t& b)
+        {
+            return a.uv_set == b.uv_set && std::ranges::equal(a.offset, b.offset) &&
+                   std::ranges::equal(a.scale, b.scale) && a.rotation == b.rotation;
+        }
+
+        // per image the normal map whose bumps its roughness takes up where they are too small to see, -1: none; of the
+        // first material with both
+        std::vector<i32> roughness_normals(const model_desc_t& desc)
+        {
+            const auto valid = [&](i32 image) { return image >= 0 && static_cast<size_t>(image) < desc.images.size(); };
+            std::vector<i32> normals(desc.images.size(), -1);
+            for (const material_desc_t& m : desc.materials)
+            {
+                const i32 rough = m.metallic_roughness_tex.image;
+                if (!valid(rough) || !valid(m.normal_tex.image) || rough == m.normal_tex.image || normals[rough] >= 0 ||
+                    !same_mapping(m.metallic_roughness_tex, m.normal_tex))
+                {
+                    continue;
+                }
+                normals[rough] = m.normal_tex.image;
+            }
+            return normals;
+        }
+
         nlohmann::json tagged(scene_value_type_e type, nlohmann::json value)
         {
             return {
@@ -725,10 +756,7 @@ namespace tau::cooker::model
             if (!textures.empty()) { out["textures"] = std::move(textures); }
             if (!guids.empty()) { out["texture_guids"] = std::move(guids); }
 
-            const material_domain_e domain = m.alpha_mode == alpha_mode_e::BLEND || m.transmission > 0.0f
-                                                 ? material_domain_e::TRANSPARENT
-                                             : m.alpha_mode == alpha_mode_e::MASK ? material_domain_e::MASKED
-                                                                                  : material_domain_e::OPAQUE;
+            const material_domain_e domain = domain_of(m);
             if (domain != material_domain_e::OPAQUE) { out["domain"] = domain_key(domain); }
             if (domain == material_domain_e::MASKED) { out["alpha_cutoff"] = m.alpha_cutoff; }
             if (m.double_sided) { out["double_sided"] = true; }
@@ -788,6 +816,8 @@ namespace tau::cooker::model
         const nlohmann::json& defaults = ctx.project_defaults ? *ctx.project_defaults : none;
 
         const std::vector<texture_kind_e> kinds = image_kinds(desc);
+        const std::vector<i32> normals =
+            ctx.vfs_of ? roughness_normals(desc) : std::vector<i32>(desc.images.size(), -1);
         u32 set = 0;
         for (size_t i = 0; i < desc.images.size(); i++)
         {
@@ -795,20 +825,35 @@ namespace tau::cooker::model
             if (path.empty() || !fs::exists(path)) { continue; }
 
             nlohmann::json meta = asset_sources::read_meta(path);
-            if (meta.contains(import_settings::META_KEY)) { continue; }
+            const bool fresh = !meta.contains(import_settings::META_KEY);
 
             const reflection::value_t base = import_settings::base(get_type_id<texture_t>(), defaults);
-            reflection::value_t value = base;
+            reflection::value_t value =
+                fresh ? base : import_settings::resolve(get_type_id<texture_t>(), defaults, meta, {});
             texture_import_t* settings = value.as<texture_import_t>();
             if (!settings) { continue; }
-            settings->kind = kinds[i];
-            if (settings->kind != texture_kind_e::COLOR) { settings->srgb = false; }
+            if (fresh)
+            {
+                settings->kind = kinds[i];
+                if (settings->kind != texture_kind_e::COLOR) { settings->srgb = false; }
+            }
+            const std::string normal_path = normals[i] >= 0 ? desc.images[normals[i]].path : std::string{};
+            const asset_t<texture_t> normal_map(
+                asset_handle_t{settings->kind == texture_kind_e::DATA && !normal_path.empty() && fs::exists(normal_path)
+                                   ? assets::guid_of(ctx.vfs_of(normal_path))
+                                   : 0});
+            const bool pair = normal_map && !settings->normal_map.is_valid();
+            if (pair) { settings->normal_map = normal_map; }
+            if (!fresh && !pair) { continue; }
 
             meta[import_settings::META_KEY] = import_settings::meta_object(value.cref(), base.cref());
             asset_sources::write_meta(path, meta);
             set++;
         }
-        if (set > 0) { TAU_LOG_INFO("MODEL_COOKER", "{}: set the kind of {} image(s) from their use", source, set); }
+        if (set > 0)
+        {
+            TAU_LOG_INFO("MODEL_COOKER", "{}: set the import settings of {} image(s) from their use", source, set);
+        }
         return asset_sources::read_meta(source);
     }
 
@@ -842,6 +887,7 @@ namespace tau::cooker::model
 
         // images: embedded ones cook here, external ones are referenced
         const std::vector<texture_kind_e> kinds = image_kinds(desc);
+        const std::vector<i32> normals = roughness_normals(desc);
         std::vector<std::string> image_paths(desc.images.size());
         std::vector<asset_guid_t> image_guids(desc.images.size(), 0);
         for (size_t i = 0; i < desc.images.size(); i++)
@@ -858,8 +904,11 @@ namespace tau::cooker::model
                 if (settings.kind != texture_kind_e::COLOR) { settings.srgb = false; }
 
                 const fs::path out = cooked(dir, guid_of_name(plan.images[i]), get_type_id<texture_t>());
+                // both embedded or none: a file beside an embedded one is rare
+                const std::span<const u8> normal_map =
+                    normals[i] >= 0 ? std::span<const u8>(desc.images[normals[i]].bytes) : std::span<const u8>{};
                 if (texture::cook_texture_bytes(image.bytes, image.extension, out.generic_string(), settings,
-                                                source + "/" + plan.images[i]))
+                                                source + "/" + plan.images[i], normal_map))
                 {
                     outputs.push_back(out);
                 }
@@ -912,6 +961,7 @@ namespace tau::cooker::model
             s.primitive = &p;
             if (p.material < 0 || static_cast<size_t>(p.material) >= desc.materials.size()) { return s; }
 
+            s.transparent = domain_of(desc.materials[p.material]) == material_domain_e::TRANSPARENT;
             s.material_name = fs::path(plan.materials[p.material]).stem().string();
             for (const material_remap_t& remap : plan.settings.material_remaps)
             {

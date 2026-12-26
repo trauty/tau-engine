@@ -378,7 +378,7 @@ public namespace tau_nodes
                            float strength = 1.0f)
     {
         if (texture == PARTICLE_NO_TEXTURE) { return; }
-        const float3 n = particle_sample(s, texture).xyz * 2.0f - 1.0f;
+        const float3 n = decode_normal_map(particle_sample(s, texture));
         o.normal = normalize(float3(n.xy * strength, max(n.z, 1e-3f)));
     }
 

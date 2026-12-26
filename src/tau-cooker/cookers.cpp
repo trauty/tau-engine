@@ -120,17 +120,40 @@ namespace tau::cooker
 
         cook_result_t texture_asset(const cook_env_t& env, const std::string& in, const std::string& out)
         {
-            return {texture::cook_texture(in, out, settings_of<texture_t, texture_import_t>(env, in), env.threads),
-                    true,
-                    {fs::path(in)},
-                    {}};
+            const texture_import_t settings = settings_of<texture_t, texture_import_t>(env, in);
+            cook_result_t result{false, true, {fs::path(in)}, {}};
+            std::string normals;
+            if (settings.kind == texture_kind_e::DATA && settings.normal_map.is_valid())
+            {
+                const std::string vfs_path = assets::path_of(settings.normal_map);
+                const fs::path source = resolve_source(env, vfs_path);
+                // a sub asset of a model or a missing file: nothing to read
+                if (source.empty())
+                {
+                    TAU_LOG_WARN("TEXTURE_COOKER",
+                                 "{}: its normal map '{}' is no file here, its roughness stays as it is", in, vfs_path);
+                }
+                normals = source.generic_string();
+                if (fs::path dep = source.empty() ? expected_source(env, vfs_path) : source; !dep.empty())
+                {
+                    result.deps.push_back(std::move(dep));
+                }
+            }
+            result.ok = texture::cook_texture(in, out, settings, normals, env.threads);
+            return result;
         }
 
         nlohmann::json texture_prepare(const cook_env_t& env, const std::string& in)
         { return texture::prepare_meta(in, env.import_defaults); }
 
         u64 texture_working_set(const cook_env_t& env, const std::string& in)
-        { return texture::working_set(in, settings_of<texture_t, texture_import_t>(env, in)); }
+        {
+            const texture_import_t settings = settings_of<texture_t, texture_import_t>(env, in);
+            const bool normals = settings.kind == texture_kind_e::DATA && settings.normal_map.is_valid();
+            return texture::working_set(
+                in, settings,
+                normals ? resolve_source(env, assets::path_of(settings.normal_map)).generic_string() : "");
+        }
 
         cook_result_t model_asset(const cook_env_t& env, const std::string& in, const std::string& out)
         {

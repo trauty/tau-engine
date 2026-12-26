@@ -85,6 +85,14 @@ public uint hash_u32(uint id)
     return h;
 }
 
+// a normal map's sample in tangent space. Three channels come as they are: the filtered vector, shorter the more its
+// texels disagree. Compressed ones hold x and y (BC5, blue reads 0): z rebuilt, unit length
+public float3 decode_normal_map(float4 texel)
+{
+    const float3 n = texel.xyz * 2.0f - 1.0f;
+    return texel.z > 0.0f ? n : float3(n.xy, sqrt(saturate(1.0f - dot(n.xy, n.xy))));
+}
+
 // a distinct, never dark colour per id (debug views)
 public float3 hash_color(uint id)
 {

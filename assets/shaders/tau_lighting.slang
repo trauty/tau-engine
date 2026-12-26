@@ -19,6 +19,9 @@ __exported import tau_tier;
 // roughness < 0: Lambert only
 public float3 eval_any_brdf_cos(float3 n, float3 v, float3 l, float3 albedo, float roughness, float metallic)
 { return roughness < 0.0f ? eval_diffuse_cos(n, l, albedo) : eval_brdf_cos(n, v, l, albedo, roughness, metallic); }
+// lambert_brdf: Lambert only
+public float3 eval_any_brdf_cos(float3 n, float3 v, float3 l, SurfaceBrdf b)
+{ return b.roughness < 0.0f ? eval_diffuse_cos(n, l, b.albedo) : eval_brdf_cos(n, v, l, b); }
 
 // off the surface along the geometric normal, scaled with the position's magnitude
 public float3 offset_ray_origin(float3 p, float3 ng)
@@ -101,6 +104,15 @@ public float3 eval_dir_light_unshadowed(float3 ng, float3 n, float3 v, float3 al
     return eval_any_brdf_cos(n, v, l, albedo, roughness, metallic) * globals.dir_light_illuminance.rgb;
 }
 
+// the directional light without its shadow, 0 below the geometric surface; ng: the geometric normal (terminator)
+public float3 eval_dir_light_unshadowed(float3 ng, float3 n, float3 v, SurfaceBrdf b)
+{
+    if ((globals.dir_light_flags & TAU_DIR_LIGHT_VALID) == 0u) { return 0.0f; }
+    const float3 l = globals.dir_light_direction.xyz;
+    if (dot(ng, l) <= 0.0f) { return 0.0f; }
+    return eval_any_brdf_cos(n, v, l, b) * globals.dir_light_illuminance.rgb;
+}
+
 // the shadowed directional light through the fog; ng: the geometric normal (ray offset, terminator); DENSE: through
 // the dense volumes too
 public float3 eval_dir_light_in<let DENSE : bool>(DirLightMaps m, float3 pos, float3 ng, float3 n, float3 v,
@@ -124,11 +136,34 @@ float3 point_light_shade(Light light, float3 pos, float3 ng, float3 n, float3 v,
     return eval_any_brdf_cos(n, v, l, albedo, roughness, metallic) * li;
 }
 
+// what eval_dir_light_maps left to a ray
+public float3 eval_dir_light_ray<let DENSE : bool>(float3 pos, float3 ng, float3 n, float3 v, SurfaceBrdf b,
+                                                   DrawnLod lod)
+{
+    const float3 dir_light = eval_dir_light_unshadowed(ng, n, v, b);
+    if (all(dir_light <= 0.0f) ||
+        !trace_visible(offset_ray_origin(pos, ng, lod), globals.dir_light_direction.xyz, 1e5f, TAU_RAY_MASK_SHADOW))
+    {
+        return 0.0f;
+    }
+    return dir_light * dir_light_medium_t<DENSE>(pos);
+}
+
 // one ray to a light's centre (l, dist towards it)
 float local_light_ray(float3 pos, float3 ng, DrawnLod lod, float3 l, float dist)
 {
     return trace_visible(offset_ray_origin(pos, ng, lod), l, max(dist - 0.01f, 0.0f), TAU_RAY_MASK_SHADOW) ? 1.0f
                                                                                                            : 0.0f;
+}
+
+// both: the cascades' filter, else a ray
+public float3 eval_dir_light_in<let DENSE : bool>(DirLightMaps m, float3 pos, float3 ng, float3 n, float3 v,
+                                                  SurfaceBrdf b, DrawnLod lod)
+{
+    const float3 dir_light = eval_dir_light_unshadowed(ng, n, v, b);
+    if (all(dir_light <= 0.0f)) { return 0.0f; }
+    const float vis = dir_light_visibility(m, pos, ng, lod);
+    return vis > 0.0f ? dir_light * (vis * dir_light_medium_t<DENSE>(pos)) : 0.0f;
 }
 
 // the light's atlas faces where it has them, else one ray to its centre
@@ -138,6 +173,20 @@ float local_light_visibility(Light light, float3 pos, float3 ng, DrawnLod lod, f
     if (local_shadow_map(light, pos, ng, vis)) { return vis; }
     return local_light_ray(pos, ng, lod, l, dist);
 }
+
+// one point/spot light's unshadowed BRDF x cos x incident radiance, 0 below the geometric surface; the medium between
+// them is the caller's (light_medium_transmittance where the light arrives)
+float3 point_light_shade(Light light, float3 pos, float3 ng, float3 n, float3 v, SurfaceBrdf b, out float3 l,
+                         out float dist)
+{
+    float3 li = local_light_incident(light, pos, l, dist);
+    if (all(li <= 0.0) || dot(ng, l) <= 0.0) { return 0.0; }
+    return eval_any_brdf_cos(n, v, l, b) * li;
+}
+
+// the directional light's medium where it arrives: DENSE through the dense volumes too
+public float dir_light_medium_t<let DENSE : bool>(float3 pos)
+{ return DENSE ? fog_dir_light_transmittance_dense(pos) : fog_dir_light_transmittance(pos); }
 
 // a light's medium where it arrives: MEDIUM 1 the analytic one, 2 the dense volumes too
 public float medium_t<let MEDIUM : int>(LightMedium lm, float3 pos, Light light, uint id)
@@ -702,7 +751,7 @@ public float dir_light_visibility_coarse(DirLightMaps m, float3 pos, float3 ng)
 
 public float3 eval_dir_light_coarse(DirLightMaps m, float3 pos, float3 ng, float3 n, float3 albedo)
 {
-    const float3 dir_light = eval_dir_light_unshadowed(ng, n, ng, albedo, -1.0f, 0.0f);
+    const float3 dir_light = eval_dir_light_unshadowed(ng, n, ng, lambert_brdf(albedo));
     if (all(dir_light <= 0.0f)) { return 0.0f; }
     const float vis = dir_light_visibility_coarse(m, pos, ng);
     return vis > 0.0f ? dir_light * (vis * fog_dir_light_transmittance_dense(pos)) : 0.0f;

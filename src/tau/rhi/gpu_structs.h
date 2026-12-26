@@ -106,6 +106,7 @@ namespace tau::gpu
         // traced reflections below this roughness (0: none) fade an emissive decal light's highlight out, over
         // refl_fade of the range
         float refl_rough_max;
+        float refl_metal_rough_max;
         float refl_fade;
         // the HDRI sky (tau_sky.slang); sampled cube ids, sky_cube 0: the constant sky_radiance
         uint sky_cube;         // its radiance x sky_radiance
@@ -153,6 +154,7 @@ namespace tau::gpu
         uint64_t region_dir_lights;
         // RegionGrids per region id - 1, 0: every region reads the view's grids
         uint64_t region_grids;
+        uint _pad[2];
     };
 
     // a view region's own world grids around its camera (regions.h region_t::grids); 0: it reads the view's
@@ -1823,7 +1825,7 @@ namespace tau::gpu
 
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
     X(PushConstants, 24)                                                                                               \
-    X(GlobalData, 656)                                                                                                 \
+    X(GlobalData, 672)                                                                                                 \
     X(RegionGrids, 40)                                                                                                 \
     X(RebaseParams, 96)                                                                                                \
     X(Fsr3Params, 352)                                                                                                 \

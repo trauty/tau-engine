@@ -1099,7 +1099,8 @@ namespace tau::reflection
             .value<renderer::path_trace_mode_e::FULL>(tooltip("Lambert + GGX, normal maps"))
             .value<renderer::path_trace_mode_e::DIFFUSE>(tooltip("Lambert only, metals black"))
             .value<renderer::path_trace_mode_e::INDIRECT>(
-                tooltip("DIFFUSE without emission or light at the first event: the light that scattered at least once"))
+                tooltip("DIFFUSE without emission or light at the first event: the light that scattered at least once, "
+                        "by the full BRDF past that event (what the GI gathers)"))
             .value<renderer::path_trace_mode_e::IRRADIANCE>(
                 tooltip("INDIRECT on a white first hit, sky pixels black: E / pi there"))
             .value<renderer::path_trace_mode_e::DIRECT>(tooltip(

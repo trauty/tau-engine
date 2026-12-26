@@ -26,6 +26,8 @@ namespace tau
         NONE,
     };
 
+    struct texture_t;
+
     struct texture_import_t
     {
         texture_kind_e kind = texture_kind_e::COLOR;
@@ -35,6 +37,8 @@ namespace tau
         texture_compression_e compression = texture_compression_e::UASTC;
         // hdri: x the cooked mean, 0: off
         f32 clip = 0.0f;
+        // data: a roughness map's material's
+        asset_t<texture_t> normal_map;
     };
 
     // what the import cooks per mesh for physics (a <mesh>.collision), the prefab's colliders with it

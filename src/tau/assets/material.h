@@ -92,6 +92,9 @@ namespace tau
 
         // to the renderer's row; after writing data or domain directly (the inspector)
         void changed();
+
+      private:
+        void set_baked(u32 name_hash, bool baked);
     };
 
     template <>

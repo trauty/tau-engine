@@ -4,7 +4,11 @@ module tau_hit_material;
 
 __exported import tau_material;
 import tau_classes;
+import tau_hit_light;
+import tau_irradiance;
 import tau_trace;
+
+#include "tau/rhi/shader_shared.h"
 
 public MaterialSample hit_material<L : ITexLookup>(uint instance, SurfaceInput s, L tex)
 {
