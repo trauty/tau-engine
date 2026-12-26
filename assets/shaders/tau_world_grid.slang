@@ -51,6 +51,13 @@ public struct WorldGridCell
     public float3 hi;
     public float3 group_lo;
     public float3 group_hi;
+    // the box of the cells a finer cascade covers: no lookup ends in them (world_grid_cell)
+    public float3 covered_lo;
+    public float3 covered_hi;
+
+    public bool covered() { return all(lo >= covered_lo) && all(hi <= covered_hi); }
+    // a sphere that touches no other cell
+    public bool covers(float3 c, float r) { return all(c - r > covered_lo) && all(c + r < covered_hi); }
 };
 
 public WorldGridCell world_grid_build_cell(uint3 gid, uint3 ltid, float3 center, float base_cell, uint cell_words)
@@ -68,6 +75,15 @@ public WorldGridCell world_grid_build_cell(uint3 gid, uint3 ltid, float3 center,
     w.group_hi = w.group_lo + float(GROUP) * cell;
     w.lo = casc.xyz + float3(c) * cell;
     w.hi = w.lo + cell;
+    w.covered_lo = 0.0f;
+    w.covered_hi = 0.0f;
+    if (cascade > 0u)
+    {
+        const float3 finer = (world_grid_cascade(cascade - 1u, center, base_cell).xyz - casc.xyz) / cell;
+        w.covered_lo = casc.xyz + ceil(finer) * cell;
+        // a lookup at the finer one's far side may round out of it: not its last cell
+        w.covered_hi = casc.xyz + (ceil(finer + float(DIM / 2u)) - 1.0f) * cell;
+    }
     return w;
 }
 

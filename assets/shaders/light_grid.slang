@@ -1,10 +1,8 @@
-// the light grid (tau_lighting.slang reads it), around the main view: a group per 4^3 block of cells. Coarse: each
-// light's range sphere against the group's box, CHUNK slots at a time, the touching ones' spheres cached in
-// groupshared (a single chunk keeps them) and set in a bit array per kind. Fine: each thread lists the lights whose
-// sphere touches its cell in slot order, point / spot lights first, then the area lights (their count the header's
-// extra). A cell touched by more than TAU_LIGHT_GRID_MAX_PER_CELL keeps the most important: its group sorts its
-// candidates once by light_importance against the group's box (at most SORT_MAX, the rest in slot order left out), and
-// the cell takes the first it touches in that order, point / spot lights, then the area lights. Without culling
+// the light grid (tau_lighting.slang reads it), around the main view. cs_light_grid, a group per 4^3 block of cells:
+// the lights whose range sphere touches the block's box in slot order, point / spot lights first, then the area lights;
+// each thread lists those that touch its cell (the area lights' count the header's extra). A block with more than
+// TAU_LIGHT_GRID_MAX_PER_CELL of them is cs_light_grid_crowded's, a group per cell: a cell touched by more than it
+// holds keeps the most important (light_importance against its block's box). Without culling
 // (TAU_LIGHT_GRID_NO_CULLING) every live light touches every cell
 import tau_gbuffer;
 import tau_globals;
@@ -22,20 +20,26 @@ import tau_world_grid;
 // cs_light_tiles'
 TAU_PARAMS(LightTilesParams, params);
 
-static const uint CHUNK = 512u;
-static const uint BIT_WORDS = CHUNK / 32u;
 static const uint GROUP = TAU_WORLD_GRID_GROUP;
 static const uint GROUP_THREADS = GROUP * GROUP * GROUP;
 static const uint CAP = TAU_LIGHT_GRID_MAX_PER_CELL;
-static const uint SORT_MAX = 1024u;
-// [kind][word]: point / spot, area
-groupshared uint gs_bits[2u * BIT_WORDS];
-// position, range
-groupshared float4 gs_sphere[CHUNK];
-// importance (15 bits of its float, descending) | kind << 16 | slot
-groupshared uint gs_keys[SORT_MAX];
+// lights a crowded cell chooses from, any more are left out
+static const uint CROWD_MAX = 1024u;
 groupshared uint gs_count;
-groupshared uint gs_over;
+// kind << 16 | slot (kind 1: area), as found and in list order
+groupshared uint gs_found[CAP];
+groupshared uint gs_order[CAP];
+// position, range, in list order
+groupshared float4 gs_sphere[CAP];
+// a crowded cell's: importance (15 bits of its float) << 17 | kind << 16 | slot
+groupshared uint gs_keys[CROWD_MAX];
+// per bit of the threshold, the keys that reach it
+groupshared uint gs_reach_count[32];
+groupshared uint gs_picked_count;
+groupshared uint gs_picked[CAP];
+groupshared uint gs_area;
+// the cell's u16s
+groupshared uint gs_ids[CAP + 1u];
 
 bool sphere_aabb(float3 c, float r, float3 lo, float3 hi)
 {
@@ -51,25 +55,14 @@ float light_importance(Light* l, float3 center, float half_size)
     return luminance(l.color) / max(dot(d, d), half_size * half_size);
 }
 
-// the coarse pass of chunk start: the group's touching lights' bits and spheres (all: every live light)
-void fill_chunk(LightRefs r, uint start, uint count, WorldGridCell cell, uint lindex, bool all)
+// slot i's sphere touches the box and a cell some lookup ends in; released slots: range 0
+bool light_touches(float4 sphere, WorldGridCell cell, float3 lo, float3 hi, bool all)
 {
-    for (uint w = lindex; w < 2u * BIT_WORDS; w += GROUP_THREADS) { gs_bits[w] = 0u; }
-    GroupMemoryBarrierWithGroupSync();
-    for (uint i = lindex; i < count; i += GROUP_THREADS)
-    {
-        Light* l = (Light*)r.lights + start + i;
-        const float4 sphere = float4(l.position, l.range);
-        // released slots: range 0
-        if (sphere.w > 0.0f && (all || sphere_aabb(sphere.xyz, sphere.w, cell.group_lo, cell.group_hi)))
-        {
-            gs_sphere[i] = sphere;
-            const uint kind = (l.flags & TAU_LIGHT_AREA) != 0u ? 1u : 0u;
-            InterlockedOr(gs_bits[kind * BIT_WORDS + (i >> 5u)], 1u << (i & 31u));
-        }
-    }
-    GroupMemoryBarrierWithGroupSync();
+    return sphere.w > 0.0f &&
+           (all || (sphere_aabb(sphere.xyz, sphere.w, lo, hi) && !cell.covers(sphere.xyz, sphere.w)));
 }
+
+uint light_kind(Light* l) { return (l.flags & TAU_LIGHT_AREA) != 0u ? 1u : 0u; }
 
 [shader("compute")]
 [numthreads(TAU_WORLD_GRID_GROUP, TAU_WORLD_GRID_GROUP, TAU_WORLD_GRID_GROUP)]
@@ -77,131 +70,157 @@ void cs_light_grid(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID, uint lin
 {
     const LightGridParams p = *(LightGridParams*)pc.object_buffer;
     const LightRefs r = p.lights;
-    // no culling: every live light touches every cell
     const bool all = (p.flags & TAU_LIGHT_GRID_NO_CULLING) != 0u;
     const WorldGridCell cell =
         world_grid_build_cell(gid, ltid, r.center, TAU_LIGHT_GRID_BASE_CELL, TAU_LIGHT_GRID_CELL_WORDS);
     Light* lights = (Light*)r.lights;
-    uint* grid = (uint*)r.grid;
-    if (lindex == 0u)
+    if (lindex == 0u) { gs_count = 0u; }
+    GroupMemoryBarrierWithGroupSync();
+    for (uint i = lindex; i < r.count; i += GROUP_THREADS)
     {
-        gs_over = 0u;
-        gs_count = 0u;
-    }
-
-    WorldGridList list = WorldGridList(CAP);
-    // point / spot lights, then the area lights
-    const uint passes = (r.flags & TAU_LIGHT_REFS_AREA) != 0u ? 2u : 1u;
-    const bool resident = r.count <= CHUNK;
-    uint first_area = 0u;
-    for (uint pass = 0u; pass < passes; pass++)
-    {
-        if (pass == 1u) { first_area = list.listed(); }
-        for (uint start = 0u; start < r.count; start += CHUNK)
+        Light* l = lights + i;
+        if (light_touches(float4(l.position, l.range), cell, cell.group_lo, cell.group_hi, all))
         {
-            const uint count = min(r.count - start, CHUNK);
-            if (!resident || pass == 0u) { fill_chunk(r, start, count, cell, lindex, all); }
-            for (uint w = 0u; w < (count + 31u) / 32u; w++)
-            {
-                uint mask = gs_bits[pass * BIT_WORDS + w];
-                while (mask != 0u)
-                {
-                    const uint bit = firstbitlow(mask);
-                    mask &= mask - 1u;
-                    const uint i = w * 32u + bit;
-                    const float4 sphere = gs_sphere[i];
-                    if (all || sphere_aabb(sphere.xyz, sphere.w, cell.lo, cell.hi))
-                    {
-                        list.push(grid, cell.base, start + i);
-                    }
-                }
-            }
-            // the next chunk overwrites the cache
-            if (!resident) { GroupMemoryBarrierWithGroupSync(); }
+            uint at;
+            InterlockedAdd(gs_count, 1u, at);
+            if (at < CAP) { gs_found[at] = (light_kind(l) << 16u) | i; }
         }
     }
-    // touching the cell, listed or not
-    const uint touching = list.n;
-    if (touching > CAP) { gs_over = 1u; }
+    GroupMemoryBarrierWithGroupSync();
+    const uint n = gs_count;
+    if (n > CAP)
+    {
+        if (lindex == 0u)
+        {
+            uint* crowded = (uint*)p.crowded;
+            const uint at = list_grow(crowded, 0u, GROUP_THREADS, 1u) / GROUP_THREADS;
+            crowded[TAU_LIST_HEAD + at] = gid.x | (gid.y << 8u) | (gid.z << 16u);
+        }
+        return;
+    }
+    if (lindex < n)
+    {
+        const uint found = gs_found[lindex];
+        uint rank = 0u;
+        for (uint i = 0u; i < n; i++) { rank += gs_found[i] < found ? 1u : 0u; }
+        Light* l = lights + (found & 0xFFFFu);
+        gs_order[rank] = found;
+        gs_sphere[rank] = float4(l.position, l.range);
+    }
     GroupMemoryBarrierWithGroupSync();
 
-    if (gs_over != 0u)
+    uint* grid = (uint*)r.grid;
+    WorldGridList list = WorldGridList(CAP);
+    uint area = 0u;
+    // a cell no lookup ends in stays empty
+    if (all || !cell.covered())
     {
-        // the group's candidates by importance against its box
-        const float3 center = 0.5f * (cell.group_lo + cell.group_hi);
-        const float half_size = 0.5f * (cell.group_hi.x - cell.group_lo.x);
-        for (uint start = 0u; start < r.count; start += CHUNK)
+        for (uint i = 0u; i < n; i++)
         {
-            const uint count = min(r.count - start, CHUNK);
-            if (!resident) { fill_chunk(r, start, count, cell, lindex, all); }
-            for (uint i = lindex; i < count; i += GROUP_THREADS)
-            {
-                const uint word = i >> 5u, b = 1u << (i & 31u);
-                const uint kind = (gs_bits[BIT_WORDS + word] & b) != 0u ? 1u : 0u;
-                if (((gs_bits[word] | gs_bits[BIT_WORDS + word]) & b) == 0u) { continue; }
-                uint at;
-                InterlockedAdd(gs_count, 1u, at);
-                if (at < SORT_MAX)
-                {
-                    // positive floats order like their bits
-                    const uint imp = asuint(light_importance(lights + start + i, center, half_size));
-                    gs_keys[at] = (imp & 0xFFFE0000u) | (kind << 16u) | (start + i);
-                }
-            }
-            GroupMemoryBarrierWithGroupSync();
-        }
-        // a bitonic sort, descending, over the next power of two (zero keys pad the end)
-        const uint n = min(gs_count, SORT_MAX);
-        uint size = 1u;
-        while (size < n) { size <<= 1u; }
-        for (uint i = n + lindex; i < size; i += GROUP_THREADS) { gs_keys[i] = 0u; }
-        GroupMemoryBarrierWithGroupSync();
-        for (uint k = 2u; k <= size; k <<= 1u)
-        {
-            for (uint j = k >> 1u; j > 0u; j >>= 1u)
-            {
-                for (uint i = lindex; i < size; i += GROUP_THREADS)
-                {
-                    const uint q = i ^ j;
-                    if (q > i)
-                    {
-                        const uint a = gs_keys[i], b = gs_keys[q];
-                        // descending within blocks of k whose bit k is clear, ascending in the others
-                        if (((i & k) == 0u) == (a < b))
-                        {
-                            gs_keys[i] = b;
-                            gs_keys[q] = a;
-                        }
-                    }
-                }
-                GroupMemoryBarrierWithGroupSync();
-            }
-        }
-
-        if (touching > CAP)
-        {
-            list = WorldGridList(CAP);
-            for (uint pass = 0u; pass < passes; pass++)
-            {
-                if (pass == 1u) { first_area = list.listed(); }
-                // the first CAP the cell touches, this kind's
-                uint seen = 0u;
-                for (uint s = 0u; s < n && seen < CAP; s++)
-                {
-                    const uint key = gs_keys[s];
-                    const uint id = key & 0xFFFFu;
-                    float4 sphere;
-                    if (resident) { sphere = gs_sphere[id]; }
-                    else { sphere = float4(lights[id].position, lights[id].range); }
-                    if (!all && !sphere_aabb(sphere.xyz, sphere.w, cell.lo, cell.hi)) { continue; }
-                    seen++;
-                    if (((key >> 16u) & 1u) == pass) { list.push(grid, cell.base, id); }
-                }
-            }
+            const float4 sphere = gs_sphere[i];
+            if (!all && !sphere_aabb(sphere.xyz, sphere.w, cell.lo, cell.hi)) { continue; }
+            const uint light = gs_order[i];
+            list.push(grid, cell.base, light & 0xFFFFu);
+            area += light >> 16u;
         }
     }
-    list.finish(grid, cell.base, passes == 2u ? list.listed() - first_area : 0u, touching > CAP);
-    world_grid_stat((uint*)p.counters, touching, CAP);
+    list.finish(grid, cell.base, area, false);
+    world_grid_stat((uint*)p.counters, list.n, CAP);
+}
+
+// a goes before b in a cell's list: point / spot lights first, then the more important (over) or the lower slot
+bool goes_before(uint a, uint b, bool over)
+{
+    const uint ka = (a >> 16u) & 1u, kb = (b >> 16u) & 1u;
+    if (ka != kb) { return ka < kb; }
+    return over ? a > b : (a & 0xFFFFu) < (b & 0xFFFFu);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void cs_light_grid_crowded(uint3 gid: SV_GroupID, uint lindex: SV_GroupIndex)
+{
+    const LightGridParams p = *(LightGridParams*)pc.object_buffer;
+    const LightRefs r = p.lights;
+    const bool all = (p.flags & TAU_LIGHT_GRID_NO_CULLING) != 0u;
+    const uint group = list_group(gid.xy);
+    const uint block = ((uint*)p.crowded)[TAU_LIST_HEAD + group / GROUP_THREADS];
+    const uint k = group % GROUP_THREADS;
+    const WorldGridCell cell = world_grid_build_cell(uint3(block & 0xFFu, (block >> 8u) & 0xFFu, block >> 16u),
+                                                     uint3(k % GROUP, k / GROUP % GROUP, k / (GROUP * GROUP)), r.center,
+                                                     TAU_LIGHT_GRID_BASE_CELL, TAU_LIGHT_GRID_CELL_WORDS);
+    Light* lights = (Light*)r.lights;
+    uint* grid = (uint*)r.grid;
+    if (!all && cell.covered())
+    {
+        if (lindex == 0u) { grid[cell.base] = 0u; }
+        return;
+    }
+    if (lindex == 0u)
+    {
+        gs_count = 0u;
+        gs_picked_count = 0u;
+        gs_area = 0u;
+    }
+    if (lindex < 32u) { gs_reach_count[lindex] = 0u; }
+    gs_ids[lindex] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+
+    const float3 center = 0.5f * (cell.group_lo + cell.group_hi);
+    const float half_size = 0.5f * (cell.group_hi.x - cell.group_lo.x);
+    for (uint i = lindex; i < r.count; i += 64u)
+    {
+        Light* l = lights + i;
+        if (!light_touches(float4(l.position, l.range), cell, cell.lo, cell.hi, all)) { continue; }
+        uint at;
+        InterlockedAdd(gs_count, 1u, at);
+        if (at < CROWD_MAX)
+        {
+            // positive floats order like their bits
+            const uint importance = asuint(light_importance(l, center, half_size));
+            gs_keys[at] = (importance & 0xFFFE0000u) | (light_kind(l) << 16u) | i;
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    const uint touching = gs_count;
+    const uint n = min(touching, CROWD_MAX);
+    const bool over = touching > CAP;
+    // the CAP-th largest key, bit by bit
+    uint threshold = 0u;
+    for (uint b = 0u; b < 31u && over; b++)
+    {
+        const uint next = threshold | (0x40000000u >> b);
+        uint reach = 0u;
+        for (uint i = lindex; i < n; i += 64u) { reach += gs_keys[i] >= next ? 1u : 0u; }
+        if (reach > 0u) { InterlockedAdd(gs_reach_count[b], reach); }
+        GroupMemoryBarrierWithGroupSync();
+        if (gs_reach_count[b] >= CAP) { threshold = next; }
+    }
+    for (uint i = lindex; i < n; i += 64u)
+    {
+        if (gs_keys[i] < threshold) { continue; }
+        uint at;
+        InterlockedAdd(gs_picked_count, 1u, at);
+        gs_picked[at] = gs_keys[i];
+    }
+    GroupMemoryBarrierWithGroupSync();
+    const uint listed = gs_picked_count;
+    if (lindex < listed)
+    {
+        const uint key = gs_picked[lindex];
+        uint rank = 0u;
+        for (uint i = 0u; i < listed; i++) { rank += goes_before(gs_picked[i], key, over) ? 1u : 0u; }
+        // u16 0 is the header's
+        gs_ids[rank + 1u] = key & 0xFFFFu;
+        if ((key & 0x10000u) != 0u) { InterlockedAdd(gs_area, 1u); }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (lindex < TAU_LIGHT_GRID_CELL_WORDS && 2u * lindex <= listed)
+    {
+        const uint header = listed | (over ? TAU_WORLD_GRID_OVERFLOW : 0u) | (gs_area << 8u);
+        grid[cell.base + lindex] = (lindex == 0u ? header : gs_ids[2u * lindex]) | (gs_ids[2u * lindex + 1u] << 16u);
+    }
+    world_grid_stat((uint*)p.counters, lindex == 0u ? touching : 0u, CAP);
 }
 
 // per light slot, the distance from its centre to the nearest geometry: 26 rays (axes, face and cube diagonals) up to

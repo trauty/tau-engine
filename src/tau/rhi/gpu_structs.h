@@ -396,11 +396,12 @@ namespace tau::gpu
         uint _pad;
     };
 
-    // light_grid.slang's cs_light_grid
+    // light_grid.slang's cs_light_grid and cs_light_grid_crowded
     struct LightGridParams
     {
         LightRefs lights;
         uint64_t counters; // TAU_WORLD_GRID_STAT_WORDS uint
+        uint64_t crowded;  // a list (tau_lists.slang) of blocks, a group per cell; 0: no more lights than a cell holds
         uint flags;        // TAU_LIGHT_GRID_*
         uint _pad;
     };
@@ -1929,7 +1930,7 @@ namespace tau::gpu
     X(Light, 64)                                                                                                       \
     X(LightShape, 32)                                                                                                  \
     X(LightRefs, 56)                                                                                                   \
-    X(LightGridParams, 72)                                                                                             \
+    X(LightGridParams, 80)                                                                                             \
     X(LightTilesParams, 96)                                                                                            \
     X(MaterialRow, 32)                                                                                                 \
     X(DecalRecord, 80)                                                                                                 \

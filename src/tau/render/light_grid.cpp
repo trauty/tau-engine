@@ -21,11 +21,16 @@ namespace tau::renderer::light_grid
         {
             frame::world_targets_t::lights_t lights;
             graph::buffer_h counters;
+            // the crowded blocks, invalid: no more lights than a cell holds
+            graph::buffer_h crowded;
             u32 flags = 0;
             u32 view_hash = 0;
         };
 
+        constexpr u32 GRID_BLOCKS = TAU_WORLD_GRID_DIM / TAU_WORLD_GRID_GROUP;
+
         pipelines::pipeline_h g_grid;
+        pipelines::pipeline_h g_grid_crowded;
         pipelines::pipeline_h g_clearance;
         pipelines::family_h g_tiles;
         pipelines::family_h g_tiles_pick;
@@ -35,18 +40,33 @@ namespace tau::renderer::light_grid
         bool g_slots_reported = false;
         bool g_culling_reported = false;
 
-        void record_grid(const graph::record_ctx_t& rc, const void* data)
+        bool bind_grid(const graph::record_ctx_t& rc, const grid_pass_t& p, pipelines::pipeline_h kernel)
         {
-            const grid_pass_t& p = *static_cast<const grid_pass_t*>(data);
             const gpu::LightGridParams params = {
                 .lights = refs(*rc.graph, p.lights),
                 .counters = graph::address(*rc.graph, p.counters),
+                .crowded = p.crowded.valid() ? graph::address(*rc.graph, p.crowded) : 0,
                 .flags = p.flags,
             };
-            if (!pipelines::bind(rc, g_grid, frame::view_globals_offset(p.view_hash))) { return; }
+            if (!pipelines::bind(rc, kernel, frame::view_globals_offset(p.view_hash))) { return false; }
             pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
-            const u32 blocks = TAU_WORLD_GRID_DIM / TAU_WORLD_GRID_GROUP;
-            vkCmdDispatch(rc.cmd, blocks, blocks, blocks * TAU_WORLD_GRID_CASCADES);
+            return true;
+        }
+
+        void record_crowded_clear(const graph::record_ctx_t& rc, const void* data)
+        { graph::clear_lists(rc, static_cast<const grid_pass_t*>(data)->crowded, 1); }
+
+        void record_grid(const graph::record_ctx_t& rc, const void* data)
+        {
+            if (!bind_grid(rc, *static_cast<const grid_pass_t*>(data), g_grid)) { return; }
+            vkCmdDispatch(rc.cmd, GRID_BLOCKS, GRID_BLOCKS, GRID_BLOCKS * TAU_WORLD_GRID_CASCADES);
+        }
+
+        void record_grid_crowded(const graph::record_ctx_t& rc, const void* data)
+        {
+            const grid_pass_t& p = *static_cast<const grid_pass_t*>(data);
+            if (!bind_grid(rc, p, g_grid_crowded)) { return; }
+            vkCmdDispatchIndirect(rc.cmd, graph::buffer(*rc.graph, p.crowded), 0);
         }
 
         struct clearance_pass_t
@@ -136,24 +156,49 @@ namespace tau::renderer::light_grid
                           (extent.height + TAU_LIGHT_TILE - 1) / TAU_LIGHT_TILE, 1);
         }
 
+        // l's grid around its centre, its stats into counters
+        void add_grid(graph::graph_t& g, const frame::world_targets_t& w, const frame::world_targets_t::lights_t& l,
+                      graph::buffer_h counters, graph::access_e counters_access, const char* name,
+                      const char* crowded_name)
+        {
+            grid_pass_t data = {
+                l, counters, {}, w.lighting->light_grid_culling ? 0u : TAU_LIGHT_GRID_NO_CULLING, w.main_view};
+            const bool crowds = l.count > TAU_LIGHT_GRID_MAX_PER_CELL;
+            if (crowds)
+            {
+                constexpr u64 BLOCKS = u64(GRID_BLOCKS) * GRID_BLOCKS * GRID_BLOCKS * TAU_WORLD_GRID_CASCADES;
+                data.crowded = graph::create_buffer(g, "LightGridCrowded", {(TAU_LIST_HEAD + BLOCKS) * 4});
+                const graph::pass_h clear = graph::add_pass(g, "LightGridCrowdedClear", &record_crowded_clear, data);
+                graph::use(g, clear, data.crowded, graph::access_e::TRANSFER_DST);
+            }
+            graph::pass_h pass = graph::add_pass(g, name, &record_grid, data);
+            graph::use(g, pass, l.records, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, l.grid, graph::access_e::STORAGE_WRITE);
+            graph::use(g, pass, counters, counters_access);
+            if (!crowds) { return; }
+            graph::use(g, pass, data.crowded, graph::access_e::STORAGE_READ_WRITE);
+            pass = graph::add_pass(g, crowded_name, &record_grid_crowded, data);
+            graph::use(g, pass, data.crowded, graph::access_e::INDIRECT);
+            graph::use(g, pass, data.crowded, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, l.records, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, l.grid, graph::access_e::STORAGE_READ_WRITE);
+            graph::use(g, pass, counters, graph::access_e::STORAGE_READ_WRITE);
+        }
+
         // l's grid around its centre, no stats
         void add_grid_at(graph::graph_t& g, const frame::world_targets_t& w, const frame::world_targets_t::lights_t& l)
         {
             // the kernel counts into them: nothing reads them back
             const graph::buffer_h counters =
                 graph::create_buffer(g, "LightGridAtStats", {TAU_WORLD_GRID_STAT_WORDS * sizeof(u32)});
-            const grid_pass_t data = {l, counters, w.lighting->light_grid_culling ? 0u : TAU_LIGHT_GRID_NO_CULLING,
-                                      w.main_view};
-            const graph::pass_h pass = graph::add_pass(g, "LightGridAt", &record_grid, data);
-            graph::use(g, pass, l.records, graph::access_e::STORAGE_READ);
-            graph::use(g, pass, l.grid, graph::access_e::STORAGE_WRITE);
-            graph::use(g, pass, counters, graph::access_e::STORAGE_WRITE);
+            add_grid(g, w, l, counters, graph::access_e::STORAGE_WRITE, "LightGridAt", "LightGridAtCrowded");
         }
     } // namespace
 
     void init()
     {
         g_grid = pipelines::find(GRID_PATH, "cs_light_grid");
+        g_grid_crowded = pipelines::find(GRID_PATH, "cs_light_grid_crowded");
         g_tiles = pipelines::find_family(GRID_PATH, "cs_light_tiles", {"regions", "listed"});
         g_tiles_pick = pipelines::find_family(GRID_PATH, "cs_light_tiles_pick", {"regions"});
         g_clearance = pipelines::find(GRID_PATH, "cs_light_clearance");
@@ -162,6 +207,7 @@ namespace tau::renderer::light_grid
     void shutdown()
     {
         g_grid = {};
+        g_grid_crowded = {};
         g_clearance = {};
         g_tiles = {};
         g_tiles_pick = {};
@@ -220,19 +266,16 @@ namespace tau::renderer::light_grid
 
         // each light's distance to the nearest geometry, this frame's TLAS
         w.lights.clearance = graph::create_buffer(g, "LightClearance", {u64(slots) * 4});
-        graph::pass_h pass =
+        const graph::pass_h pass =
             graph::add_pass(g, "LightClearance", &record_clearance,
                             clearance_pass_t{w.lights.records, w.lights.clearance, slots, w.main_view});
         graph::use(g, pass, w.lights.records, graph::access_e::STORAGE_READ);
         graph::use(g, pass, w.lights.clearance, graph::access_e::STORAGE_WRITE);
         frame::use_tables(g, pass, w);
 
-        const grid_pass_t data = {w.lights, counters, in.light_grid_culling ? 0u : TAU_LIGHT_GRID_NO_CULLING,
-                                  w.main_view};
-        pass = graph::add_pass(g, "LightGrid", &record_grid, data);
-        graph::use(g, pass, w.lights.records, graph::access_e::STORAGE_READ);
-        graph::use(g, pass, w.lights.grid, graph::access_e::STORAGE_WRITE);
-        graph::use(g, pass, counters, w.main ? graph::access_e::STORAGE_READ_WRITE : graph::access_e::STORAGE_WRITE);
+        add_grid(g, w, w.lights, counters,
+                 w.main ? graph::access_e::STORAGE_READ_WRITE : graph::access_e::STORAGE_WRITE, "LightGrid",
+                 "LightGridCrowded");
         if (w.main) { world_grid::end_stats(g, world_grid::grid_e::LIGHTS, counters); }
     }
 
