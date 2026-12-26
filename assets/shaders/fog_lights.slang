@@ -18,12 +18,11 @@ import tau_lighting;
 import tau_lights;
 import tau_noise;
 import tau_regions;
-import tau_sampling;
 import tau_view;
 
 #include "tau/rhi/shader_shared.h"
 
-FogLightsParams params() { return getBufferAs<FogLightsParams>(pc.object_buffer)[0]; }
+TAU_PARAMS(FogLightsParams, params);
 
 bool in_cone(float3 v, float3 axis, float c2)
 {
@@ -220,18 +219,75 @@ void light_scatter<let DENSE : bool, let REGIONS : bool>(FogLightsParams p, FogD
     }
 }
 
+// the listed lights that can reach one of the group's rays, a bit each (the first MASKED: the rest always count)
+static const uint MASKED = 256u;
+groupshared uint gs_mask[MASKED / 32u];
+groupshared uint gs_far;
+
+// a sphere around what the light reaches (a spot's cone's): xyz, radius
+float4 light_bounds(Light light)
+{
+    if ((light.flags & TAU_LIGHT_SPOT) == 0u) { return float4(light.position, light.range); }
+    const float c = clamp(-light.spot_offset / light.spot_scale, 0.0f, 1.0f);
+    // through the apex and the base's rim where that is the smaller one, else around the base
+    if (c > 0.70710678f)
+    {
+        const float r = light.range / (2.0f * c);
+        return float4(light.position + light.direction * r, r);
+    }
+    return float4(light.position + light.direction * (light.range * c), light.range * sqrt(1.0f - c * c));
+}
+
+// gs_mask for a group: the sphere against the cone around the group's rays (from the camera, axis, its half
+// angle's cosine and sine), up to the farthest surface
+void mask_lights(FogLightsParams p, uint gi, float3 axis, float c, float s, float far)
+{
+    Light* lights = (Light*)p.lights;
+    uint* list = (uint*)p.list;
+    for (uint i = gi; i < min(p.count, MASKED); i += TAU_FOG_LIGHTS_GROUP * TAU_FOG_LIGHTS_GROUP)
+    {
+        const float4 b = light_bounds(lights[list[i]]);
+        const float3 v = b.xyz - globals.camera_pos.xyz;
+        const float along = dot(v, axis);
+        // the distance to the cone's side (negative inside)
+        const float side = c * sqrt(max(dot(v, v) - along * along, 0.0f)) - s * along;
+        const bool reached = side <= b.w && along >= -b.w && length(v) - b.w <= far;
+        if (reached) { InterlockedOr(gs_mask[i / 32u], 1u << (i % 32u)); }
+    }
+}
+
 // switches: DENSE the scene holds dense volumes: the lights through their grids, the samples through them where the
 // march takes them (else their medium scatters here); REGIONS the view has regions (this frame or last): a texel's
 // ray through its block's region's surfaces, each piece in its world, the transmittance from the virtual grid
 [shader("compute")]
 [numthreads(TAU_FOG_LIGHTS_GROUP, TAU_FOG_LIGHTS_GROUP, 1)]
-void cs_fog_lights<let DENSE : bool, let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
+void cs_fog_lights<let DENSE : bool, let REGIONS : bool>(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID,
+                                                         uint gi: SV_GroupIndex)
 {
-    const FogLightsParams p = params();
-    if (any(tid.xy >= p.size)) { return; }
-    FogData* f = fog_data();
+    const FogLightsParams p = params;
     const uint2 base = tid.xy * p.scale;
     const FogBlock b = fog_block(p.depth, base, p.scale);
+    if (!REGIONS)
+    {
+        if (gi < MASKED / 32u) { gs_mask[gi] = 0u; }
+        if (gi == 0u) { gs_far = 0u; }
+        GroupMemoryBarrierWithGroupSync();
+        InterlockedMax(gs_far, asuint(b.t_end));
+        GroupMemoryBarrierWithGroupSync();
+        // the group's rays: around the middle one, out to the corners'
+        const float2 cell = float(TAU_FOG_LIGHTS_GROUP * p.scale) * globals.inv_render_size;
+        const float3 axis = normalize(froxel_world((float2(gid.xy) + 0.5f) * cell, 1.0f) - globals.camera_pos.xyz);
+        float c = 1.0f;
+        for (uint k = 0u; k < 4u; ++k)
+        {
+            const float2 corner = float2(gid.xy + uint2(k & 1u, k >> 1u)) * cell;
+            c = min(c, dot(axis, normalize(froxel_world(corner, 1.0f) - globals.camera_pos.xyz)));
+        }
+        mask_lights(p, gi, axis, c, sqrt(max(1.0f - c * c, 0.0f)), asfloat(gs_far));
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (any(tid.xy >= p.size)) { return; }
+    FogData* f = fog_data();
     const LightMedium lm = light_medium();
     const float jitter = screen_noise(tid.xy, NOISE_FOG_LIGHTS).x;
     const bool march = DENSE && (f.flags & TAU_FOG_DENSE_MARCH) != 0u;
@@ -269,10 +325,18 @@ void cs_fog_lights<let DENSE : bool, let REGIONS : bool>(uint3 tid: SV_DispatchT
     }
     else
     {
-        for (uint i = 0u; i < p.count; ++i)
+        for (uint word = 0u; 32u * word < p.count; ++word)
         {
-            light_scatter<DENSE, false>(p, f, f, lm, b, i, i, globals.camera_pos.xyz, b.d, 0.0f, b.t_end, 0.0f, jitter,
-                                        march, S, mom);
+            // past the mask every light
+            uint bits = word < MASKED / 32u ? gs_mask[word] : ~0u;
+            while (bits != 0u)
+            {
+                const uint i = 32u * word + firstbitlow(bits);
+                bits &= bits - 1u;
+                if (i >= p.count) { break; }
+                light_scatter<DENSE, false>(p, f, f, lm, b, i, i, globals.camera_pos.xyz, b.d, 0.0f, b.t_end, 0.0f,
+                                            jitter, march, S, mom);
+            }
         }
     }
     S *= globals.exposure;
@@ -298,7 +362,7 @@ void cs_fog_lights<let DENSE : bool, let REGIONS : bool>(uint3 tid: SV_DispatchT
 [numthreads(TAU_FOG_LIGHTS_GROUP, TAU_FOG_LIGHTS_GROUP, 1)]
 void cs_fog_lights_history<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
 {
-    const FogLightsParams p = params();
+    const FogLightsParams p = params;
     if (any(tid.xy >= p.size)) { return; }
     const uint2 base = tid.xy * p.scale;
     const FogBlock b = fog_block(p.depth, base, p.scale);

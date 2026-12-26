@@ -103,10 +103,6 @@
                     "ty": 1,
                     "v": 48
                 },
-                "near_taps": {
-                    "ty": 1,
-                    "v": 4
-                },
                 "per_pixel_samples": {
                     "ty": 1,
                     "v": 4

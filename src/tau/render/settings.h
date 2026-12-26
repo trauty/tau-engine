@@ -122,13 +122,12 @@ namespace tau::renderer
     {
         bool enabled = true;
         u32 columns = 160;
-        u32 slices = 128;
+        u32 slices = 64;
         f32 distance_scale = 1.0f;
         f32 history = 0.15f;
         bool beyond = true;
         bool light_transmittance = true;
         bool smooth = true;
-        u32 near_taps = 8;
         volumetric_pixel_e per_pixel = volumetric_pixel_e::OPTED_IN;
         u32 per_pixel_samples = 8;
         u32 per_pixel_scale = 2;

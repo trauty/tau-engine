@@ -2,13 +2,13 @@
 // depth. The medium and the lookups are tau_fog.slang. The _dense kernels: the scene holds dense volumes (the light
 // pass takes them only without the march, the lights reach through their grids)
 // 1. cs_froxel_gi: the GI as 2-band radiance SH on a FROXEL_GI_DIV coarser grid from the irradiance towards the six
-//    axes per cell, one walk over the probes (E(+a) + E(-a) gives L0, E(+a) - E(-a) the L1 component), and the
-//    medium's isotropic source function there (what the GI's rays through the fog read)
+//    axes per cell, one walk over the probes, and the medium's isotropic source function there (what the GI's rays
+//    through the fog read)
 // 2. cs_froxel_light: each froxel at a jittered point (a new offset every frame): the medium and the light it scatters
 //    towards the camera (the directional light through its cascades and the medium, the grid's lights through their
 //    faces, the GI), each with the Henyey-Greenstein phase, plus emission; blended into last frame's value at the same
-//    world point, so the jitter converges without TAA. cs_froxel_light_near: a light beside the cell taken at taps
-//    along its depth; the _medium kernels: the local lights through the medium (some light reaches into it)
+//    world point, so the jitter converges without TAA (a light beside the cell: at a point of its own
+//    along its depth); the _medium kernels: the local lights through the medium (some light reaches into it)
 // 3. cs_froxel_integrate: front to back per column, energy-conserving (Hillaire 2015): texel k = (in-scattered
 //    radiance, transmittance) from the camera to slice boundary k + 1
 // radiances x the view's exposure
@@ -27,7 +27,6 @@ import tau_lights;
 import tau_noise;
 import tau_probes;
 import tau_regions;
-import tau_sampling;
 import tau_shadow;
 import tau_sh;
 import tau_sky;
@@ -35,6 +34,11 @@ import tau_view;
 import tau_world_grid;
 
 #include "tau/rhi/shader_shared.h"
+
+TAU_PARAMS(FroxelParams, params);
+
+// the points of the first slice the directional light is taken at
+static const uint FIRST_TAPS = 8u;
 
 // the directional light's illuminance scattered in the medium at pos (raw) through m's cascades, 0 off; DENSE: through
 // the dense volumes too
@@ -47,62 +51,81 @@ float3 dir_light_in_medium<let DENSE : bool>(FogData* f, FroxelParams p, DirLigh
     }
     const float vis = dir_light_visibility_volume(m, pos);
     if (vis <= 0.0f) { return 0.0f; }
-    const float t = DENSE ? fog_dir_light_transmittance_dense(pos) : fog_dir_light_transmittance(pos);
+    const float t = dir_light_medium_t<DENSE>(pos);
     return globals.dir_light_illuminance.xyz * (vis * t * f.dir_light_volumetric);
 }
 
+// a light's illuminance at the point at of the medium (raw) x the phase towards wo, its shadow, the medium between and
+// scale
+float3 light_in_medium<let MEDIUM : int>(LightMedium lm, Light light, uint id, float3 at, float3 wo, float g,
+                                         float scale)
+{
+    float3 l;
+    float dist;
+    const float3 li = local_light_incident_medium(light, at, l, dist);
+    const float w = (any(wo != 0.0f) ? hg_phase(dot(-l, wo), g) : 1.0f) * scale;
+    if (all(li <= 0.0f) || w <= 0.0f) { return 0.0f; }
+    const float vis = local_light_visibility_volume(light, at);
+    if (vis <= 0.0f) { return 0.0f; }
+    return li * (w * vis * (MEDIUM != 0 ? medium_t<MEDIUM>(lm, at, light, id) : 1.0f));
+}
+
+// the point of the segment a + dir s, s in [0, len], a light beside it is taken at: drawn by u where the segment passes
+// it (equiangular, Kulla & Fajardo 2012); a point drawn evenly misses the peak by the light, its tip flickers. weight:
+// 1 over its density
+float3 point_beside(float3 light, float3 a, float3 dir, float len, float u, out float weight)
+{
+    const float tc = dot(light - a, dir);
+    const float h = max(length(light - (a + dir * tc)), 0.02f);
+    const float th = atan2(-tc, h);
+    const float span = atan2(len - tc, h) - th;
+    const float x = h * tan(th + span * u);
+    weight = span * (h * h + x * x) / (h * len);
+    return a + dir * clamp(tc + x, 0.0f, len);
+}
+
 // the local lights' illuminance scattered in the medium at pos (raw) x the phase towards wo (wo 0: isotropic, 1 /
-// 4 pi left to the caller), each through its atlas face and the medium, x its volumetric multiplier; a light beside
-// the cell's depth seg_a -> seg_b (pos on it) taken over it at taps points (1: at pos alone); skip_pixel: without the
-// lights scattering per pixel (fog_lights.slang). MEDIUM = 0: no light reaches into the medium, its transmittance
-// compiled out, 2: the dense volumes too
-float3 local_in_medium<let NEAR : bool, let MEDIUM : int>(LightRefs r, float3 pos, float3 seg_a, float3 seg_b,
-                                                          uint taps, float3 wo, float g, bool skip_pixel)
+// 4 pi left to the caller), each through its atlas face and the medium, x its volumetric multiplier; TAPS: at so many
+// points of the cell's depth seg_a -> seg_b (pos on it, 1: there), a light beside it at points of its own (0: all at
+// pos); skip_pixel: without the lights scattering per pixel (fog_lights.slang). MEDIUM = 0: no light reaches into the
+// medium, its transmittance compiled out, 2: the dense volumes too
+float3 local_in_medium<let TAPS : int, let MEDIUM : int>(LightRefs r, float3 pos, float3 seg_a, float3 seg_b,
+                                                         float3 wo, float g, bool skip_pixel)
 {
     if (r.count == 0u) { return 0.0f; }
     Light* lights = (Light*)r.lights;
     LightShape* shapes = (LightShape*)r.shapes;
     const LightCell lc = light_cell_all_kinds(r, pos);
-    const bool phase = any(wo != 0.0f);
     LightMedium lm = no_light_medium();
     if (MEDIUM != 0) { lm = light_medium(); }
-    // a light beside the cell's depth: its cone and falloff taken at taps along it from pos (one jittered point misses
-    // the peak by the light: its tip flickered and averaged ~30 % dark); the shadow at pos
-    const float len = length(seg_b - seg_a);
+    const float len = max(length(seg_b - seg_a), 1e-6f);
+    const float3 dir = (seg_b - seg_a) / len;
     const float3 mid = 0.5f * (seg_a + seg_b);
-    const float t0 = len > 0.0f ? dot(pos - seg_a, seg_b - seg_a) / (len * len) : 0.0f;
+    const float t0 = dot(pos - seg_a, dir) / len;
     float3 sum = 0.0f;
     for (uint k = 0; k < lc.listed; ++k)
     {
         const uint id = lc.id(k);
         const Light light = lights[id];
         if (skip_pixel && (light.flags & TAU_LIGHT_VOLUMETRIC_PIXEL) != 0u) { continue; }
-        float3 l;
-        float dist;
-        float3 li;
-        if (NEAR && taps > 1u && len > 0.0f && distance(light.position, mid) < 2.0f * len)
+        const float volumetric = shapes[id].volumetric;
+        const bool beside = distance(light.position, mid) < 2.0f * len;
+        if (TAPS > 1)
         {
-            li = 0.0f;
-            for (uint t = 0; t < taps; ++t)
+            for (uint i = 0u; i < uint(TAPS); ++i)
             {
-                float3 lt;
-                float dt;
-                li += local_light_incident_medium(light, lerp(seg_a, seg_b, frac(t0 + float(t) / float(taps))), lt, dt);
+                const float u = frac(t0 + float(i) / float(TAPS));
+                float weight = 1.0f;
+                float3 at = seg_a + dir * (len * u);
+                if (beside) { at = point_beside(light.position, seg_a, dir, len, u, weight); }
+                sum += light_in_medium<MEDIUM>(lm, light, id, at, wo, g, volumetric * weight / float(TAPS));
             }
-            li /= float(taps);
-            l = normalize(light.position - pos);
+            continue;
         }
-        else
-        {
-            li = local_light_incident_medium(light, pos, l, dist);
-        }
-        if (all(li <= 0.0f)) { continue; }
-        const float w = (phase ? hg_phase(dot(-l, wo), g) : 1.0f) * shapes[id].volumetric;
-        if (w <= 0.0f) { continue; }
-        const float vis = local_light_visibility_volume(light, pos);
-        if (vis <= 0.0f) { continue; }
-        // the medium between the light and pos dims it too
-        sum += li * (w * vis * (MEDIUM != 0 ? medium_t<MEDIUM>(lm, pos, light, id) : 1.0f));
+        float weight = 1.0f;
+        float3 at = pos;
+        if (TAPS == 1 && beside) { at = point_beside(light.position, seg_a, dir, len, t0, weight); }
+        sum += light_in_medium<MEDIUM>(lm, light, id, at, wo, g, volumetric * weight);
     }
     return sum;
 }
@@ -151,24 +174,86 @@ bool before_chain(RegionChain c, float2 uv0, float2 uv1, float d)
     return true;
 }
 
+// how far the pixels see (view depth, the sky: far) at every half of the group's columns and half a column around them
+static const uint SHOWN_SIDE = 2u * TAU_FROXEL_GROUP + 2u;
+groupshared float gs_reach[SHOWN_SIDE * SHOWN_SIDE];
+
+// a group's thread's share of gs_reach
+void load_reach(uint depth, uint2 group, uint thread, float2 columns)
+{
+    Texture2D tex = getTexture(depth);
+    const float2 size = float2(globals.render_size);
+    for (uint i = thread; i < SHOWN_SIDE * SHOWN_SIDE; i += TAU_FROXEL_GROUP * TAU_FROXEL_GROUP)
+    {
+        const float2 k = float2(i % SHOWN_SIDE, i / SHOWN_SIDE);
+        const float2 at = saturate((float2(group * TAU_FROXEL_GROUP) + 0.5f * k - 0.25f) / columns);
+        const float d = tex.Load(int3(int2(min(at * size, size - 1.0f)), 0)).r;
+        gs_reach[i] = d > 0.0f ? view_depth(d) : 1e9f;
+    }
+}
+
+// where a cell at screen uv, view depth z takes its light (cell: a column's size in uv): behind a floor or a wall the
+// light is another room's, and the cells there are read only by the blend of what is in front. The mean point the
+// pixels around see at z, or their last before a surface where that is nearer; the farthest of them in far
+float3 shown_point(uint2 column, float2 uv, float2 cell, float z, out float far)
+{
+    const uint2 k0 = column % TAU_FROXEL_GROUP * 2u;
+    float4 sum = 0.0f;
+    far = 0.0f;
+    [ForceUnroll]
+    for (uint i = 0u; i < 16u; ++i)
+    {
+        const uint2 k = uint2(i & 3u, i >> 2u);
+        const float2 at = saturate(uv + (float2(k) - 1.5f) * 0.5f * cell);
+        const float reach = gs_reach[(k0.y + k.y) * SHOWN_SIDE + k0.x + k.x];
+        far = max(far, reach);
+        const float seen = min(0.98f * reach, z);
+        // those that end before z hardly count, but where all do
+        float w = seen / z;
+        w *= w;
+        w *= w;
+        w *= w;
+        w *= w;
+        sum += float4(at, seen, 1.0f) * (w + 1e-20f);
+    }
+    return froxel_world(sum.xy / sum.w, sum.z / sum.w);
+}
+
+// the GI at pos as radiance SH x exposure
+void probes_sh(float3 pos, out float4 sh[3])
+{
+    GiData* gi = gi_data();
+    float3 e_pos[3], e_neg[3];
+    sample_irradiance_point(gi, pos, e_pos, e_neg);
+    sh_from_axes(e_pos, e_neg, globals.exposure / gi_world_exposure(gi), sh);
+}
+
 // switches: MEDIUM some light reaches into the medium, DENSE the scene holds dense volumes, REGIONS the virtual grid
 // (the source's alpha: the region whose world the cell was lit in, 0 the view's own)
 [shader("compute")]
 [numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
-void cs_froxel_gi<let MEDIUM : bool, let DENSE : bool, let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
-{ froxel_gi<MEDIUM ? (DENSE ? 2 : 1) : 0, DENSE, REGIONS>(tid); }
+void cs_froxel_gi<let MEDIUM : bool, let DENSE : bool, let REGIONS : bool>(
+    uint3 tid: SV_DispatchThreadID, uint3 group: SV_GroupID, uint thread: SV_GroupIndex)
+{
+    if (params.depth != TAU_BINDLESS_NONE)
+    {
+        load_reach(params.depth, group.xy, thread, float2(froxel_gi_dims(fog_data()).xy));
+        GroupMemoryBarrierWithGroupSync();
+    }
+    froxel_gi<MEDIUM ? (DENSE ? 2 : 1) : 0, DENSE, REGIONS>(tid);
+}
 
 void froxel_gi<let MEDIUM : int, let DENSE : bool, let REGIONS : bool>(uint3 tid)
 {
-    const FroxelParams p = getBufferAs<FroxelParams>(pc.object_buffer)[0];
+    const FroxelParams p = params;
     FogData* f = fog_data();
-    const uint3 dim = (f.dims + TAU_FROXEL_GI_DIV - 1u) / TAU_FROXEL_GI_DIV;
+    const uint3 dim = froxel_gi_dims(f);
     if (any(tid >= dim)) { return; }
     const float3 c = (float3(tid) + 0.5f) / float3(dim);
-    float3 pos = froxel_world(c.xy, froxel_depth(f, c.z * float(f.dims.z)));
-    // the camera in pos's world, that world's region
-    float3 cam = 0.0f;
-    uint world = 0u;
+    const float slice = c.z * float(f.dims.z);
+    const float cell_depth = froxel_depth(f, slice);
+    float3 pos = froxel_world(c.xy, cell_depth);
+    RegionChain chain;
     if (REGIONS)
     {
         const uint region = coarse_region(region_params().columns, tid.xy, f.dims.xy);
@@ -178,7 +263,7 @@ void froxel_gi<let MEDIUM : int, let DENSE : bool, let REGIONS : bool>(uint3 tid
             getStorageImage3D(p.source_out)[tid] = 0.0f;
             return;
         }
-        const RegionChain chain = region_chain(region);
+        chain = region_chain(region);
         if (before_chain(chain, float2(tid.xy) / float3(dim).xy, float2(tid.xy + 1u) / float3(dim).xy,
                          froxel_depth(f, (float(tid.z) + 1.0f) * float(TAU_FROXEL_GI_DIV))))
         {
@@ -189,31 +274,27 @@ void froxel_gi<let MEDIUM : int, let DENSE : bool, let REGIONS : bool>(uint3 tid
             getStorageImage3D(p.source_out)[tid] = 0.0f;
             return;
         }
+    }
+    float3 at = pos;
+    if (globals.gi != 0u && p.depth != TAU_BINDLESS_NONE)
+    {
+        float far;
+        at = shown_point(tid.xy, c.xy, 1.0f / float2(dim.xy), cell_depth, far);
+        // nothing in view reads it: all ends before the next cell towards the camera
+        if (far < froxel_depth(f, max(slice - float(TAU_FROXEL_GI_DIV), 0.0f))) { at = pos; }
+    }
+    // the region whose world pos lies in
+    uint world = 0u;
+    if (REGIONS)
+    {
         const RegionFrame w = chain_frame(chain, chain.level_at(pos));
+        at = chain_frame(chain, chain.level_at(at)).point(at);
         pos = w.point(pos);
-        cam = w.point(globals.camera_pos.xyz);
         world = w.region;
     }
     float4 sh[3] = { float4(0.0f), float4(0.0f), float4(0.0f) };
-    if (globals.gi != 0u)
-    {
-        GiData* gi = gi_data();
-        const float to_view = globals.exposure / gi_world_exposure(gi);
-        const float3 vc = normalize((REGIONS ? cam : globals.camera_pos.xyz) - pos);
-        // E / pi
-        float3 e_pos[3], e_neg[3];
-        sample_irradiance_axes(gi, pos, vc, e_pos, e_neg);
-        for (uint a = 0; a < 3; ++a)
-        {
-            const float3 ep = e_pos[a] * to_view;
-            const float3 en = e_neg[a] * to_view;
-            for (uint ch = 0; ch < 3; ++ch)
-            {
-                sh[ch].x += (ep[ch] + en[ch]) / (2.0f * SH_Y0) / 3.0f;
-                sh[ch][1 + a] = 0.75f * (ep[ch] - en[ch]) / SH_Y1;
-            }
-        }
-    }
+    const FogMedium m = DENSE ? fog_medium(f, pos) : fog_medium_analytic(f, pos);
+    if (globals.gi != 0u) { probes_sh(at, sh); }
     else
     {
         // the GI-off ambient: the sky's mean radiance x ambient_scale
@@ -221,47 +302,44 @@ void froxel_gi<let MEDIUM : int, let DENSE : bool, let REGIONS : bool>(uint3 tid
                                    sky_irradiance_over_pi(float3(0.0f, -1.0f, 0.0f)));
         for (uint ch = 0; ch < 3; ++ch) { sh[ch].x = sky[ch] * globals.ambient_scale * globals.exposure / SH_Y0; }
     }
+    // the light in the cell itself, for the source: the GI's rays read it where the camera does not see too
+    float4 own[3] = sh;
+    if (globals.gi != 0u && m.sigma_t > 1e-6f && length(at - pos) > 0.03f * cell_depth) { probes_sh(pos, own); }
     for (uint ch = 0; ch < 3; ++ch) { getStorageImage3D(p.sh_out[ch])[tid] = sh[ch]; }
 
     // the source function here: albedo x (the local lights / 4 pi + the GI's mean radiance) + emission / sigma_t; the
     // directional light is each ray's own (tau_lighting's fog_dir_source)
-    const FogMedium m = DENSE ? fog_medium(f, pos) : fog_medium_analytic(f, pos);
     float3 J = 0.0f;
     if (m.sigma_t > 1e-6f)
     {
         float3 E = 0.0f;
         if ((p.flags & TAU_FROXEL_LOCAL) != 0u)
         {
-            E += local_in_medium<false, MEDIUM>(REGIONS ? region_lights(p.lights, world) : p.lights, pos, pos, pos, 1u,
-                                                float3(0.0f), 0.0f, false);
+            E = local_in_medium<0, MEDIUM>(REGIONS ? region_lights(p.lights, world) : p.lights, pos, pos, pos,
+                                               float3(0.0f), 0.0f, false);
         }
-        const float3 mean = max(float3(sh[0].x, sh[1].x, sh[2].x) * SH_Y0, 0.0f);
+        const float3 mean = max(float3(own[0].x, own[1].x, own[2].x) * SH_Y0, 0.0f);
         J = (m.sigma_s * (E * globals.exposure / (4.0f * PI) + mean) + m.emission * globals.exposure) / m.sigma_t;
     }
-    getStorageImage3D(p.source_out) [tid] = float4(J, REGIONS ? float(world) : 1.0f);
+    // without medium here: no source a tap may count (REGIONS: no region's id)
+    const float holds = REGIONS ? float(world) : 1.0f;
+    getStorageImage3D(p.source_out) [tid] = float4(J, m.sigma_t > 1e-6f ? holds : (REGIONS ? 255.0f : 0.0f));
 }
 
-// the virtual grid's GI SH at grid coordinate c (the light pass's own cell, not a world point's projection)
-void virtual_gi_sh(FroxelRegionParams* rp, FogData* f, float3 c, out float4 r, out float4 g, out float4 b)
-{
-    const float3 dim = float3((f.dims + TAU_FROXEL_GI_DIV - 1u) / TAU_FROXEL_GI_DIV);
-    c = clamp(c, 0.5f / dim, 1.0f - 0.5f / dim);
-    const SamplerState s = getSampler(SAMPLER_LINEAR_CLAMP);
-    r = getTexture3D(rp.sh[0]).SampleLevel(s, c, 0.0f);
-    g = getTexture3D(rp.sh[1]).SampleLevel(s, c, 0.0f);
-    b = getTexture3D(rp.sh[2]).SampleLevel(s, c, 0.0f);
-}
-
-// switches: NEAR the near taps, MEDIUM and DENSE cs_froxel_gi's, REGIONS the virtual grid
+// switches: MEDIUM and DENSE cs_froxel_gi's, REGIONS the virtual grid, FIRST the first slice alone, back to the camera:
+// a light right there fills the whole view with its glow, a shadow's edge along the view lights the slice wholly or not
+// at all, so both are taken at more points (a kernel of its own: the loop over them costs the others a third). Without
+// it the slices after
 [shader("compute")]
 [numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
-void cs_froxel_light<let NEAR : bool, let MEDIUM : bool, let DENSE : bool, let REGIONS : bool>(
+void cs_froxel_light<let MEDIUM : bool, let DENSE : bool, let REGIONS : bool, let FIRST : bool>(
     uint3 tid: SV_DispatchThreadID)
-{ froxel_light<NEAR, MEDIUM ? (DENSE ? 2 : 1) : 0, DENSE, REGIONS>(tid); }
+{ froxel_light<MEDIUM ? (DENSE ? 2 : 1) : 0, DENSE, REGIONS, FIRST>(tid); }
 
-void froxel_light<let NEAR : bool, let MEDIUM : int, let DENSE : bool, let REGIONS : bool>(uint3 tid)
+void froxel_light<let MEDIUM : int, let DENSE : bool, let REGIONS : bool, let FIRST : bool>(uint3 tid)
 {
-    const FroxelParams p = getBufferAs<FroxelParams>(pc.object_buffer)[0];
+    if (FIRST != (tid.z == 0u)) { return; }
+    const FroxelParams p = params;
     FogData* f = fog_data();
     if (any(tid >= f.dims)) { return; }
     const float3 dim = float3(f.dims);
@@ -284,13 +362,12 @@ void froxel_light<let NEAR : bool, let MEDIUM : int, let DENSE : bool, let REGIO
         }
     }
     // a fresh jitter every frame (R3 over the frame, offset per froxel), resolved by the history below
-    const float3 j = frame_r3(uint3(pcg_hash(tid.x + pcg_hash(tid.y + pcg_hash(tid.z))), pcg_hash(tid.y * 7u + tid.z),
-                                    pcg_hash(tid.z * 13u + tid.x)),
-                              NOISE_FROXELS);
+    const float3 j = frame_r3(pcg3d(tid), NOISE_FROXELS);
     const float2 uv = (float2(tid.xy) + j.xy) / dim.xy;
-    float3 pos = froxel_world(uv, froxel_depth(f, float(tid.z) + j.z));
-    float3 seg_a = froxel_world(uv, froxel_depth(f, float(tid.z)));
-    float3 seg_b = froxel_world(uv, froxel_depth(f, float(tid.z) + 1.0f));
+    const float d1 = froxel_depth(f, float(tid.z) + 1.0f);
+    float3 pos = froxel_world(uv, FIRST ? max(j.z, 0.01f) * d1 : froxel_depth(f, float(tid.z) + j.z));
+    float3 seg_a = froxel_world(uv, FIRST ? 0.0f : froxel_depth(f, float(tid.z)));
+    float3 seg_b = froxel_world(uv, d1);
     // the camera in pos's world; the froxel centre in last frame's grid (through last frame's links) and the region
     // its column had then (the chain is done with before the lighting: registers)
     float3 cam = 0.0f;
@@ -317,28 +394,28 @@ void froxel_light<let NEAR : bool, let MEDIUM : int, let DENSE : bool, let REGIO
         // the light leaves towards the camera
         const float3 wo = normalize((REGIONS ? cam : globals.camera_pos.xyz) - pos);
         // in-scattered radiance per unit sigma_s: raw from the lights, x exposure from the GI
-        float3 Ls = dir_light_in_medium<DENSE>(f, p, REGIONS ? region_dir_light_maps(world) : dir_light_maps(), pos) *
-                    hg_phase(dot(-globals.dir_light_direction.xyz, wo), m.g);
+        const DirLightMaps maps = REGIONS ? region_dir_light_maps(world) : dir_light_maps();
+        float3 Ls = 0.0f;
+        for (uint i = 0u; i < (FIRST ? FIRST_TAPS : 1u); ++i)
+        {
+            const float3 at = FIRST ? lerp(seg_a, seg_b, (float(i) + j.z) / float(FIRST_TAPS)) : pos;
+            Ls += dir_light_in_medium<DENSE>(f, p, maps, at);
+        }
+        Ls *= hg_phase(dot(-globals.dir_light_direction.xyz, wo), m.g) / float(FIRST ? FIRST_TAPS : 1u);
         if ((p.flags & (TAU_FROXEL_LOCAL | TAU_FROXEL_SKIP_LOCAL)) == TAU_FROXEL_LOCAL)
         {
-            Ls += local_in_medium<NEAR, MEDIUM>(REGIONS ? region_lights(p.lights, world) : p.lights, pos, seg_a, seg_b,
-                                                p.near_taps, wo, m.g, (p.flags & TAU_FROXEL_SKIP_OPTED) != 0u);
+            const LightRefs lights = REGIONS ? region_lights(p.lights, world) : p.lights;
+            Ls += local_in_medium<FIRST ? 4 : 1, MEDIUM>(lights, pos, seg_a, seg_b, wo, m.g,
+                                                         (p.flags & TAU_FROXEL_SKIP_OPTED) != 0u);
         }
         Ls *= globals.exposure;
         if ((p.flags & TAU_FROXEL_GI) != 0u)
         {
-            float4 r, g, b;
-            if (REGIONS)
-            {
-                virtual_gi_sh(region_params(), f, float3(uv, (float(tid.z) + j.z) / dim.z), r, g, b);
-                Ls += float3(sh_phase_inscatter(r, wo, m.g), sh_phase_inscatter(g, wo, m.g),
-                             sh_phase_inscatter(b, wo, m.g));
-            }
-            else if (froxel_gi_sh(f, pos, r, g, b))
-            {
-                Ls += float3(sh_phase_inscatter(r, wo, m.g), sh_phase_inscatter(g, wo, m.g),
-                             sh_phase_inscatter(b, wo, m.g));
-            }
+            uint ids[3] = f.gi_sh;
+            if (REGIONS) { ids = region_params().sh; }
+            float4 sh[3];
+            froxel_gi_tap(ids, float3(uv, (float(tid.z) + (FIRST ? 0.0f : j.z)) / dim.z), sh);
+            Ls += sh_phase_inscatter(sh, wo, m.g);
         }
         L = m.sigma_s * Ls + m.emission * globals.exposure;
     }
@@ -380,7 +457,7 @@ void froxel_light<let NEAR : bool, let MEDIUM : int, let DENSE : bool, let REGIO
 [numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
 void cs_froxel_integrate<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
 {
-    const FroxelParams p = getBufferAs<FroxelParams>(pc.object_buffer)[0];
+    const FroxelParams p = params;
     FogData* f = fog_data();
     if (any(tid.xy >= f.dims.xy)) { return; }
     if (REGIONS && getStorageImageUint(region_params().columns)[tid.xy] == 0u) { return; }

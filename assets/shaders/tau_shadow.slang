@@ -42,8 +42,6 @@ public DirLightMaps dir_light_maps()
     return m;
 }
 
-public DirLightCascade dir_light_cascade(DirLightMaps m, uint c) { return ((DirLightCascades*)m.cascades()).cascades[c]; }
-
 // a view region pixel's maps (region 0: the view's own pixel): with TAU_DIR_LIGHT_REGION_MAPS its region's own
 // cascades (none: every lookup misses, a ray), else the view's
 public DirLightMaps region_dir_light_maps(uint region)
@@ -87,22 +85,6 @@ float2 receiver_plane_grad(float4x4 m, float3 ng, float max_grad)
     if (abs(det) < 1e-12f) { return 0.0f; }
     const float2 g = float2(c1.z * c2.y - c2.z * c1.y, c1.x * c2.z - c2.x * c1.z) / det;
     return clamp(g, -max_grad, max_grad);
-}
-
-// the first cascade whose drawn rect (inset by border uv) holds pos, -1: none; q: the offset position in its clip space
-public int dir_light_cascade_at(DirLightMaps m, float3 pos, float3 ng, float border, out float4 q)
-{
-    q = 0.0f;
-    if (m.cascades() == 0u) { return -1; }
-    for (uint c = 0; c < TAU_DIR_LIGHT_CASCADES; c++)
-    {
-        const DirLightCascade sc = dir_light_cascade(m, c);
-        q = mul(sc.view_proj, float4(pos + ng * sc.info.x, 1.0f));
-        const float2 uv = q.xy * 0.5f + 0.5f;
-        if (any(uv < sc.rect.xy + border) || any(uv > sc.rect.zw - border) || q.z <= 0.0f || q.z >= 1.0f) { continue; }
-        return int(c);
-    }
-    return -1;
 }
 
 // the first cascade (sc) whose drawn rect (inset by border uv) holds pos, -1: none; q: the offset position in its clip
@@ -534,37 +516,6 @@ public bool local_shadow_map(Light light, float3 pos, float3 ng, out float vis)
         lit += dot(float4(dd >= d_r + dot(grad, o)), 1.0f);
     }
     vis = lit / 32.0f;
-    return true;
-}
-
-// the GI's secondary shading (see dir_light_shadow_coarse): local_shadow_map's normal offset and bias, one 2x2 gather;
-// false when the light has no faces
-public bool local_shadow_coarse(Light light, float3 pos, float3 ng, out float vis)
-{
-    vis = 1.0f;
-    if (light.shadow_tile == TAU_LIGHT_SHADOW_NONE || globals.light_shadow_atlas == TAU_BINDLESS_NONE) { return false; }
-    const float3 d0 = pos - light.position;
-    const uint face = light_face_towards(light, d0);
-    float3 fwd, right, up;
-    light_face_basis(light, face, fwd, right, up);
-    const float s = light_face_scale(light);
-    const float t = float(globals.light_shadow_tile);
-    const float z0 = dot(d0, fwd);
-    if (z0 <= TAU_LIGHT_SHADOW_NEAR) { return true; }
-    const float texel_w = 2.0f * s * z0 / t;
-    const float3 d = d0 + ng * (1.5f * texel_w);
-    const float z = dot(d, fwd);
-    const float2 c = float2(dot(d, right), dot(d, up)) / (z * s);
-    if (any(abs(c) > 1.0f)) { return true; }
-    const uint tiles_x = globals.light_shadow_tiles_x;
-    const uint tile = light.shadow_tile + face;
-    const float2 base =
-        (float2(float(tile % tiles_x), float(tile / tiles_x)) + c * 0.5f + 0.5f) / float(tiles_x);
-    const float z_r = z - 0.5f * texel_w;
-    const float4 dd = getTexture(globals.light_shadow_atlas).GatherRed(getSampler(SAMPLER_LINEAR_CLAMP), base);
-    float lit = 0.0f;
-    for (uint k = 0; k < 4; ++k) { lit += light_linear_depth(dd[k], light.range) >= z_r ? 0.25f : 0.0f; }
-    vis = lit;
     return true;
 }
 

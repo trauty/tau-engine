@@ -596,7 +596,7 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_FOG_SHAPE_BOX 0u
 #define TAU_FOG_SHAPE_ELLIPSOID 1u
 // FogData.flags
-#define TAU_FOG_GRID 1u   // the froxels hold this frame's fog
+#define TAU_FOG_GRID 1u   // the grid is there: the GI and the source, the fog where FogData.integrated is set
 #define TAU_FOG_RAYS 2u   // the GI's rays through it: attenuated, its light added
 #define TAU_FOG_BEYOND 4u // the medium past the grid's far end, analytically
 // source holds last frame's (x prev_exposure) until this frame's froxels write it: what the GI's world passes read
@@ -650,8 +650,6 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_FROXEL_GI_DIV 2u
 // view depth of the first slice boundary, metres
 #define TAU_FROXEL_NEAR 0.5f
-// a GI ray's fog source is read at most this far out
-#define TAU_FOG_SOURCE_MAX 30.0f
 // fog_lights.slang: the group, the equiangular distribution's distance to the light at least (metres; the falloff's
 // own floor)
 #define TAU_FOG_LIGHTS_GROUP 8u

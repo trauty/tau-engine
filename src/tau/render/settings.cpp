@@ -960,11 +960,6 @@ namespace tau::reflection
                 label("Smooth Lookup"),
                 tooltip("The grid read with a cubic B-spline across the screen (no cell edges near lights). Off: one "
                         "linear tap"))
-            .field<&volumetrics_t::near_taps>(
-                label("Near Light Taps"), range(1, 32),
-                tooltip("A light beside a froxel taken at this many points along the cell's depth (a single jittered "
-                        "sample misses the peak by the light: its halo flickers and averages ~30 % dark). 1: the "
-                        "jittered point alone"))
             .field<&volumetrics_t::per_pixel>(
                 label("Per-Pixel Lights"),
                 tooltip("The local lights scattering per pixel: the in-scatter along each pixel's ray through their "

@@ -846,7 +846,7 @@ namespace tau::gpu
         uint64_t volumes;           // FogVolume
         float dir_light_volumetric; // the directional light's scattering x this
         float far;                  // view depth of the grid's last slice boundary
-        uint3 dims;                 // the grid (flags & TAU_FOG_GRID)
+        uint3 dims;                 // the grid's cells (flags & TAU_FOG_GRID)
         float near;
         uint integrated; // sampled ids (3D): (in-scatter x exposure, transmittance) to each slice's far boundary
         uint source;     // the isotropic source function x the exposure it was written at (FROXEL_GI_DIV coarser)
@@ -946,7 +946,7 @@ namespace tau::gpu
         uint steps;         // per ray at most
         float blend;        // into the history (rescaled to this frame's exposure): 1 replaces
         uint2 size;         // texels
-        uint flags;         // TAU_FROXEL_*: what scatters, the lights the per-pixel layer takes
+        uint flags;         // TAU_FROXEL_*: what scatters
         uint raw;           // the march's texels before the history
         uint raw_depth;
         uint _pad;
@@ -963,9 +963,7 @@ namespace tau::gpu
         uint source_out;
         float blend; // into the history (rescaled to this frame's exposure): 1 replaces
         uint flags;  // TAU_FROXEL_*
-        // taps along a cell's depth for a light beside it (its cone, falloff and shadow change inside the cell); 1:
-        // the jittered point alone
-        uint near_taps;
+        uint depth;  // sampled id of the view's depth (the GI pass), 0: none
     };
 
     // fog_lights.slang

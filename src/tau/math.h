@@ -553,6 +553,17 @@ namespace tau
         return {p[0], p[1], p[2], p[3], p[5]};
     }
 
+    // touching the inside of every plane (frustum_planes'): the box lo .. hi by its farthest corner along each normal
+    inline bool box_in_planes(std::span<const vec4> planes, const vec3& lo, const vec3& hi)
+    {
+        for (const vec4& p : planes)
+        {
+            const vec3 far = {p.x >= 0.0f ? hi.x : lo.x, p.y >= 0.0f ? hi.y : lo.y, p.z >= 0.0f ? hi.z : lo.z};
+            if (dot(p.xyz(), far) + p.w < 0.0f) { return false; }
+        }
+        return true;
+    }
+
     inline bool sphere_in_planes(std::span<const vec4> planes, const vec3& c, f32 r)
     {
         for (const vec4& p : planes)

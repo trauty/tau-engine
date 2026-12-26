@@ -1288,6 +1288,7 @@ namespace tau::renderer::frame
         {
             cpu_timers::set(cpu_timers::stage_e::GRAPH_BUILD);
             graph::begin_frame(g_cache);
+            volumetrics::begin_frame();
             trim_after_settings_change();
             world_t& world = *g_worlds[0].world;
             ecs::registry_t& reg = world.registry;

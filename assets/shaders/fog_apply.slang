@@ -12,6 +12,8 @@ import tau_view;
 
 #include "tau/rhi/shader_shared.h"
 
+TAU_PARAMS(FogApplyParams, params);
+
 // fog_beyond along a region pixel's ray, in pieces where it crosses its chain's surfaces, each in the world past them
 float4 fog_beyond_regions<let VOLUMES : bool>(FogData* f, float2 uv, float d, uint region)
 {
@@ -45,7 +47,7 @@ float4 fog_beyond_regions<let VOLUMES : bool>(FogData* f, float2 uv, float d, ui
 [numthreads(8, 8, 1)]
 void cs_fog_apply<let VOLUMES : bool, let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
 {
-    const FogApplyParams p = getBufferAs<FogApplyParams>(pc.object_buffer)[0];
+    const FogApplyParams p = params;
     if (any(tid.xy >= globals.render_size)) { return; }
     FogData* f = fog_data();
     const float4 c = getStorageImage(p.in_color)[tid.xy];

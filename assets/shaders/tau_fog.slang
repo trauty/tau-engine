@@ -487,10 +487,10 @@ public float fog_dir_light_transmittance_dense(float3 p)
 // the segment lies at or above the base throughout
 float height_segment(FogData* f, float y0, float dy, float t)
 {
-    const float k = f.falloff;
-    const float r0 = fog_height_density(f, y0);
-    if (abs(k * dy * t) < 1e-4f) { return r0 * t; }
-    return r0 * (1.0f - exp(-k * dy * t)) / (k * dy);
+    // from its lower end up: from an upper one far above the base it is 0 x infinity
+    const float k = f.falloff * abs(dy);
+    const float r0 = fog_height_density(f, dy < 0.0f ? y0 + dy * t : y0);
+    return k * t < 1e-4f ? r0 * t : r0 * (1.0f - exp(-k * t)) / k;
 }
 
 // the height fog's optical depth along o + s d, s in [0, t], analytic
@@ -506,18 +506,6 @@ public float fog_height_segment_depth(FogData* f, float3 o, float3 d, float t)
     const float sc = (b - y0) / d.y;
     return y0 < b ? f.density * sc + height_segment(f, b, d.y, t - sc)
                   : height_segment(f, y0, d.y, sc) + f.density * (t - sc);
-}
-
-// the medium's optical depth along o + s d, s in [0, t]: the height fog analytically, each volume by its chord
-public float fog_optical_depth(FogData* f, float3 o, float3 d, float t)
-{
-    float tau = fog_height_segment_depth(f, o, d, t);
-    for (uint i = 0; i < f.volume_count; ++i) { tau += fog_volume_optical_depth(fog_volume(f, i), o, d, 0.0f, t); }
-    for (uint i = 0; i < f.dense_count; ++i)
-    {
-        tau += fog_dense_optical_depth(fog_dense(f, i), o, d, 0.0f, t, TAU_FOG_CHORD_STEPS);
-    }
-    return tau;
 }
 
 // the share of light an optical depth takes, 1 - exp(-tau)
@@ -877,7 +865,7 @@ bool froxel_coord(FogData* f, float4x4 view_proj, float3 q, out float3 c)
     return all(c >= 0.0f) && all(c <= 1.0f);
 }
 
-uint3 froxel_gi_dims(FogData* f) { return (f.dims + TAU_FROXEL_GI_DIV - 1u) / TAU_FROXEL_GI_DIV; }
+public uint3 froxel_gi_dims(FogData* f) { return (f.dims + TAU_FROXEL_GI_DIV - 1u) / TAU_FROXEL_GI_DIV; }
 
 // cubic B-spline across the screen (the cells' edges hidden), 4 linear taps; linear in depth
 float4 froxel_smooth(Texture3D tex, SamplerState smp, float3 dim, float2 uv, float z)
@@ -904,7 +892,7 @@ float4 froxel_smooth(Texture3D tex, SamplerState smp, float3 dim, float2 uv, flo
 public float4 froxel_fog(FogData* f, float2 uv, float d)
 {
     if (f == nullptr) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
-    if ((f.flags & TAU_FOG_GRID) == 0u) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
+    if (f.integrated == TAU_BINDLESS_NONE) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
     const float s = d <= 0.0f ? float(f.dims.z) : froxel_slice(f, d);
     const float3 dim = float3(f.dims);
     // texel k holds the integral up to boundary k + 1; clamped half a texel in
@@ -928,7 +916,7 @@ public float4 froxel_fog(FogData* f, float2 uv, float d)
 // grid's far end left out); 1 without the grid
 public float froxel_transmittance(FogData* f, float2 uv, float d)
 {
-    if ((f.flags & TAU_FOG_GRID) == 0u) { return 1.0f; }
+    if (f.integrated == TAU_BINDLESS_NONE) { return 1.0f; }
     const float s = froxel_slice(f, d);
     const float3 dim = float3(f.dims);
     const float3 c = clamp(float3(uv, (s - 0.5f) / dim.z), 0.5f / dim, 1.0f - 0.5f / dim);
@@ -940,7 +928,7 @@ public float froxel_transmittance(FogData* f, float2 uv, float d)
 // (froxel_fog without the smooth lookup: the march's many reads); (0, 0, 0, 1) without the grid
 public float4 froxel_fog_tap(FogData* f, float2 uv, float d)
 {
-    if ((f.flags & TAU_FOG_GRID) == 0u) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
+    if (f.integrated == TAU_BINDLESS_NONE) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
     const float s = froxel_slice(f, d);
     const float3 dim = float3(f.dims);
     const float3 c = clamp(float3(uv, (s - 0.5f) / dim.z), 0.5f / dim, 1.0f - 0.5f / dim);
@@ -1027,6 +1015,85 @@ public void fog_block_bounds(uint raw, uint2 px, uint2 size, out float4 mn, out 
         }
     }
 }
+
+// the dense march takes one texel of every 2x2 (a quad) each frame, all four in turn: quad q's this frame
+public uint2 fog_quad_texel(uint2 q, uint2 size)
+{
+    static const uint2 TURN[4] = { uint2(0, 0), uint2(1, 1), uint2(1, 0), uint2(0, 1) };
+    return min(q * 2u + TURN[globals.noise_frame % 4u], size - 1u);
+}
+
+// what this frame's marched texels tell about one texel (fog_quad)
+public struct FogQuad
+{
+    public float4 value;
+    public float2 depth;  // the mean view depth and its spread, 0, 0: none
+    public float4 mn, mx; // the 3x3 marched texels' bounds: what its history is clamped to
+    public float weight;  // 1: marched itself, less between marched texels, 0: none of them on its surface
+};
+
+// texel px of the march (size texels, its block's surface at view depth guide, of region) from the marched texels
+// around it (storage ids: raw the value, raw_depth its depth moments, the block's guide and region): a tent over those
+// on its surface; without one the texel nearest to it in depth
+public FogQuad fog_quad<let REGIONS : bool>(uint raw, uint raw_depth, uint2 px, uint2 size, float guide, uint region)
+{
+    RWTexture2D<float4> values = getStorageImage(raw);
+    RWTexture2D<float4> depths = getStorageImage(raw_depth);
+    const int2 last = int2((size + 1u) / 2u) - 1;
+    const int2 q0 = int2(px / 2u);
+    float4 sum = 0.0f;
+    float2 dsum = 0.0f;
+    float dw = 0.0f;
+    float near = 1e30f;
+    float4 near_value = 0.0f;
+    float2 near_depth = 0.0f;
+    FogQuad r;
+    r.weight = 0.0f;
+    r.mn = 1e30f;
+    r.mx = -1e30f;
+    float top = 0.0f;
+    for (int y = -1; y <= 1; ++y)
+    {
+        for (int x = -1; x <= 1; ++x)
+        {
+            const int2 q = q0 + int2(x, y);
+            if (any(q < 0) || any(q > last)) { continue; }
+            const float4 v = values[q];
+            const float4 d = depths[q];
+            r.mn = min(r.mn, v);
+            r.mx = max(r.mx, v);
+            const bool other = (REGIONS && uint(d.a) != region) || fog_block_other(guide, d.b);
+            const float2 off = abs(float2(int2(fog_quad_texel(uint2(q), size)) - int2(px)));
+            const float w = max(1.0f - 0.5f * off.x, 0.0f) * max(1.0f - 0.5f * off.y, 0.0f);
+            if (!other && w > 0.0f)
+            {
+                sum += v * w;
+                r.weight += w;
+                top = max(top, w);
+                // the depth moments by the extinction each brings
+                const float m = w * (1.0f - v.a) * float(d.x > 0.0f);
+                dsum += d.xy * m;
+                dw += m;
+            }
+            // another region's only where nothing else is
+            const float far = REGIONS && uint(d.a) != region ? 1e20f : 0.0f;
+            const float gap = abs(d.b - guide) + dot(off, off) * 1e-4f + far;
+            if (gap < near)
+            {
+                near = gap;
+                near_value = v;
+                near_depth = d.xy;
+            }
+        }
+    }
+    r.value = r.weight > 0.0f ? sum / r.weight : near_value;
+    r.depth = dw > 0.0f ? dsum / dw : (r.weight > 0.0f ? float2(0.0f) : near_depth);
+    r.weight = top;
+    return r;
+}
+
+// a texel's step towards this frame's by how it is known (weight): a texel of the four moves blend a frame on average
+public float fog_quad_blend(float blend, float weight) { return min(blend * weight / 0.5625f, 1.0f); }
 
 // the region of the block from full-res pixel base on: its nearest pixel's (the guide's; the first pixel's where all
 // show the sky)
@@ -1284,37 +1351,65 @@ public bool froxel_gi_sh(FogData* f, float3 pos, out float4 r, out float4 g, out
     return true;
 }
 
-// froxel_gi_sh at screen uv and view depth d (the virtual grid's: a region's world point does not project into it)
-public bool froxel_gi_sh_view(FogData* f, float2 uv, float d, out float4 r, out float4 g, out float4 b)
+// the GI as radiance SH x exposure per channel (L0, L1 xyz) at grid coordinate c (froxel_coord's) of the images ids
+// (FogData.gi_sh's)
+public void froxel_gi_tap(uint ids[3], float3 c, out float4 sh[3])
 {
-    r = g = b = 0.0f;
+    [ForceUnroll]
+    for (uint k = 0; k < 3; ++k)
+    {
+        sh[k] = getTexture3D(ids[k]).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), c, 0.0f);
+    }
+}
+
+// froxel_gi_tap at a surface's world point, false outside the grid. A cubic B-spline over four layers: a line between
+// two is sharp on a layer and blurred between them, a pulse of light over a pane the camera goes to or from
+public bool froxel_gi_sh(FogData* f, float3 pos, out float4 sh[3])
+{
+    [ForceUnroll]
+    for (uint k = 0; k < 3; ++k) { sh[k] = 0.0f; }
     if (f == nullptr) { return false; }
-    if ((f.flags & TAU_FOG_GRID) == 0u) { return false; }
-    const float3 dim = float3(froxel_gi_dims(f));
-    const float3 c = clamp(float3(uv, froxel_slice(f, d) / float(f.dims.z)), 0.5f / dim, 1.0f - 0.5f / dim);
-    const SamplerState s = getSampler(SAMPLER_LINEAR_CLAMP);
-    r = getTexture3D(f.gi_sh[0]).SampleLevel(s, c, 0.0f);
-    g = getTexture3D(f.gi_sh[1]).SampleLevel(s, c, 0.0f);
-    b = getTexture3D(f.gi_sh[2]).SampleLevel(s, c, 0.0f);
+    float3 c;
+    if ((f.flags & TAU_FOG_GRID) == 0u || !froxel_coord(f, globals.view_proj, pos, c)) { return false; }
+    // two linear taps, each of two layers at their share
+    const float layers = float(froxel_gi_dims(f).z);
+    const float z = c.z * layers - 0.5f;
+    const float t = frac(z);
+    const float s = 1.0f - t;
+    const float w0 = s * s * s / 6.0f;
+    const float w3 = t * t * t / 6.0f;
+    const float w1 = 2.0f / 3.0f - 0.5f * t * t * (2.0f - t);
+    const float before = w0 + w1;
+    const float after = 1.0f - before;
+    float4 far[3];
+    froxel_gi_tap(f.gi_sh, float3(c.xy, (floor(z) - 0.5f + w1 / before) / layers), sh);
+    froxel_gi_tap(f.gi_sh, float3(c.xy, (floor(z) + 1.5f + w3 / after) / layers), far);
+    [ForceUnroll]
+    for (uint k = 0; k < 3; ++k) { sh[k] = sh[k] * before + far[k] * after; }
     return true;
 }
 
 // the GI in-scattered towards wo (unit, the direction the light leaves in) by a Henyey-Greenstein medium from radiance
 // SH: the phase's zonal bands are 1 and g, its mean incoming direction -g wo
-public float sh_phase_inscatter(float4 c, float3 wo, float g)
-{ return max(SH_Y0 * c.x - g * SH_Y1 * dot(c.yzw, wo), 0.0f); }
-
-// the source grid at grid coordinate c (froxel_coord's)
-float3 froxel_source_tap(FogData* f, float3 c)
+public float3 sh_phase_inscatter(float4 sh[3], float3 wo, float g)
 {
-    const float3 dim = float3(froxel_gi_dims(f));
-    return getTexture3D(f.source)
-        .SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), clamp(c, 0.5f / dim, 1.0f - 0.5f / dim), 0.0f)
-        .rgb;
+    const float3 l0 = float3(sh[0].x, sh[1].x, sh[2].x);
+    const float3 l1 = float3(dot(sh[0].yzw, wo), dot(sh[1].yzw, wo), dot(sh[2].yzw, wo));
+    return max(SH_Y0 * l0 - g * SH_Y1 * l1, 0.0f);
 }
 
-// the medium's isotropic source function at a world point x the exposure it was written at, false outside the grid:
-// the GI's world passes (before this frame's froxels) read last frame's, at globals.prev_exposure in last frame's grid
+// the source grid at grid coordinate c (froxel_coord's), from the cells holding medium (alpha 1, the others 0) alone;
+// false: none
+bool froxel_source_tap(FogData* f, float3 c, out float3 J)
+{
+    const float4 v = getTexture3D(f.source).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), c, 0.0f);
+    J = v.rgb / max(v.a, 1e-2f);
+    return v.a >= 1e-2f;
+}
+
+// the medium's isotropic source function (the local lights, the GI, emission; the directional light: tau_lighting's
+// fog_dir_source) at a world point x the exposure it was written at, false outside the grid or its medium: the GI's
+// world passes (before this frame's froxels) read last frame's, at globals.prev_exposure in last frame's grid
 // (TAU_FOG_SOURCE_PREV)
 public bool froxel_source(FogData* f, float3 q, out float3 J)
 {
@@ -1323,8 +1418,7 @@ public bool froxel_source(FogData* f, float3 q, out float3 J)
     const bool prev = (f.flags & TAU_FOG_SOURCE_PREV) != 0u;
     float3 c;
     if (!froxel_coord(f, prev ? globals.prev_view_proj : globals.view_proj, q, c)) { return false; }
-    J = froxel_source_tap(f, c);
-    return true;
+    return froxel_source_tap(f, c, J);
 }
 
 // froxel_source after this frame's froxels (the screen GI): this frame's, x this frame's exposure
@@ -1334,8 +1428,7 @@ public bool froxel_source_current(FogData* f, float3 q, out float3 J)
     if ((f.flags & TAU_FOG_GRID) == 0u || f.source == TAU_BINDLESS_NONE) { return false; }
     float3 c;
     if (!froxel_coord(f, globals.view_proj, q, c)) { return false; }
-    J = froxel_source_tap(f, c);
-    return true;
+    return froxel_source_tap(f, c, J);
 }
 
 // the virtual grid's source at q, the view's camera space (the region pixels' G-buffer frame), from the cells lit in
@@ -1384,13 +1477,4 @@ public bool world_source_prev(FogData* f, float3 p, uint region, out float3 J)
     const ViewRegion v = view_region(region);
     return v.prev_id != TAU_REGION_NEW &&
            virtual_source_in(f, mul(v.prev_to_view, float4(p, 1.0f)), v.prev_id, true, J);
-}
-
-// how far out a ray over t (its optical depth tau) reads the source function, u in [0, 1): spread as its own light is,
-// as if the medium were uniform, at most TAU_FOG_SOURCE_MAX. One fixed point misses the shafts beside it and takes the
-// one it lies in for the whole ray
-public float fog_source_distance(float tau, float t, float u)
-{
-    const float reach = min(t, TAU_FOG_SOURCE_MAX);
-    return tau > 1e-3f ? min(-log(1.0f - u * (1.0f - exp(-tau))) / tau, 1.0f) * reach : u * reach;
 }

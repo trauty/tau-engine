@@ -586,16 +586,9 @@ public float dir_light_visibility_volume(DirLightMaps m, float3 pos)
         return trace_visible(pos, globals.dir_light_direction.xyz, 1e5f, TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
     }
     if (m.region != 0u && m.region_cascades == 0u) { m = dir_light_maps(); }
-    float4 q;
-    const int ci = dir_light_cascade_at(m, pos, 0.0f, 1.0f / float(globals.dir_light_shadow_res), q);
-    if (ci < 0) { return 1.0f; }
-    const uint c = uint(ci);
-    const DirLightCascade sc = dir_light_cascade(m, c);
-    const float2 uv = q.xy * 0.5f + 0.5f;
-    const float4 d = getTexture(m.atlas())
-                         .GatherRed(getSampler(SAMPLER_LINEAR_CLAMP),
-                                    (uv + float2(float(c & 1u), float(c >> 1u))) * 0.5f);
-    return dot(float4(d >= q.z - sc.info.x / sc.info.y), 0.25f);
+    float vis;
+    dir_light_shadow_coarse(m, pos, 0.0f, 1.0f, 1.0f, vis);
+    return vis;
 }
 
 // a local light's visibility in the medium: one 2x2 comparison in its atlas face; NO_SHADOW lights and, with the
@@ -603,37 +596,15 @@ public float dir_light_visibility_volume(DirLightMaps m, float3 pos)
 public float local_light_visibility_volume(Light light, float3 pos)
 {
     if ((light.flags & TAU_LIGHT_NO_SHADOW) != 0u) { return 1.0f; }
-    const float3 d0 = pos - light.position;
     if (globals.light_shadow_atlas == TAU_BINDLESS_NONE)
     {
-        const float dist = length(d0);
-        return trace_visible(pos, -d0 / max(dist, 1e-4f), max(dist - 0.01f, 0.0f), TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
+        const float3 d = light.position - pos;
+        const float dist = length(d);
+        return trace_visible(pos, d / max(dist, 1e-4f), max(dist - 0.01f, 0.0f), TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
     }
-    if (light.shadow_tile == TAU_LIGHT_SHADOW_NONE) { return 1.0f; }
-    const uint face = light_face_towards(light, d0);
-    float3 fwd, right, up;
-    light_face_basis(light, face, fwd, right, up);
-    const float s = light_face_scale(light);
-    const float z = dot(d0, fwd);
-    if (z <= TAU_LIGHT_SHADOW_NEAR) { return 1.0f; }
-    const float2 c = float2(dot(d0, right), dot(d0, up)) / (z * s);
-    if (any(abs(c) > 1.0f)) { return 1.0f; }
-    const float t = float(globals.light_shadow_tile);
-    const uint tiles_x = globals.light_shadow_tiles_x;
-    const uint tile = light.shadow_tile + face;
-    const float2 base = (float2(float(tile % tiles_x), float(tile / tiles_x)) + c * 0.5f + 0.5f) / float(tiles_x);
-    const float texel_w = 2.0f * s * z / t;
-    const float4 dd = getTexture(globals.light_shadow_atlas).GatherRed(getSampler(SAMPLER_LINEAR_CLAMP), base);
-    float lit = 0.0f;
-    for (uint k = 0; k < 4; ++k) { lit += light_linear_depth(dd[k], light.range) >= z - texel_w ? 0.25f : 0.0f; }
-    return lit;
-}
-
-float local_light_visibility_coarse(Light light, float3 pos, float3 ng, float3 l, float dist)
-{
     float vis;
-    if (local_shadow_coarse(light, pos, ng, vis)) { return vis; }
-    return trace_visible(offset_ray_origin(pos, ng), l, max(dist - 0.01f, 0.0f), TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
+    local_shadow_coarse<false>(light, pos, 0.0f, vis);
+    return vis;
 }
 
 // Lambert at a ray hit from every local light the grid lists at pos; with more shadowed lights than shadow_max the
@@ -985,26 +956,6 @@ public void visit_local_lights<let AREA : int, let VIS : int, let MEDIUM : int, 
         }
         v.light(s);
     }
-}
-
-// the medium's source function off the froxel grid at p (a GI ray's fog): albedo x (the directional light at coarse
-// visibility / 4 pi + the mean radiance gi) + emission / sigma_t, x exposure (gi is already); no local lights
-public float3 fog_source(FogData* f, float3 p, float3 gi, float exposure)
-{
-    const FogMedium m = fog_medium(f, p);
-    if (m.sigma_t <= 1e-6f) { return 0.0f; }
-    const float3 to_light = globals.dir_light_direction.xyz;
-    float3 lit = gi;
-    if ((globals.dir_light_flags & TAU_DIR_LIGHT_VALID) != 0u && to_light.y > -0.1f && f.dir_light_volumetric > 0.0f)
-    {
-        const float vis = dir_light_visibility_coarse(dir_light_maps(), p, to_light);
-        if (vis > 0.0f)
-        {
-            lit += globals.dir_light_illuminance.xyz *
-                   (vis * fog_dir_light_transmittance_dense(p) * f.dir_light_volumetric * exposure / (4.0f * PI));
-        }
-    }
-    return (m.sigma_s * lit + m.emission * exposure) / m.sigma_t;
 }
 
 // the directional light a ray's medium scatters into it at world point at (fog_ray's p on the ray along unit dir): raw,
