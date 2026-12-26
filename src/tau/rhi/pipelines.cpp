@@ -1119,8 +1119,9 @@ namespace tau::renderer::pipelines
 
     VkPipelineLayout layout() { return g_layout; }
 
-    bool bind(VkCommandBuffer cmd, pipeline_h h, u32 view_offset)
+    bool bind(VkCommandBuffer cmd, pipeline_h h, u32 view_offset, u32 params)
     {
+        if (params == ~0u) { return false; }
         VkPipeline pipeline = VK_NULL_HANDLE;
         VkPipelineBindPoint bind_point = VK_PIPELINE_BIND_POINT_GRAPHICS;
         {
@@ -1133,13 +1134,14 @@ namespace tau::renderer::pipelines
 
         vkCmdBindPipeline(cmd, bind_point, pipeline);
         const VkDescriptorSet sets[] = {bindless::global_set(), bindless::frame_set()};
-        vkCmdBindDescriptorSets(cmd, bind_point, g_layout, 0, 2, sets, 1, &view_offset);
+        const u32 offsets[] = {view_offset, params};
+        vkCmdBindDescriptorSets(cmd, bind_point, g_layout, 0, 2, sets, 2, offsets);
         return true;
     }
 
-    bool bind(const graph::record_ctx_t& rc, pipeline_h h, u32 view_offset)
+    bool bind(const graph::record_ctx_t& rc, pipeline_h h, u32 view_offset, u32 params)
     {
-        if (bind(rc.cmd, h, view_offset)) { return true; }
+        if (bind(rc.cmd, h, view_offset, params)) { return true; }
         rc.failed = true;
         return false;
     }

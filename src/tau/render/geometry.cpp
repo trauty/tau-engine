@@ -311,7 +311,9 @@ namespace tau::renderer::geometry
 
         VkBuildAccelerationStructureFlagsKHR build_flags(bool dynamic)
         {
+            // data access: a hit hands out its triangle's positions (tau_trace.slang)
             return VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR |
+                   VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_DATA_ACCESS_KHR |
                    (dynamic ? VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR
                             : VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR);
         }

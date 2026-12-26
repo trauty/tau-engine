@@ -93,10 +93,11 @@ namespace tau::renderer::pipelines
     TAU_ENGINE_API VkPipeline get(pipeline_h h);
     TAU_ENGINE_API VkPipelineLayout layout();
 
-    // pipeline + both descriptor sets, the frame set at `view_offset`; false: nothing to bind
-    TAU_ENGINE_API bool bind(VkCommandBuffer cmd, pipeline_h h, u32 view_offset);
+    // pipeline + both descriptor sets, the frame set at `view_offset` and `params` (upload_params, for a kernel with
+    // TAU_PARAMS); false: nothing to bind
+    TAU_ENGINE_API bool bind(VkCommandBuffer cmd, pipeline_h h, u32 view_offset, u32 params = 0);
     // inside a graph pass: false also marks the pass failed (graph::failed)
-    TAU_ENGINE_API bool bind(const graph::record_ctx_t& rc, pipeline_h h, u32 view_offset);
+    TAU_ENGINE_API bool bind(const graph::record_ctx_t& rc, pipeline_h h, u32 view_offset, u32 params = 0);
     TAU_ENGINE_API void push(VkCommandBuffer cmd, const gpu::PushConstants& pc);
     // cull mode and front face of a kernel with cull "Dynamic"
     TAU_ENGINE_API void set_raster(VkCommandBuffer cmd, raster_mode_e mode);

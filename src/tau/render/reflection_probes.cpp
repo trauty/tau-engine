@@ -83,6 +83,9 @@ namespace tau::renderer::reflection_probes
         {
             std::vector<slot_t> slots;
             capture_t capture;
+            // the probe the kept light and decal grids are around
+            u32 grids_slot = ~0u;
+            vec3 grids_center;
             // what the slots were made for: another scene or a load starts them over
             u64 generation = 0;
             bool active = false;
@@ -674,8 +677,13 @@ namespace tau::renderer::reflection_probes
             if (step.slot != grid_slot)
             {
                 grid_slot = step.slot;
-                lights = light_grid::build_at(g, w, sl.capture);
-                decal_grid = decals::build_at(g, main.decals, view_hash, sl.capture);
+                // one build per capture: its later faces read the first one's grids
+                const bool start =
+                    step.first_face == 0 || g_state.grids_slot != step.slot || g_state.grids_center != sl.capture;
+                g_state.grids_slot = step.slot;
+                g_state.grids_center = sl.capture;
+                lights = light_grid::build_kept(g, w, sl.capture, start);
+                decal_grid = decals::build_kept(g, main.decals, view_hash, sl.capture, start);
             }
             pass_t d = {
                 .stage = stage,
@@ -697,6 +705,8 @@ namespace tau::renderer::reflection_probes
             sp.slot = step.slot;
             sp.first_face = step.first_face;
             sp.finish = step.finish;
+            sp.light_grid = lights.grid;
+            sp.decal_grid = decal_grid.grid;
             sp.capture = graph::add_pass(g, "ReflProbeCapture", &record_capture, d, graph::PASS_SIDE_EFFECT);
             graph::use(g, sp.capture, stage, access_e::STORAGE_WRITE);
             hit_light::use(g, sp.capture, w, main);
@@ -771,17 +781,21 @@ namespace tau::renderer::reflection_probes
             if (sp.slot >= g_state.slots.size()) { continue; }
             slot_t& sl = g_state.slots[sp.slot];
             capture_t& capture = g_state.capture;
+            // a grid not written fails no reader: it is persistent
+            const bool failed =
+                graph::failed(g, sp.capture) || graph::failed(g, sp.light_grid) || graph::failed(g, sp.decal_grid);
+            if (failed) { g_state.grids_slot = ~0u; }
             if (!sp.finish)
             {
                 // its faces again
-                if (graph::failed(g, sp.capture) && capture.slot == sp.slot)
+                if (failed && capture.slot == sp.slot)
                 {
                     capture.next_face = std::min(capture.next_face, sp.first_face);
                 }
                 continue;
             }
             // a cube or SH maybe half written: captured anew, replacing
-            if (graph::failed(g, sp.capture) || graph::failed(g, sp.filter) || graph::failed(g, sp.prefilter))
+            if (failed || graph::failed(g, sp.filter) || graph::failed(g, sp.prefilter))
             {
                 sl.ready = false;
                 sl.state = state_e::NEW;

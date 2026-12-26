@@ -9,6 +9,7 @@ import tau_view;
 
 #include "tau/rhi/shader_shared.h"
 
+TAU_PARAMS(FinalPassParams, params);
 static const float MIDDLE_GREY = 0.18f;
 
 float3 tonemap(float3 c, uint op)
@@ -32,7 +33,7 @@ float3 to_10_bit(float3 e) { return floor(saturate(e) * 1023.0f + 0.5f) / 1023.0
 // LUT, BLOOM: kernels of their own (a branch the plain kernel keeps out: the LUTs' code shape cost 0.015 ms untaken)
 void final_pass<let LUT : bool, let BLOOM : bool>(uint3 tid)
 {
-    const FinalPassParams p = getBufferAs<FinalPassParams>(pc.object_buffer)[0];
+    const FinalPassParams p = params;
     RWTexture2D<float4> display = getStorageImage(p.display);
     uint2 size;
     display.GetDimensions(size.x, size.y);

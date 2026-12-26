@@ -12,7 +12,7 @@ __exported import tau_hit_record;
 // tmin: past an earlier hit on the same ray (past_hit)
 public bool trace_closest(float3 origin, float3 dir, float tmax, uint mask, out TraceHit hit, float tmin = 0.0f)
 {
-    hit = { tmax, TAU_INSTANCE_NONE, 0u, float2(0.0f), true };
+    hit = { tmax, TAU_INSTANCE_NONE, 0u, float2(0.0f), true, float3(0.0f) };
     if (globals.trace_root == 0) { return false; }
     if (TAU_SOFTWARE_RAYS)
     { return software_trace_closest(globals.trace_root, origin, dir, tmin, tmax, mask, RayAlpha(), hit); }
@@ -40,6 +40,9 @@ public bool trace_closest(float3 origin, float3 dir, float tmax, uint mask, out 
     hit.prim = q.CommittedPrimitiveIndex();
     hit.bary = q.CommittedTriangleBarycentrics();
     hit.front_face = q.CommittedTriangleFrontFace();
+    // here, not in hit_geo_normal: its way is instance, part, meshlet, indices, positions, each load after the last
+    const float3 v[3] = q.CommittedGetIntersectionTriangleVertexPositions();
+    hit.ng = mul(cross(v[1] - v[0], v[2] - v[0]), q.CommittedWorldToObject3x4()).xyz;
     return true;
 }
 
@@ -99,6 +102,7 @@ float2 interp_uv(HitTriangle h)
 // the hit triangle's world normal, its winding's side
 public float3 hit_geo_normal(TraceHit hit)
 {
+    if (!TAU_SOFTWARE_RAYS && any(hit.ng != 0.0f)) { return normalize(hit.ng); }
     const HitTriangle h = hit_triangle(hit.instance, hit.prim, hit.bary);
     const Buffer<float3> positions = getBufferAs<float3>(h.part.positions);
     const float3 p0 = positions[h.v.x];

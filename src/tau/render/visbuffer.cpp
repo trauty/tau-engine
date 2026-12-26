@@ -205,8 +205,7 @@ namespace tau::renderer::visbuffer
             if (r.step == resolve_step_e::CLASSIFY || r.step == resolve_step_e::ARGS)
             {
                 const bool classify = r.step == resolve_step_e::CLASSIFY;
-                if (!pipelines::bind(rc, classify ? g_classify : g_tile_args, globals)) { return; }
-                pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
+                if (!pipelines::bind(rc, classify ? g_classify : g_tile_args, globals, upload_params(p))) { return; }
                 // a region's: the tiles of its rectangle (none when it is empty)
                 if (classify && r.region != 0)
                 {
@@ -229,10 +228,9 @@ namespace tau::renderer::visbuffer
                 const pipelines::pipeline_h pipeline = list < r.plain_list
                                                            ? pipelines::kernel(g_resolve, switches, list)
                                                            : pipelines::kernel(g_plain, switches);
-                if (!pipelines::bind(rc, pipeline, globals)) { continue; }
                 p.list = list;
                 p.tile_list = tile_list;
-                pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
+                if (!pipelines::bind(rc, pipeline, globals, upload_params(p))) { continue; }
                 vkCmdDispatchIndirect(rc.cmd, args, (TAU_VIS_TILES_ARGS + tile_list * 3) * 4);
             }
         }

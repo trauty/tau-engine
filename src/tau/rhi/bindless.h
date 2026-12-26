@@ -49,7 +49,9 @@ namespace tau::renderer::bindless
 
     TAU_ENGINE_API VkDescriptorSetLayout global_layout();
     TAU_ENGINE_API VkDescriptorSet global_set();
-    // set 1: the per view globals, one dynamic uniform buffer
+    // set 1, dynamic uniform buffers: the per view globals, a dispatch's parameters (frame_upload.h upload_params)
+    constexpr u32 GLOBALS_BINDING = 0;
+    constexpr u32 PARAMS_BINDING = 1;
     TAU_ENGINE_API VkDescriptorSetLayout frame_layout();
     TAU_ENGINE_API VkDescriptorSet frame_set();
     // shader instances' own sets

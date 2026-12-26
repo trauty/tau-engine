@@ -36,6 +36,8 @@ namespace tau::renderer::decals
     view_t build(graph::graph_t& g, const render_scene_t& scene, u32 view_hash, const vec3& center);
     // view's decals in a grid around another centre (a probe capture's point): no stats
     view_t build_at(graph::graph_t& g, const view_t& view, u32 view_hash, const vec3& center);
+    // the same in a grid that stays over frames (light_grid.h build_kept)
+    view_t build_kept(graph::graph_t& g, const view_t& view, u32 view_hash, const vec3& center, bool start);
     // after build, the main view's: each region with grids of its own (regions.h region_t::grids) view's decals around
     // its camera into t.region_grids
     void build_regions(graph::graph_t& g, const view_t& view, frame::view_targets_t& t);

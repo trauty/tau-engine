@@ -28,6 +28,8 @@ namespace tau::renderer::light_grid
         pipelines::pipeline_h g_grid;
         pipelines::pipeline_h g_clearance;
         u32 g_slots = 0;
+        // the light count build_kept's grid was built with
+        u32 g_kept_count = 0;
         bool g_slots_reported = false;
         bool g_culling_reported = false;
 
@@ -64,6 +66,20 @@ namespace tau::renderer::light_grid
             if (!pipelines::bind(rc, g_clearance, frame::view_globals_offset(c.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
             vkCmdDispatch(rc.cmd, c.count, 1, 1);
+        }
+
+        // l's grid around its centre, no stats
+        void add_grid_at(graph::graph_t& g, const frame::world_targets_t& w, const frame::world_targets_t::lights_t& l)
+        {
+            // the kernel counts into them: nothing reads them back
+            const graph::buffer_h counters =
+                graph::create_buffer(g, "LightGridAtStats", {TAU_WORLD_GRID_STAT_WORDS * sizeof(u32)});
+            const grid_pass_t data = {l, counters, w.lighting->light_grid_culling ? 0u : TAU_LIGHT_GRID_NO_CULLING,
+                                      w.main_view};
+            const graph::pass_h pass = graph::add_pass(g, "LightGridAt", &record_grid, data);
+            graph::use(g, pass, l.records, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, l.grid, graph::access_e::STORAGE_WRITE);
+            graph::use(g, pass, counters, graph::access_e::STORAGE_WRITE);
         }
     } // namespace
 
@@ -154,15 +170,19 @@ namespace tau::renderer::light_grid
         if (l.count == 0) { return l; }
         l.grid = graph::create_buffer(g, "LightGridAt", {world_grid::bytes(TAU_LIGHT_GRID_CELL_WORDS)});
         l.center = center;
-        // the kernel counts into them: nothing reads them back
-        const graph::buffer_h counters =
-            graph::create_buffer(g, "LightGridAtStats", {TAU_WORLD_GRID_STAT_WORDS * sizeof(u32)});
-        const grid_pass_t data = {l, counters, w.lighting->light_grid_culling ? 0u : TAU_LIGHT_GRID_NO_CULLING,
-                                  w.main_view};
-        const graph::pass_h pass = graph::add_pass(g, "LightGridAt", &record_grid, data);
-        graph::use(g, pass, l.records, graph::access_e::STORAGE_READ);
-        graph::use(g, pass, l.grid, graph::access_e::STORAGE_WRITE);
-        graph::use(g, pass, counters, graph::access_e::STORAGE_WRITE);
+        add_grid_at(g, w, l);
+        return l;
+    }
+
+    frame::world_targets_t::lights_t build_kept(graph::graph_t& g, const frame::world_targets_t& w, const vec3& center,
+                                                bool start)
+    {
+        frame::world_targets_t::lights_t l = w.lights;
+        if (l.count == 0) { return l; }
+        l.grid = graph::persistent_buffer(g, "LightGridKept", {world_grid::bytes(TAU_LIGHT_GRID_CELL_WORDS)});
+        l.center = center;
+        if (start || graph::restarted(g, l.grid) || l.count != g_kept_count) { add_grid_at(g, w, l); }
+        g_kept_count = l.count;
         return l;
     }
 

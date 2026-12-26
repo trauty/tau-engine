@@ -21,6 +21,10 @@ namespace tau::renderer::light_grid
     void build(graph::graph_t& g, frame::world_targets_t& w, const render_scene_t* scene, const vec3& center);
     // after build: w.lights in a grid around another centre (a probe capture's point), the records shared; no stats
     frame::world_targets_t::lights_t build_at(graph::graph_t& g, const frame::world_targets_t& w, const vec3& center);
+    // the same in a grid that stays over frames (a probe's faces, one per frame): built when `start`, else only when it
+    // is gone or the light slots changed
+    frame::world_targets_t::lights_t build_kept(graph::graph_t& g, const frame::world_targets_t& w, const vec3& center,
+                                                bool start);
     // after build, the main view's: t.region_grids reset, each region with grids of its own (regions.h
     // region_t::grids) a grid around its camera there (the decal and probe modules add theirs later)
     void build_regions(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t);

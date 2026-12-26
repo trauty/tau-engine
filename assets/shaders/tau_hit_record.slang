@@ -12,6 +12,8 @@ public struct TraceHit
     public uint prim;
     public float2 bary;
     public bool front_face;
+    // the triangle's world normal, its winding's side, unnormalized; 0: not known here (hit_geo_normal finds it)
+    public float3 ng;
 }
 
 // outside: hit_from_outside
@@ -31,6 +33,7 @@ public bool unpack_hit(uint4 r, out TraceHit h)
     h.prim = ((r.x >> 24) << 24) | (r.y & 0xFFFFFFu);
     h.bary = unpackHalf2x16ToFloat(r.z);
     h.front_face = ((r.y >> 24) & TAU_GI_HIT_FRONT_FACE) != 0u;
+    h.ng = 0.0f;
     return h.t >= 0.0f;
 }
 

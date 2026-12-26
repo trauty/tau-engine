@@ -192,8 +192,7 @@ namespace tau::renderer::final_pass
             if (bloom) { p.bloom = graph::sampled_id(*rc.graph, f.bloom); }
             const pipelines::pipeline_h pipeline =
                 pipelines::kernel(g_final, ((p.flags & TAU_FINAL_LUT) != 0u ? 1u : 0u) | (bloom ? 2u : 0u));
-            if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(f.view_hash))) { return; }
-            pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
+            if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(f.view_hash), upload_params(p))) { return; }
             const VkExtent2D extent = graph::extent(*rc.graph, f.display);
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
         }

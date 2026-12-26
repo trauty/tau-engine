@@ -19,6 +19,12 @@
 // parameter struct means none; sampled slot 0 holds a 1x1 zero image (an unchecked read of none is black)
 #define TAU_BINDLESS_NONE 0u
 
+// a kernel's parameters as constants (C++: pipelines::bind with upload_params(p)), at most 1024 bytes; a file's kernels
+// with other structs: one each, by another name
+#ifndef __cplusplus
+#define TAU_PARAMS(T, name) [[vk::binding(1, 1)]] ConstantBuffer<T, ScalarDataLayout> name
+#endif
+
 // bindless sampler slots: indices into the global sampler array
 // C++ builds the samplers in this order, shaders ask for them by the same number
 #define TAU_SAMPLER_LINEAR_REPEAT 0

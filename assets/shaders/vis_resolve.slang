@@ -19,14 +19,14 @@ import tau_color;
 
 static const uint TILE = TAU_VIS_TILE;
 
-VisResolveParams* params() { return (VisResolveParams*)pc.object_buffer; }
+TAU_PARAMS(VisResolveParams, params);
 
 // the list of a covered pixel: its class, or the plain list
-uint pixel_list(VisResolveParams* p, uint id, out uint2 cluster)
+uint pixel_list(uint64_t clusters, uint plain_list, uint id, out uint2 cluster)
 {
-    cluster = vis_cluster(p.clusters, id);
+    cluster = vis_cluster(clusters, id);
     const uint cls = instance_class(cluster.x);
-    return cls < p.plain_list ? cls : p.plain_list;
+    return min(cls, plain_list);
 }
 
 // the sky's: its direction at infinity through last frame's view (the camera's turn; a move does not shift it)
@@ -44,7 +44,7 @@ groupshared uint gs_decals;
 [numthreads(8, 8, 1)]
 void cs_vis_classify(uint3 dtid: SV_DispatchThreadID, uint3 group: SV_GroupID, uint gi: SV_GroupIndex)
 {
-    VisResolveParams* p = params();
+    const VisResolveParams p = params;
     // a region's: the tiles of its rectangle, its own clusters, the empty pixels left to the view's
     uint3 gid = group;
     if (p.region != 0u)
@@ -77,7 +77,7 @@ void cs_vis_classify(uint3 dtid: SV_DispatchThreadID, uint3 group: SV_GroupID, u
         else
         {
             uint2 cluster;
-            bit = 1u << pixel_list(p, id, cluster);
+            bit = 1u << pixel_list(p.clusters, p.plain_list, id, cluster);
             if (p.decals.count != 0u)
             {
                 const float d = getTexture(p.depth).Load(int3(tid.xy, 0)).r;
@@ -109,7 +109,7 @@ void cs_vis_classify(uint3 dtid: SV_DispatchThreadID, uint3 group: SV_GroupID, u
 [numthreads(64, 1, 1)]
 void cs_vis_args(uint lane: SV_GroupIndex)
 {
-    VisResolveParams* p = params();
+    const VisResolveParams p = params;
     if (lane >= 2u * (p.plain_list + 1u)) { return; }
     uint* t = (uint*)p.tiles;
     const uint n = t[TAU_VIS_TILES_COUNT + lane];
@@ -137,7 +137,7 @@ struct PlainEval : ISurfaceEval
 
 void resolve<E : ISurfaceEval, let DECALS : bool>(uint3 gid, uint3 ltid)
 {
-    VisResolveParams* p = params();
+    const VisResolveParams p = params;
     uint* t = (uint*)p.tiles;
     const uint tile_index = gid.y * p.max_dispatch + gid.x;
     if (tile_index >= t[TAU_VIS_TILES_COUNT + p.tile_list]) { return; }
@@ -150,7 +150,7 @@ void resolve<E : ISurfaceEval, let DECALS : bool>(uint3 gid, uint3 ltid)
     const uint c = id >> TAU_MESHLET_TRIANGLE_BITS;
     if (c < p.cluster_lo || c >= p.cluster_hi) { return; }
     uint2 cluster;
-    if (pixel_list(p, id, cluster) != p.list) { return; }
+    if (pixel_list(p.clusters, p.plain_list, id, cluster) != p.list) { return; }
 
     const VisSurface v = vis_surface(cluster, id, px);
     E eval;

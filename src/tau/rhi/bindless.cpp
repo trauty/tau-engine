@@ -170,12 +170,14 @@ namespace tau::renderer::bindless
         };
         VK_CHECK(vkCreateDescriptorSetLayout(ctx.device, &layout_info, nullptr, &g_global_layout));
 
-        const VkDescriptorSetLayoutBinding frame_binding = {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1,
-                                                            VK_SHADER_STAGE_ALL, nullptr};
+        const VkDescriptorSetLayoutBinding frame_bindings[2] = {
+            {GLOBALS_BINDING, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_ALL, nullptr},
+            {PARAMS_BINDING,  VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_ALL, nullptr},
+        };
         const VkDescriptorSetLayoutCreateInfo frame_info = {
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-            .bindingCount = 1,
-            .pBindings = &frame_binding,
+            .bindingCount = 2,
+            .pBindings = frame_bindings,
         };
         VK_CHECK(vkCreateDescriptorSetLayout(ctx.device, &frame_info, nullptr, &g_frame_layout));
 
@@ -183,7 +185,7 @@ namespace tau::renderer::bindless
             {VK_DESCRIPTOR_TYPE_SAMPLER,                g_max_samplers},
             {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,          sampled       },
             {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          storage       },
-            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1             },
+            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 2             },
         };
         const VkDescriptorPoolCreateInfo global_pool_info = {
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,

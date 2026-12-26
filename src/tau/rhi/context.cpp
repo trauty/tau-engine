@@ -290,6 +290,7 @@ namespace tau::renderer
         TAU_LOG_INFO("VULKAN", "Context initialized for GPU: {}", ctx.properties.deviceName);
 
         gpu_timers::init();
+        frame_upload::init();
 
         pipelines::init();
         return true;

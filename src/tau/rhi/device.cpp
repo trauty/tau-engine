@@ -22,9 +22,9 @@ namespace tau::renderer::device
         // GPU-driven clears and skipped dispatches
         constexpr const char* REQUIRED_EXTENSIONS[] = {VK_EXT_CONDITIONAL_RENDERING_EXTENSION_NAME};
         // each set whole, or its fallback
-        constexpr const char* RAY_QUERY_EXTENSIONS[] = {VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
-                                                        VK_KHR_RAY_QUERY_EXTENSION_NAME,
-                                                        VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME};
+        constexpr const char* RAY_QUERY_EXTENSIONS[] = {
+            VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME,
+            VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME};
         constexpr const char* MESH_SHADER_EXTENSIONS[] = {VK_EXT_MESH_SHADER_EXTENSION_NAME};
 
         std::atomic<u32> error_count = 0;
@@ -85,6 +85,9 @@ namespace tau::renderer::device
             VkPhysicalDeviceAccelerationStructureFeaturesKHR as = {
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
             VkPhysicalDeviceRayQueryFeaturesKHR rq = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+            // a hit's triangle from the BVH (tau_trace.slang)
+            VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR pf = {
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_POSITION_FETCH_FEATURES_KHR};
             VkPhysicalDeviceMeshShaderFeaturesEXT ms = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT};
             VkPhysicalDeviceConditionalRenderingFeaturesEXT cr = {
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CONDITIONAL_RENDERING_FEATURES_EXT};
@@ -108,6 +111,7 @@ namespace tau::renderer::device
                 {
                     add(as);
                     add(rq);
+                    add(pf);
                 }
                 if (mesh_shader) { add(ms); }
                 if (shader_stats) { add(pe); }
@@ -189,6 +193,7 @@ namespace tau::renderer::device
             f.cr.conditionalRendering = VK_TRUE;
             f.as.accelerationStructure = VK_TRUE;
             f.rq.rayQuery = VK_TRUE;
+            f.pf.rayTracingPositionFetch = VK_TRUE;
             f.ms.meshShader = VK_TRUE;
             f.pe.pipelineExecutableInfo = shader_stats ? VK_TRUE : VK_FALSE;
             f.chain(true, ray_query, mesh_shader, shader_stats);
@@ -304,6 +309,12 @@ namespace tau::renderer::device
             const bool conditional = has_extension(exts, VK_EXT_CONDITIONAL_RENDERING_EXTENSION_NAME);
             const bool rq_exts = has_all(RAY_QUERY_EXTENSIONS);
             const bool ms_exts = has_all(MESH_SHADER_EXTENSIONS);
+            if (has_extension(exts, VK_KHR_RAY_QUERY_EXTENSION_NAME) &&
+                !has_extension(exts, VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME))
+            {
+                TAU_LOG_WARN("VULKAN", "{}: ray queries without {}, software rays instead: update the driver",
+                             c.props.deviceName, VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME);
+            }
 
             features_t have;
             const bool pe_ext = has_extension(exts, VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
@@ -321,7 +332,8 @@ namespace tau::renderer::device
             TAU_OPTIONAL_12(TAU_GET)
 #undef TAU_GET
 
-            c.has_ray_query = rq_exts && have.as.accelerationStructure && have.rq.rayQuery;
+            c.has_ray_query =
+                rq_exts && have.as.accelerationStructure && have.rq.rayQuery && have.pf.rayTracingPositionFetch;
             c.has_mesh_shader = ms_exts && have.ms.meshShader;
             c.ray_query = c.has_ray_query && config.ray_query;
             c.mesh_shader = c.has_mesh_shader && config.mesh_shader;
@@ -598,6 +610,7 @@ namespace tau::renderer::device
         constexpr u32 STORAGE_PUSH_CONSTANT_8 = 4450;
         constexpr u32 RAY_QUERY = 4472;
         constexpr u32 RAY_TRACING = 4479;
+        constexpr u32 RAY_QUERY_POSITION_FETCH = 5391;
         constexpr u32 MESH_SHADING_EXT = 5283;
         switch (capability)
         {
@@ -613,6 +626,7 @@ namespace tau::renderer::device
         case UNIFORM_AND_STORAGE_8BIT: return "uniformAndStorageBuffer8BitAccess";
         case STORAGE_PUSH_CONSTANT_8: return "storagePushConstant8";
         case RAY_QUERY: return ctx.caps.ray_query ? nullptr : "ray queries";
+        case RAY_QUERY_POSITION_FETCH: return ctx.caps.ray_query ? nullptr : "ray tracing position fetch";
         case RAY_TRACING: return "ray tracing pipelines";
         case MESH_SHADING_EXT: return ctx.caps.mesh_shader ? nullptr : "mesh shaders";
         default: return nullptr;
