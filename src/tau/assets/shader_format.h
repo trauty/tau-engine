@@ -4,7 +4,7 @@
 namespace tau
 {
     constexpr u32 TAU_SHADER_MAGIC = 0x44485354; // "TSHD"
-    constexpr u32 TAU_SHADER_VERSION = 16;
+    constexpr u32 TAU_SHADER_VERSION = 17;
 
     // what a cooked shader is, from the attribute on its parameter struct
     enum class shader_kind_e : u32

@@ -8,6 +8,7 @@
 #include "tau/rhi/device.h"
 #include "tau/rhi/gpu_timers.h"
 #include "tau/rhi/renderer_constants.h"
+#include "tau/rhi/shader_shared.h"
 
 #include <algorithm>
 #include <cstring>

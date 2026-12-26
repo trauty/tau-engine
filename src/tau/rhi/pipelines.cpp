@@ -87,6 +87,8 @@ namespace tau::renderer::pipelines
         std::atomic<u32> g_late = 0;
         // the first build_all ran
         bool g_built = false;
+        // cooked shaders the last build_all could not read: another engine version's, broken ones
+        u32 g_refused = 0;
         // find() before it: path and entry, checked by it
         std::vector<std::pair<std::string, std::string>> g_declared;
 
@@ -898,12 +900,20 @@ namespace tau::renderer::pipelines
         std::vector<std::unique_ptr<shader_file_t>> files;
         std::vector<pending_t> pending;
         std::vector<entry_note_t> entries;
+        u32 refused = 0;
         for (const auto& [path, guid] : assets::locations())
         {
             if (!assets::path_is<shader_t>(path)) { continue; }
 
+            const std::string cooked = assets::cooked_path(get_type_id<shader_t>(), path);
+            if (!vfs::exists(cooked)) { continue; }
             auto file = std::make_unique<shader_file_t>();
-            if (!read_cooked(path, *file) || file->kernels.empty()) { continue; }
+            if (!read_shader_file(cooked, *file))
+            {
+                refused++;
+                continue;
+            }
+            if (file->kernels.empty()) { continue; }
             std::scoped_lock lock(g_mutex);
             collect(path, *file, pending, entries);
             files.push_back(std::move(file));
@@ -914,6 +924,7 @@ namespace tau::renderer::pipelines
             std::scoped_lock lock(g_mutex);
             if (!g_built) { check_declared(); }
             g_built = true;
+            g_refused = refused;
         }
         if (built > 0) { TAU_LOG_INFO("PIPELINES", "Built {} pipelines in {:.1f} ms", built, ms_since(start)); }
     }
@@ -1185,7 +1196,7 @@ namespace tau::renderer::pipelines
         if (wait && g_warm.thread.joinable()) { g_warm.thread.join(); }
     }
 
-    void freeze()
+    bool freeze()
     {
         bool first = false;
         {
@@ -1196,6 +1207,12 @@ namespace tau::renderer::pipelines
 
         std::scoped_lock lock(g_mutex);
         g_frozen = true;
+        if (g_refused == 0) { return true; }
+        TAU_LOG_FATAL("PIPELINES",
+                      "{} cooked shader(s) are not for this engine (errors above): cook the project again, by building "
+                      "it or by opening it in the editor",
+                      g_refused);
+        return false;
     }
 
     u32 late_count() { return g_late.load(std::memory_order_relaxed); }

@@ -302,9 +302,8 @@ void cs_cull_instances(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, ui
     if (rec.bucket == TAU_CULL_BUCKET_NONE || rec.meshlets == 0u) { return; }
     Instance* inst = (Instance*)globals.instances + i;
     MeshPart* part = (MeshPart*)globals.mesh_parts + inst.part;
-    DirLightCascades* cascades = (DirLightCascades*)globals.dir_light_cascades;
-    if ((inst.flags & TAU_INSTANCE_NO_SHADOW) != 0u || ((cascades.update_mask >> p.cascade) & 1u) == 0u) { return; }
-    const DirLightCascade c = cascades.cascades[p.cascade];
+    if ((inst.flags & TAU_INSTANCE_NO_SHADOW) != 0u) { return; }
+    const DirLightCascade c = ((DirLightCascades*)globals.dir_light_cascades).cascades[p.cascade];
     const float texel = c.info.x;
     const float3 e = rec.aabb_max - rec.aabb_min;
     if (max(e.x, max(e.y, e.z)) < 2.0f * texel || !cascade_box_visible(c, rec.aabb_min, rec.aabb_max)) { return; }

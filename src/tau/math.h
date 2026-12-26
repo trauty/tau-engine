@@ -2,8 +2,10 @@
 
 #include "defines.h"
 
+#include <array>
 #include <cmath>
 #include <cstddef>
+#include <span>
 
 #if defined(__SSE2__) || defined(_M_X64)
     #include <immintrin.h>

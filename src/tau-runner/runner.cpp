@@ -40,6 +40,7 @@ namespace tau::runner
 {
     namespace
     {
+        // --timings: the scene's loads; NVIDIA's driver also tunes compute kernels for ~10 s after a start
         constexpr f64 TIMING_WARMUP_SECONDS = 3.0;
         // loads can start while the first frames draw, so idle has to hold a while
         constexpr u32 SETTLE_FRAMES = 10;
@@ -205,7 +206,7 @@ namespace tau::runner
             const std::vector<renderer::gpu_timers::result_t> results = renderer::gpu_timers::results();
             std::printf("timing: render %ux%u, means over %u frames after a %.0f s warm-up\n",
                         renderer::frame::logical_extent().width, renderer::frame::logical_extent().height,
-                        results.empty() ? 0u : results.front().frames, TIMING_WARMUP_SECONDS);
+                        results.empty() ? 0u : results.front().frames, opts.timing_warmup);
             for (const renderer::gpu_timers::result_t& r : results)
             {
                 std::printf("timing: %-40s %.3f ms\n", r.name.c_str(), r.mean_ms);
@@ -493,7 +494,7 @@ namespace tau::runner
             capture_this_frame = phase == phase_e::RUNNING && (!opts.dump_hdr.empty() || !opts.dump_ldr.empty()) &&
                                  opts.frames > 0 && frame + 1 == opts.frames;
 
-            if (phase == phase_e::RUNNING && opts.timings && seconds_since(run_start_ns) >= TIMING_WARMUP_SECONDS)
+            if (phase == phase_e::RUNNING && opts.timings && seconds_since(run_start_ns) >= opts.timing_warmup)
             {
                 renderer::gpu_timers::accumulate(true);
                 cpu_timers::accumulate(true);
@@ -699,11 +700,12 @@ namespace tau::runner
                  return true;
              }},
             {"--view", value_e::REQUIRED, "KEY", &take_view},
-            {"--timings", value_e::NONE, "",
-             [](std::string_view, options_t& o)
+            {"--timings", value_e::OPTIONAL, "WARMUP_SECONDS",
+             [](std::string_view v, options_t& o)
              {
                  o.timings = true;
-                 return true;
+                 o.timing_warmup = TIMING_WARMUP_SECONDS;
+                 return v.empty() || (parse_number(v, o.timing_warmup) && o.timing_warmup >= 0.0);
              }},
             // bare: every pipeline
             {"--shader-stats", value_e::OPTIONAL, "FILTER",

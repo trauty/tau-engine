@@ -340,11 +340,11 @@ TAU_SHARED_CHECK(TAU_GI_VOLUME_MAX_DIM * TAU_GI_VOLUME_MAX_DIM * TAU_GI_VOLUME_M
 #define TAU_GI_OVERLAY_HITS 2u
 #define TAU_GI_OVERLAY_MISSES 4u
 #define TAU_GI_OVERLAY_RAY_STRIDE 16u
-// the world radiance cache: an open-addressing hash of uint4 {checksum, radiance RGB9E5 x the world exposure, frame
-// last touched, frame last shaded} (frames + 1, 0: never); a cell is BASE_CELL x 2^floor(log2(1 + distance to the
-// nearest anchor / LOD_DISTANCE)) metres, keyed by its level and the normal's face (dominant axis and sign); the
-// anchors (GiData.anchors, ANCHORS at most): the views the cells follow
-#define TAU_GI_CACHE_ENTRIES 1048576u
+// the world radiance cache: an open-addressing hash of uint4 {checksum (0: empty, 1: swept, else a key's), radiance
+// RGB9E5 x the world exposure, frame last touched, frame last shaded} (frames + 1, 0: never); a cell is BASE_CELL x
+// 2^floor(log2(1 + distance to the nearest anchor / LOD_DISTANCE)) metres, keyed by its level and the normal's face
+// (dominant axis and sign); the anchors (GiData.anchors, ANCHORS at most): the views the cells follow
+#define TAU_GI_CACHE_ENTRIES 2097152u
 #define TAU_GI_CACHE_WINDOW 8u
 #define TAU_GI_CACHE_BASE_CELL 0.25f
 #define TAU_GI_CACHE_LOD_DISTANCE 8.0f
@@ -375,8 +375,9 @@ TAU_SHARED_CHECK(((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE) <=
 #define TAU_GI_BINS (TAU_MATERIAL_CLASS_MAX + 1u)
 // GiData.counters: [0] jobs, [1..3] the bin scatter's dispatch, [4] requests (entries claimed this frame), [5..7] their
 // dispatch, [8] the lowest priority bucket shaded (0: all), [9] requests a full window dropped, [10] 1 when the
-// requests exceed the budget (the ranking's predicate); then per bin BIN_WORDS: [0..2] its shade's dispatch, [3] its
-// jobs, [4] its first index in the job order; then the requests per priority bucket
+// requests exceed the budget (the ranking's predicate), [11] the live entries of the part swept; then per bin
+// BIN_WORDS: [0..2] its shade's dispatch, [3] its jobs, [4] its first index in the job order; then the requests per
+// priority bucket
 #define TAU_GI_COUNTER_REQUESTS 4u
 #define TAU_GI_COUNTER_REQUEST_ARGS 5u
 #define TAU_GI_COUNTER_THRESHOLD 8u

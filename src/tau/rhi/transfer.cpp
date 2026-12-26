@@ -505,20 +505,7 @@ namespace tau::renderer::transfer
 
     void wait(u64 value)
     {
-        if (value == 0) { return; }
-
-        const VkSemaphoreWaitInfo wait = {
-            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
-            .semaphoreCount = 1,
-            .pSemaphores = &g_timeline,
-            .pValues = &value,
-        };
-        const VkResult res = vkWaitSemaphores(ctx.device, &wait, UINT64_MAX);
-        if (res != VK_SUCCESS)
-        {
-            TAU_LOG_FATAL("TRANSFER", "Waiting for upload {} failed: {}", value, result_name(res));
-            abort();
-        }
+        if (value != 0) { wait_timeline(g_timeline, value); }
     }
 
     VkSemaphore timeline() { return g_timeline; }

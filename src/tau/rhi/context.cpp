@@ -15,11 +15,12 @@
 #include "tau/window.h"
 
 #include <SDL3/SDL_vulkan.h>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <mutex>
+#include <thread>
 #include <vulkan/vk_enum_string_helper.h>
 
 namespace tau::renderer
@@ -93,11 +94,13 @@ namespace tau::renderer
 
         // only save once pipeline creation has gone quiet: a scene load creates dozens in a row
         constexpr std::chrono::seconds PIPELINE_CACHE_SETTLE{2};
+        // fewer new ones (an edited kernel) wait for the shutdown: the file is written whole
+        constexpr u32 PIPELINE_CACHE_MIN_NEW = 32;
 
         // nothing is evicted and every shader edit adds pipelines that will never be built again, so past this size
         // the file is mostly stale and is dropped and rebuilt
-        // one Release session of the editor with a project comes to ~26 MB: room for a few sessions of edits
-        constexpr size_t PIPELINE_CACHE_MAX_BYTES = 128u * 1024u * 1024u;
+        // one build's kernels come to ~32 MB
+        constexpr size_t PIPELINE_CACHE_MAX_BYTES = 256u * 1024u * 1024u;
 
         struct pipeline_cache_stats_t
         {
@@ -110,8 +113,12 @@ namespace tau::renderer
 
         pipeline_cache_stats_t g_pipeline_stats;
 
+        // bytes on disk: a cache only grows, the same size holds nothing new
+        std::atomic<size_t> g_pipeline_cache_saved = 0;
+        std::thread g_pipeline_cache_writer;
+
         // a cache from another GPU or driver is useless, not an error, check the header so no driver sees foreign data
-        bool pipeline_cache_matches_device(const std::vector<char>& data)
+        bool pipeline_cache_matches_device(std::string_view data)
         {
             VkPipelineCacheHeaderVersionOne header = {};
             if (data.size() < sizeof(header)) { return false; }
@@ -135,13 +142,8 @@ namespace tau::renderer
 
         void create_pipeline_cache()
         {
-            std::vector<char> data;
             const std::filesystem::path path = pipeline_cache_path();
-            if (!path.empty())
-            {
-                std::ifstream file(path, std::ios::binary);
-                data.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-            }
+            std::string data = path.empty() ? std::string{} : os::read_file(path).value_or(std::string{});
 
             if (!data.empty() && !pipeline_cache_matches_device(data))
             {
@@ -174,6 +176,7 @@ namespace tau::renderer
                 }
             }
 
+            g_pipeline_cache_saved = data.size();
             if (!data.empty()) { TAU_LOG_INFO("VULKAN", "Pipeline cache: loaded {} KB", data.size() / 1024); }
         }
 
@@ -189,10 +192,12 @@ namespace tau::renderer
             {
                 return;
             }
+            if (size == g_pipeline_cache_saved) { return; }
             std::vector<char> data(size);
             if (vkGetPipelineCacheData(ctx.device, ctx.pipeline_cache, &size, data.data()) != VK_SUCCESS) { return; }
 
             if (!os::write_file_atomic(path, std::string_view(data.data(), size))) { return; }
+            g_pipeline_cache_saved = size;
 
             std::scoped_lock lock(g_pipeline_stats.mutex);
             TAU_LOG_INFO("VULKAN", "Saved pipeline cache ({} KB); {} pipelines created this session in {:.0f} ms",
@@ -204,11 +209,13 @@ namespace tau::renderer
     {
         {
             std::scoped_lock lock(g_pipeline_stats.mutex);
-            if (g_pipeline_stats.created_since_save == 0) { return; }
+            if (g_pipeline_stats.created_since_save < PIPELINE_CACHE_MIN_NEW) { return; }
             if (std::chrono::steady_clock::now() - g_pipeline_stats.last_created < PIPELINE_CACHE_SETTLE) { return; }
             g_pipeline_stats.created_since_save = 0;
         }
-        save_pipeline_cache();
+        // tens of MB: not on the main thread
+        if (g_pipeline_cache_writer.joinable()) { g_pipeline_cache_writer.join(); }
+        g_pipeline_cache_writer = std::thread(save_pipeline_cache);
     }
 
     void note_pipeline_created(f64 milliseconds)
@@ -294,6 +301,7 @@ namespace tau::renderer
         gpu_timers::shutdown();
         frame_upload::shutdown();
         pipelines::shutdown();
+        if (g_pipeline_cache_writer.joinable()) { g_pipeline_cache_writer.join(); }
         save_pipeline_cache();
         if (ctx.pipeline_cache != VK_NULL_HANDLE)
         {
@@ -343,22 +351,37 @@ namespace tau::renderer
         return true;
     }
 
+    void wait_timeline(VkSemaphore timeline, u64 value)
+    {
+        constexpr u64 SECOND = 1'000'000'000;
+        constexpr u64 SLOW = 5;
+        constexpr u64 LOST = 30;
+        const VkSemaphoreWaitInfo info = {
+            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
+            .semaphoreCount = 1,
+            .pSemaphores = &timeline,
+            .pValues = &value,
+        };
+        VkResult result = vkWaitSemaphores(ctx.device, &info, SLOW * SECOND);
+        if (result == VK_TIMEOUT)
+        {
+            static std::atomic<bool> told = false;
+            if (!told.exchange(true))
+            {
+                TAU_LOG_ERROR("VULKAN", "The GPU has not finished its work for {} s: a fault or a hang, ending at {} s",
+                              SLOW, LOST);
+            }
+            result = vkWaitSemaphores(ctx.device, &info, (LOST - SLOW) * SECOND);
+        }
+        if (result != VK_SUCCESS) { vk_failed("vkWaitSemaphores", __FILE__, __LINE__, result); }
+    }
+
     void wait_for_frame()
     {
         if (frame_slot_ready) { return; }
 
-        frame_slot_t& slot = ctx.frames[ctx.cur_frame];
-        if (slot.target_timeline_value > 0)
-        {
-            VkSemaphoreWaitInfo wait_info = {
-                .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
-                .semaphoreCount = 1,
-                .pSemaphores = &ctx.timeline_semaphore,
-                .pValues = &slot.target_timeline_value,
-            };
-
-            vkWaitSemaphores(ctx.device, &wait_info, UINT64_MAX);
-        }
+        const frame_slot_t& slot = ctx.frames[ctx.cur_frame];
+        if (slot.target_timeline_value > 0) { wait_timeline(ctx.timeline_semaphore, slot.target_timeline_value); }
         readback::collect(ctx.cur_frame);
         gpu_timers::collect(ctx.cur_frame);
         frame_upload::reset(ctx.cur_frame);

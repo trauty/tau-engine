@@ -76,6 +76,8 @@ namespace tau::runner
         std::string audio;
         // wall seconds after loading
         f64 quit_after = 0.0;
+        // --timings averages from here on
+        f64 timing_warmup = 0.0;
         // every clip player held at this time (seconds), negative: they play
         f64 anim_time = -1.0;
         // needs --size

@@ -26,6 +26,10 @@ import tau_world_grid;
 //   everywhere)
 // MEDIA: TAU_PT_KERNEL_* bits
 
+// a direction a normal map bent below the surface goes up again at its mirror image, as the GI's bounce rays do:
+// weighted before, so a white wall sends on all it gets whatever its normal map
+float3 above_surface(float3 dir, float3 ng) { return dot(dir, ng) < 0.0f ? reflect(dir, ng) : dir; }
+
 // straight-on events (glass passed) per path
 static const uint STRAIGHT_MAX = 32u;
 // the kernels' MEDIA bits

@@ -120,8 +120,9 @@ namespace tau::renderer::pipelines
     // stops after the pipelines in flight; `wait` joins
     TAU_ENGINE_API void warm_cancel(bool wait = false);
 
-    // the first build if none ran; later builds count as late
-    TAU_ENGINE_API void freeze();
+    // the first build if none ran; later builds count as late. False, logged: it could not read some cooked shader
+    // (another engine version's), nothing would be drawn right
+    TAU_ENGINE_API bool freeze();
     TAU_ENGINE_API u32 late_count();
 
     struct named_t

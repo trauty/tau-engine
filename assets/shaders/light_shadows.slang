@@ -62,6 +62,10 @@ bool face_cluster(LightShadowDrawParams* p, uint3 gid, out uint cluster, out Ins
     return true;
 }
 
+// a caster closer to the light than this (m) casts nothing: the shadow rays stop as far short of it (a light just
+// inside a surface still shines)
+static const float LIGHT_SKIN = 0.01f;
+
 // the face's tile-local clip position scaled into the atlas; the tile's edges as clip distances
 FaceVertex face_vertex(LightShadowDrawParams* p, Instance* inst, MeshPart part, LightFace face, uint v)
 {

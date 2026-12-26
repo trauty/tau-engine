@@ -70,8 +70,8 @@ namespace tau::renderer::gi
         pipelines::pipeline_h g_bin;
         pipelines::pipeline_h g_shade_plain;
         pipelines::pipeline_h g_view;
-        // switch far_sides: the fog on the rays of a far side's probes and cache cells from its region's virtual grid
-        // (GiData.anchor_regions)
+        // switches: fog, the rays go through a medium (volumetrics::gi_rays); far_sides, that of a far side's probes
+        // and cache cells from its region's virtual grid (GiData.anchor_regions)
         pipelines::family_h g_bounce;
         pipelines::family_h g_update;
         pipelines::pipeline_h g_overlay_probes;

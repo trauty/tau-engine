@@ -98,7 +98,14 @@ namespace tau::os
     {
         std::ifstream file(path, std::ios::binary);
         if (!file.is_open()) { return std::nullopt; }
-        return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+        // in one read, then what it does not count (a file that grew, one without a size)
+        std::error_code failed;
+        const std::uintmax_t size = std::filesystem::file_size(path, failed);
+        std::string bytes(failed ? 0 : static_cast<size_t>(size), '\0');
+        file.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        bytes.resize(static_cast<size_t>(file.gcount()));
+        if (file) { bytes.append(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()); }
+        return bytes;
     }
 
     std::filesystem::path backup_of(const std::filesystem::path& path)

@@ -127,6 +127,9 @@ namespace tau::renderer
     // after VK_ERROR_SURFACE_LOST_KHR, once the window's swapchain is destroyed; false: no surface
     bool recreate_surface();
 
+    // until the timeline reaches value. A GPU fault can leave it unsignalled for ever: said after 5 s, ended after 30 s
+    // as a lost device
+    void wait_timeline(VkSemaphore timeline, u64 value);
     // until the GPU finished the slot's previous frame; once per frame
     void wait_for_frame();
     // after the frame's submit

@@ -153,6 +153,9 @@ namespace tau::renderer::reflection_probes
             u32 slot = 0;
             u32 first_face = 0;
             bool finish = false;
+            // what the capture reads, kept from the first face's frame
+            graph::buffer_h light_grid;
+            graph::buffer_h decal_grid;
             graph::pass_h capture;
             graph::pass_h filter;
             graph::pass_h prefilter;

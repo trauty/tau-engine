@@ -81,7 +81,11 @@ int main(int argc, char* argv[])
 #endif
 
     // every kernel of the mounted trees built once
-    tau::renderer::pipelines::freeze();
+    if (!tau::renderer::pipelines::freeze())
+    {
+        tau::engine::shutdown();
+        return -1;
+    }
 
     tau::world_t& world = tau::engine::get_active_world();
 

@@ -1824,6 +1824,13 @@ namespace tau::gpu
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
     X(PushConstants, 24)                                                                                               \
     X(GlobalData, 656)                                                                                                 \
+    X(RegionGrids, 40)                                                                                                 \
+    X(RebaseParams, 96)                                                                                                \
+    X(Fsr3Params, 352)                                                                                                 \
+    X(BvhRefitItem, 48)                                                                                                \
+    X(BvhRefitParams, 16)                                                                                              \
+    X(ThumbnailParams, 48)                                                                                             \
+    X(ParticleStarted, 40)                                                                                             \
     X(OverlayInstance, 80)                                                                                             \
     X(OverlayLine, 48)                                                                                                 \
     X(MeshLod, 16)                                                                                                     \
@@ -1875,6 +1882,7 @@ namespace tau::gpu
     X(GiVolume, 192)                                                                                                   \
     X(GiViewParams, 16)                                                                                                \
     X(GiGatherParams, 96)                                                                                              \
+    X(GiGatherSplitParams, 104)                                                                                        \
     X(GiUpscaleParams, 80)                                                                                             \
     X(GiDenoiseParams, 48)                                                                                             \
     X(GiScreenViewParams, 48)                                                                                          \

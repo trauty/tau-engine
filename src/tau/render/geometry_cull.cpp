@@ -742,7 +742,8 @@ namespace tau::renderer::geometry_cull
             const pipelines::pipeline_h pipeline = kind == 0 ? d.opaque
                                                    : clipped ? d.clipped
                                                              : pipelines::kernel(d.masked, 0, kind - 1);
-            if (!(pipeline == bound))
+            // a missing kernel is handle 0, as `bound` is before the first: a draw without a pipeline loses the GPU
+            if (!bound.valid() || !(pipeline == bound))
             {
                 if (!pipelines::bind(rc, pipeline, d.globals)) { continue; }
                 bound = pipeline;

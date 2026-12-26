@@ -285,8 +285,12 @@ namespace tau::renderer::gpu_timers
         }
 
         const f64 period_ms = static_cast<f64>(ctx.properties.limits.timestampPeriod) * 1e-6;
+        // a pass without work on the GPU (an inline buffer update) may end before it began
         const auto pair_ms = [&](size_t pair)
-        { return static_cast<f64>(stamps[pair * 2 + 1] - stamps[pair * 2]) * period_ms; };
+        {
+            const u64 begin = stamps[pair * 2], end = stamps[pair * 2 + 1];
+            return end > begin ? static_cast<f64>(end - begin) * period_ms : 0.0;
+        };
         const size_t pairs = std::min(slot.entries.size(), static_cast<size_t>(count / 2));
 
         history_t& h = ring[ring_next];
