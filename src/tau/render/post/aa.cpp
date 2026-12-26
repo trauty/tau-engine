@@ -36,6 +36,8 @@ namespace tau::renderer::aa
 
     VkExtent2D lod_extent(aa_mode_e mode, VkExtent2D render, VkExtent2D output)
     {
+        // the jitter takes a new sample every frame: a level finer (AMD's bias) and the sum over the frames filters it
+        if (mode == aa_mode_e::TAA) { return {render.width * 2u, render.height * 2u}; }
         if (!upscales(mode)) { return render; }
         const u32 f = mode == aa_mode_e::FSR3 ? 2u : 1u;
         return {output.width * f, output.height * f};

@@ -226,8 +226,8 @@ namespace tau::renderer::exposure
                 return;
             }
             const VkExtent2D extent = graph::extent(g, c.hdr);
-            // the histogram: a 2x2 block per thread
-            const u32 side = c.kind == kind_e::HISTOGRAM ? 32u : 8u;
+            // the histogram: a 4x4 block per thread
+            const u32 side = c.kind == kind_e::HISTOGRAM ? 64u : 8u;
             vkCmdDispatch(rc.cmd, (extent.width + side - 1) / side, (extent.height + side - 1) / side, 1);
         }
 

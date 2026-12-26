@@ -3,6 +3,7 @@
 // changed (SMAAResolvePS), both mixes in linear light. Edges and weights: smaa.slang
 import tau_color;
 import tau_globals;
+import tau_history;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -27,15 +28,18 @@ void cs_smaa_t2x(uint3 tid: SV_DispatchThreadID)
     float3 resolved = current;
     if (p.prev != TAU_BINDLESS_NONE)
     {
-        // as SMAAResolvePS: last frame's blend where the pixel was (its nearest texel: SMAA's point sample), weighted
-        // down where the speed changed
+        // as SMAAResolvePS: last frame's blend where the pixel was, weighted down where the speed changed; through a
+        // cubic on the encoded colours: a bilinear read is softer than this frame, and as the two sub-pixel offsets
+        // take turns at being the soft one, bright edges tremble in motion
         const float2 velocity = -SMAA_DECODE_VELOCITY(SMAASamplePoint(p.motion, uv));
-        const float4 previous = smaa_load_linear(p.prev, int2(floor((uv + velocity) * p.rt_metrics.zw)));
-        const float delta = abs(a * a - previous.a * previous.a) / 5.0f;
+        float4 mid;
+        const float3 last = sample_cubic(getTexture(p.prev), uv + velocity, p.rt_metrics.zw, -0.5f, mid).rgb;
+        const float3 previous = srgb_to_linear(saturate(last));
+        const float delta = abs(a * a - mid.a * mid.a) / 5.0f;
         float weight = 0.5f * saturate(1.0f - sqrt(delta) * SMAA_REPROJECTION_WEIGHT_SCALE);
         // particles move on their own: last frame's are elsewhere
         if (p.coverage != TAU_BINDLESS_NONE) { weight *= saturate(getTexture(p.coverage).Load(int3(int2(tid.xy), 0)).a); }
-        resolved = smaa_to_10_bit(linear_to_srgb(lerp(srgb_to_linear(current), previous.rgb, weight)));
+        resolved = smaa_to_10_bit(linear_to_srgb(lerp(srgb_to_linear(current), previous, weight)));
     }
     getStorageImage(p.resolved)[tid.xy] = float4(resolved, 1.0f);
 }

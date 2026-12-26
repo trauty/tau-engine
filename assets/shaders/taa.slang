@@ -1,7 +1,7 @@
-// TAA (render/post/taa.h): this frame's pixel reconstructed from its 3x3 jittered samples (a Blackman-Harris fit
-// around the pixel centre), last frame's output reprojected by the motion of the 3x3's closest surface (Catmull-Rom
-// in 5 bilinear taps), clipped to the neighbourhood's colour box (mean +- GAMMA spreads in YCoCg, inside its min / max)
-// and blended: 1 / n over a pixel's first frames, at least ALPHA_STILL .. ALPHA_MOVING after. A pixel starts over off
+// TAA (render/post/taa.h): this frame's pixel reconstructed from its 3x3 jittered samples (Lanczos 2 around the pixel
+// centre), last frame's output reprojected by the motion of the 3x3's closest surface (a cubic in 5 bilinear taps),
+// clipped to the neighbourhood's colour box (mean +- GAMMA spreads in YCoCg, in motion inside its min / max) and
+// blended: 1 / n over a pixel's first frames, at least ALPHA_STILL .. ALPHA_MOVING after. A pixel starts over off
 // last frame's screen or where last frame's depth shows another surface. Colours weigh 1 / (1 + luma) throughout
 // (a bright sample does not dominate its edge); the history keeps the linear HDR, the sample count in alpha
 import tau_globals;
@@ -14,17 +14,21 @@ import tau_view;
 static const uint TILE = 10;
 // this frame's least weight once a pixel has history: still, and from a pixel of motion per frame on
 static const float ALPHA_STILL = 0.05f;
-static const float ALPHA_MOVING = 0.1f;
+static const float ALPHA_MOVING = 0.15f;
 static const float N_MAX = 32.0f;
 // its least weight where particles cover a pixel fully: they move on their own, the history there is another place's
 static const float ALPHA_COVERED = 0.7f;
-static const float GAMMA = 1.0f;
+// the box's half size in spreads: still (the jitter alone brings detail in and out of the 3x3) and in motion, from
+// 1 / STILL_ENDS pixels a frame on (the cubic below sharpens at every read: only the box stops that building up)
+static const float STILL_ENDS = 16.0f;
+static const float GAMMA_STILL = 2.0f;
+static const float GAMMA_MOVING = 1.0f;
 // last frame's depth (its 3x3) brackets the surface's within this share of its view distance
 static const float DEPTH_TOL = 0.02f;
-// the Blackman-Harris fit exp(-k d^2): k for a pixel's first frame (wider: no history hides its aliasing yet), and
-// from its fourth on
-static const float SHARP_NEW = 0.75f;
-static const float SHARP = 2.29f;
+// a pixel's first frame takes exp(-WIDE d^2) (no history hides its aliasing yet), Lanczos 2 from its fourth on
+static const float WIDE = 0.75f;
+// the history's cubic: -0.5 is Catmull-Rom; a little more keeps the detail a moving image loses at every resampling
+static const float CUBIC = -0.6f;
 
 groupshared float3 gs_color[TILE * TILE];
 groupshared float gs_depth[TILE * TILE];
@@ -46,33 +50,13 @@ float3 unweigh(float3 w)
 // a sample as the history may hold it: finite, not negative
 float3 sane(float3 c) { return all(c == c) ? clamp(c, 0.0f, 65504.0f) : 0.0f; }
 
-// Catmull-Rom of a bilinear texture at uv in 5 taps (the 4x4's corners dropped, the weights renormalised); centre:
-// the middle tap alone (a bilinear mean of the 2x2 around uv)
-float4 catmull_rom(Texture2D tex, float2 uv, float2 size, out float4 centre)
+// Lanczos 2 of the squared distance (AMD's polynomial of it: no sine)
+float lanczos2(float d2)
 {
-    SamplerState s = getSampler(SAMPLER_LINEAR_CLAMP);
-    const float2 pos = uv * size;
-    const float2 p1 = floor(pos - 0.5f) + 0.5f;
-    const float2 f = pos - p1;
-    const float2 w0 = f * (-0.5f + f * (1.0f - 0.5f * f));
-    const float2 w1 = 1.0f + f * f * (-2.5f + 1.5f * f);
-    const float2 w2 = f * (0.5f + f * (2.0f - 1.5f * f));
-    const float2 w3 = f * f * (-0.5f + 0.5f * f);
-    const float2 w12 = w1 + w2;
-    const float2 t0 = (p1 - 1.0f) / size;
-    const float2 t12 = (p1 + w2 / w12) / size;
-    const float2 t3 = (p1 + 2.0f) / size;
-    centre = tex.SampleLevel(s, t12, 0.0f);
-    const float wc = w12.x * w12.y;
-    const float wt = w12.x * w0.y;
-    const float wl = w0.x * w12.y;
-    const float wr = w3.x * w12.y;
-    const float wb = w12.x * w3.y;
-    const float4 sum = centre * wc + tex.SampleLevel(s, float2(t12.x, t0.y), 0.0f) * wt +
-                       tex.SampleLevel(s, float2(t0.x, t12.y), 0.0f) * wl +
-                       tex.SampleLevel(s, float2(t3.x, t12.y), 0.0f) * wr +
-                       tex.SampleLevel(s, float2(t12.x, t3.y), 0.0f) * wb;
-    return sum / (wc + wt + wl + wr + wb);
+    d2 = min(d2, 4.0f);
+    const float a = 0.4f * d2 - 1.0f;
+    const float b = 0.25f * d2 - 1.0f;
+    return (1.5625f * a * a - 0.5625f) * b * b;
 }
 
 // h moved toward the box's centre onto its surface when outside
@@ -160,7 +144,7 @@ void cs_taa(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID, uint3 
         if (seen)
         {
             float4 mid;
-            const float4 h = catmull_rom(getTexture(p.history), prev_uv, float2(globals.render_size), mid);
+            const float4 h = sample_cubic(getTexture(p.history), prev_uv, float2(globals.render_size), CUBIC, mid);
             // in this frame's exposure
             hist = sane(h.rgb) * history_scale();
             n_prev = max(mid.a, 0.0f);
@@ -170,7 +154,7 @@ void cs_taa(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID, uint3 
 
     // this frame's pixel from its 3x3: sample q sits at q + 0.5 - jitter, so at o - jitter from the pixel's centre;
     // the neighbourhood's colour box
-    const float k = lerp(SHARP_NEW, SHARP, saturate((n - 1.0f) / 3.0f));
+    const float settled = saturate((n - 1.0f) / 3.0f);
     float3 cur = 0.0f;
     float wsum = 0.0f;
     float3 m1 = 0.0f;
@@ -183,7 +167,7 @@ void cs_taa(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID, uint3 
         {
             const float3 c = gs_color[int(centre) + y * int(TILE) + x];
             const float2 d = float2(float(x), float(y)) - globals.jitter;
-            const float w = exp(-k * dot(d, d));
+            const float w = lerp(exp(-WIDE * dot(d, d)), lanczos2(d.x * d.x) * lanczos2(d.y * d.y), settled);
             cur += c * w;
             wsum += w;
             m1 += c;
@@ -192,7 +176,8 @@ void cs_taa(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID, uint3 
             mx = max(mx, c);
         }
     }
-    cur /= wsum;
+    // the negative lobes overshoot
+    cur = clamp(cur / wsum, mn, mx);
 
     float3 result = cur;
     if (n_prev > 0.0f)
@@ -200,9 +185,14 @@ void cs_taa(uint3 tid: SV_DispatchThreadID, uint3 gtid: SV_GroupThreadID, uint3 
         float3 h = weigh(hist);
         const float3 mean = m1 / 9.0f;
         const float3 sd = sqrt(max(m2 / 9.0f - mean * mean, 0.0f));
-        h = clip_to_box(h, max(mn, mean - GAMMA * sd), min(mx, mean + GAMMA * sd));
         const float speed = length(motion * float2(globals.render_size));
-        float alpha = max(1.0f / n, lerp(ALPHA_STILL, ALPHA_MOVING, saturate(speed)));
+        const float moving = saturate(speed);
+        const float narrow = saturate(speed * STILL_ENDS);
+        const float gamma = lerp(GAMMA_STILL, GAMMA_MOVING, narrow);
+        const float3 lo = mean - gamma * sd;
+        const float3 hi = mean + gamma * sd;
+        h = clip_to_box(h, lerp(lo, max(mn, lo), narrow), lerp(hi, min(mx, hi), narrow));
+        float alpha = max(1.0f / n, lerp(ALPHA_STILL, ALPHA_MOVING, moving));
         if (p.covered != 0u)
         {
             const float covered = 1.0f - saturate(color_tex.Load(int3(int2(tid.xy), 0)).a);

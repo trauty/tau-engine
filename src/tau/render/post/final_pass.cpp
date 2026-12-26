@@ -202,8 +202,7 @@ namespace tau::renderer::final_pass
             const output_t& o = *static_cast<const output_t*>(data);
             gpu::OutputPassParams p = o.params;
             p.display = graph::sampled_id(*rc.graph, o.display);
-            if (!pipelines::bind(rc, g_output, frame::view_globals_offset(o.view_hash))) { return; }
-            pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
+            if (!pipelines::bind(rc, g_output, frame::view_globals_offset(o.view_hash), upload_params(p))) { return; }
             vkCmdDraw(rc.cmd, 3, 1, 0, 0);
         }
     } // namespace

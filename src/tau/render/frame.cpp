@@ -494,7 +494,7 @@ namespace tau::renderer::frame
             globals.pixel_spread =
                 view.extent.height ? 2.0f / (std::fabs(view.projection[1][1]) * static_cast<f32>(view.extent.height))
                                    : 0.0f;
-            // the surfaces' derivatives step over the texture levels' grid: finer by the upscaler's bias
+            // the surfaces' derivatives step over the texture levels' grid: finer by the anti-aliasing's bias
             const VkExtent2D lod = aa::lod_extent(view.aa_mode, view.extent, view.output_extent);
             globals.lod_size = {lod.width, lod.height};
         }

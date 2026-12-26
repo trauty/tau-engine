@@ -20,8 +20,9 @@ uint bin_of(float nits)
 float bin_ev100(uint i)
 { return TAU_EXPOSURE_MIN_EV100 + (float(i) + 0.5f) * (TAU_EXPOSURE_EV_RANGE / float(TAU_EXPOSURE_BINS)); }
 
-// a 2x2 block per thread: its mean colour by one bilinear fetch at its centre (luminance is linear, so its luminance is
-// the block's mean); the group's bins in shared memory
+// a 2x2 block of every 4x4, a scattered one (no pattern of the picture lines up with it): its mean colour by one
+// bilinear fetch at its centre (luminance is linear, so its luminance is the block's mean); the group's bins in shared
+// memory
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void cs_exposure_histogram(uint3 tid: SV_DispatchThreadID, uint lane: SV_GroupIndex)
@@ -33,7 +34,8 @@ void cs_exposure_histogram(uint3 tid: SV_DispatchThreadID, uint lane: SV_GroupIn
     Texture2D hdr = getTexture(p.hdr);
     uint2 size;
     hdr.GetDimensions(size.x, size.y);
-    const uint2 base = tid.xy * 2u;
+    const uint pick = hash_lowbias(tid.x + tid.y * 65536u);
+    const uint2 base = tid.xy * 4u + 2u * uint2(pick >> 31u, (pick >> 30u) & 1u);
     if (all(base < size))
     {
         const float2 uv = float2(base + 1u) / float2(size);

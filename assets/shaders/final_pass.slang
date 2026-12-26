@@ -10,6 +10,8 @@ import tau_view;
 #include "tau/rhi/shader_shared.h"
 
 TAU_PARAMS(FinalPassParams, params);
+TAU_PARAMS(OutputPassParams, output_params);
+
 static const float MIDDLE_GREY = 0.18f;
 
 float3 tonemap(float3 c, uint op)
@@ -117,7 +119,7 @@ struct OutputOut
 [Raster("vs_output", "Opaque", 0, 0, "None")]
 OutputOut fs_output(OutputVertex v)
 {
-    const OutputPassParams p = getBufferAs<OutputPassParams>(pc.object_buffer)[0];
+    const OutputPassParams p = output_params;
     Texture2D display = getTexture(p.display);
     uint2 size;
     display.GetDimensions(size.x, size.y);
@@ -129,11 +131,12 @@ OutputOut fs_output(OutputVertex v)
         uint g = rng_seed(px, noise_index(NOISE_GRAIN));
         c += (rng_next(g) - 0.5f) * p.grain;
     }
-    // triangular, +-1 LSB, faded out at black so it does not lift it
+    // triangular, +-1 LSB, faded out at black so it does not lift it; blue noise: its error lies in fine detail alone,
+    // in every frame and over a few
     if ((p.flags & TAU_OUTPUT_DITHER) != 0u)
     {
-        uint s = rng_seed(px, globals.noise_frame + globals.noise_offset);
-        const float tr = rng_next(s) + rng_next(s) - 1.0f;
+        const float u = screen_noise(px, NOISE_DITHER).x;
+        const float tr = u < 0.5f ? sqrt(2.0f * u) - 1.0f : 1.0f - sqrt(2.0f - 2.0f * u);
         c += tr * (1.0f / 255.0f) * saturate(c * 255.0f);
     }
 

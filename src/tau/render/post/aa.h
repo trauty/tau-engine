@@ -23,7 +23,7 @@ namespace tau::renderer::aa
     VkExtent2D render_extent(aa_mode_e mode, f32 render_scale, VkExtent2D output);
 
     // the pixel grid the textures filter for (GlobalData.lod_size): the render resolution, the output's where the mode
-    // upscales; FSR3 twice the output's (AMD's mip bias log2(render / output) - 1: its accumulation resolves the
+    // upscales; TAA and FSR3 twice that (AMD's mip bias log2(render / output) - 1: their accumulation resolves the
     // detail)
     VkExtent2D lod_extent(aa_mode_e mode, VkExtent2D render, VkExtent2D output);
 

@@ -140,7 +140,7 @@ namespace tau::gpu
         uint64_t refl_probes; // ReflProbeData, 0: no probe ready this frame
         uint64_t fog;         // FogData, 0: no fog this frame
         // the pixel grid the surfaces' derivatives step over (texture levels, decals, specular AA): render_size, finer
-        // where the anti-aliasing upscales (aa::lod_extent)
+        // where the anti-aliasing accumulates or upscales (aa::lod_extent)
         uint2 lod_size;
         // last frame's camera position relative to this frame's (this frame's on its first)
         float3 prev_camera_rel;

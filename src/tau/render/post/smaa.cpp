@@ -106,8 +106,8 @@ namespace tau::renderer::smaa
                                  static_cast<f32>(extent.width), static_cast<f32>(extent.height));
         if (t2x)
         {
-            // the geometry right and down (+): SMAA's first T2x subsample, up and left: its second
-            const f32 s = view.jitter.x > 0.0f ? 1.0f : 2.0f;
+            // SMAA's offsets are the sample's, right and down the first: the geometry moved up and left (-)
+            const f32 s = view.jitter.x < 0.0f ? 1.0f : 2.0f;
             params.subsample = vec4(s, s, s, 0.0f);
         }
         params.area = g_area.id();
