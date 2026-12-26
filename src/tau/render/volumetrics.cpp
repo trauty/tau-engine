@@ -17,6 +17,7 @@
 #include "tau/rhi/shader_shared.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -115,6 +116,9 @@ namespace tau::renderer::volumetrics
             // a dense volume touches the main view's frustum
             bool dense_in_view = false;
             bool lights_in_medium = false;
+            // the world's local lights and their shadows (FogData.lights; none: off)
+            frame::world_targets_t::lights_t lights;
+            frame::world_targets_t::local_shadows_t local_shadows;
             u32 view_hash = 0;
             VkExtent2D extent{};
             // the history's: valid (last frame's at the same dims), its blend
@@ -1020,6 +1024,14 @@ namespace tau::renderer::volumetrics
                 }
             }
         }
+
+        // the rays' (FogData.lights, fog_dir_source)
+        void use_lights(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& main)
+        {
+            dir_light_shadows::use(g, pass, main.dir_light);
+            light_grid::use(g, pass, g_frame.lights);
+            light_shadows::use(g, pass, g_frame.local_shadows);
+        }
     } // namespace
 
     void init()
@@ -1102,6 +1114,11 @@ namespace tau::renderer::volumetrics
         }
         g_frame.lights_in_medium = s.light_transmittance && (env.fog_density > 0.0f || in_view > 0);
         g_stats.lights_in_medium = g_frame.lights_in_medium;
+        if (debug.local_lights)
+        {
+            g_frame.lights = w.lights;
+            g_frame.local_shadows = w.local_shadows;
+        }
         gpu::FogData& d = g_frame.data;
         d.albedo = env.fog_albedo;
         d.density = env.fog_density;
@@ -1361,6 +1378,8 @@ namespace tau::renderer::volumetrics
 
     bool dense_media() { return !g_frame.dense.empty(); }
 
+    bool gi_rays() { return g_frame.medium && (g_frame.data.flags & TAU_FOG_RAYS) != 0; }
+
     bool region_source_prev() { return g_frame.region_prev && (g_frame.data.flags & TAU_FOG_RAYS) != 0; }
 
     void fill_globals(const graph::graph_t& g, const frame::view_targets_t& t, gpu::GlobalData& globals)
@@ -1370,6 +1389,7 @@ namespace tau::renderer::volumetrics
         if (!g_frame.lists)
         {
             g_frame.lists = true;
+            base.lights = light_grid::refs(g, g_frame.lights);
             if (!g_frame.volumes.empty())
             {
                 base.volumes =
@@ -1532,9 +1552,20 @@ namespace tau::renderer::volumetrics
         if (g_frame.region_source.valid()) { graph::use(g, pass, g_frame.region_source, graph::access_e::SAMPLED); }
     }
 
+    void use_rays(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& t, bool regions)
+    {
+        use(g, pass, t);
+        use_lights(g, pass, t);
+        if (regions && g_frame.region_source.valid())
+        {
+            graph::use(g, pass, g_frame.region_source, graph::access_e::SAMPLED);
+        }
+    }
+
     void use_source(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& t)
     {
         use_media(g, pass);
+        use_lights(g, pass, t);
         if (t.fog.source.valid()) { graph::use(g, pass, t.fog.source, graph::access_e::SAMPLED); }
         if (g_frame.region_prev) { graph::use(g, pass, g_frame.region_source, graph::access_e::SAMPLED); }
     }

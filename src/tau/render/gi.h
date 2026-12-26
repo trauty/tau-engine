@@ -25,7 +25,8 @@ namespace tau::renderer { struct render_scene_t; }
 // (gi_settings_t.boost_frames): probes and cache entries follow at once, easing back to their hysteresis; a smaller
 // change starts lower on the same ramp (a slow drift stays near the hysteresis); until a point's cascades hold data it
 // reads the GI-off ambient (the fade-in). Local changes (the scene's gi_changes) become regions, at most TAU_GI_REGIONS
-// boxes merged, boosted the same way for as long. The data survives Play / Stop and hot reload; off frees it
+// boxes merged, boosted the same way for as long; the reach of a light or a glowing surface longer (LIGHT_LIFE). The
+// data survives Play / Stop and hot reload; off frees it
 namespace tau::renderer::gi
 {
     constexpr f32 WORLD_EV_DEAD_ZONE = 2.0f;
@@ -46,6 +47,8 @@ namespace tau::renderer::gi
     // a pass reading the irradiance (tau_irradiance.slang), the SH of its sky fallback included (also without GI this
     // frame)
     void use(graph::graph_t& g, graph::pass_h pass, const frame::world_targets_t& w);
+    // how far (m) a glowing surface of that power (render_scene_t::gi_change_t) lights others visibly
+    f32 emitter_reach(f32 power, f32 exposure);
     // this frame's world exposure (the world data holds radiance x it), 0 without GI this frame; after build
     f32 world_exposure();
     // the finest cascade whose window holds pos a probe in from its faces, TAU_GI_CASCADES outside them or without GI
@@ -92,6 +95,8 @@ namespace tau::renderer::gi
         u32 cache_jobs = 0;
         u32 cache_budget = 0;
         u32 cache_dropped = 0;
+        // estimated from the part of the table swept
+        u32 cache_live = 0;
         u32 cache_frames = 0;
         u32 cache_over = 0;
         u32 cache_peak = 0;

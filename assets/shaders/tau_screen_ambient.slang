@@ -1,5 +1,5 @@
 // the ambient's light at a screen pixel, raw radiance: the screen GI (its diffuse under the directional occlusion, its
-// specular x the spec ratio under the specular occlusion), the raw gather under its view (its light for both), else
+// specular x the spec ratio, under the specular occlusion), the raw gather under its view (its light for both), else
 // the probes, else the sky x ambient_scale; the specular's replaced by the reflection probes where they cover. The
 // lighting's ambient and SSR's fallback where the screen doesn't know
 module tau_screen_ambient;
@@ -18,7 +18,7 @@ import tau_sky;
 // the raw gather's nearest texel towards dir as the ambient's light (raw radiance)
 public float3 gather_ambient(ScreenAmbientRefs a, uint2 px, float3 dir)
 {
-    return gather_irradiance(a.gather_sh, a.gather_l1, gather_texel(px, a.gather_scale), dir) /
+    return gather_irradiance(a.gather, gather_texel(px, a.gather_scale), dir) /
            max(globals.exposure, 1e-30f);
 }
 
@@ -30,7 +30,8 @@ public float3 screen_gi(ScreenAmbientRefs a, uint2 px, out GiSide side)
 }
 
 // the visibility the screen GI's occlusion takes at the pixel: the directional occlusion's, without it the side
-// word's near-field obscurance (specular only: has_diffuse false); REGIONS: the view has regions (occlusion_at)
+// word's near-field obscurance (has_diffuse false: the GI's own rays saw it, only the reflection probes take it);
+// REGIONS: the view has regions (occlusion_at)
 public float screen_visibility<let REGIONS : bool>(ScreenAmbientRefs a, uint depth_id, uint2 px, float3 ng, GiSide side,
                                                   out bool has_diffuse)
 {
@@ -54,7 +55,9 @@ public void ambient_light<let REGIONS : bool>(ScreenAmbientRefs a, uint depth_id
     const float3 spec_dir = specular_dominant_dir(n, v, roughness);
     // the specular's occlusion
     float so = 1.0f;
-    if (a.gather_sh != TAU_BINDLESS_NONE)
+    // the diffuse's, taken last: the reflection probes are refit to the light around (so has their occlusion)
+    float factor = 1.0f;
+    if (a.gather != TAU_BINDLESS_NONE)
     {
         diffuse = gather_ambient(a, px, n);
         env = diffuse;
@@ -65,9 +68,10 @@ public void ambient_light<let REGIONS : bool>(ScreenAmbientRefs a, uint depth_id
         const float3 e = screen_gi(a, px, side);
         bool has_diffuse;
         const float vis = screen_visibility<REGIONS>(a, depth_id, px, ng, side, has_diffuse);
-        diffuse = e * (has_diffuse ? occlusion_diffuse(vis) : 1.0f);
+        diffuse = e;
+        if (has_diffuse) { factor = occlusion_factor(vis); }
         so = specular_occlusion(saturate(dot(n, v)), vis, roughness);
-        env = e * side.spec_ratio * so;
+        env = e * side.spec_ratio * (has_diffuse ? so : 1.0f);
     }
     else if (globals.gi != 0u)
     {
@@ -85,4 +89,5 @@ public void ambient_light<let REGIONS : bool>(ScreenAmbientRefs a, uint depth_id
     // refit by the GI only: without it the capture saw the same sky ambient
     env = refl_probe_environment(region_refl_probes(region), env, so, pos, n, spec_dir, roughness, diffuse,
                                  globals.gi != 0);
+    diffuse *= factor;
 }

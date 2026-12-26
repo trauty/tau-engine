@@ -1,6 +1,6 @@
 // the world radiance cache (shader_shared.h TAU_GI_CACHE_*): a spatial hash with checksums, linear probing, cells
-// growing with the distance to the nearest anchor (a view), shading claimed per entry and frame (the same claim whatever the order of
-// requests); radiance x the world exposure
+// growing with the distance to the nearest anchor (a view), shading claimed per entry and frame (the same claim
+// whatever the order of requests); radiance x the world exposure
 module tau_radiance_cache;
 
 import tau_globals;
@@ -10,11 +10,14 @@ import tau_sampling;
 
 #include "tau/rhi/shader_shared.h"
 
+// the checksum of a swept entry: free, but keys may lie past it in its window
+public static const uint CACHE_SWEPT = 1u;
+
 public struct CacheKey
 {
     // home slot
     public uint index;
-    // never 0
+    // above CACHE_SWEPT
     public uint checksum;
     public float cell_size;
 };
@@ -30,8 +33,8 @@ float anchor_distance(GiData* gi, float3 pos)
     return d;
 }
 
-// the view region the anchor nearest pos is the view of (GiData.anchor_regions; 0: the main view's own): the view the GI
-// at pos serves (a far side's probes and cache cells its region's pixels)
+// the view region the anchor nearest pos is the view of (GiData.anchor_regions; 0: the main view's own): the view the
+// GI at pos serves (a far side's probes and cache cells its region's pixels)
 public uint anchor_region(GiData* gi, float3 pos)
 {
     if (gi.anchor_regions == 0u) { return 0u; }
@@ -68,19 +71,22 @@ public CacheKey cache_key(GiData* gi, float3 pos, float3 normal)
     const uint h2 =
         hash_lowbias(uint(q.x) * 73856093u ^ uint(q.y) * 19349663u ^ uint(q.z) * 83492791u ^ extra * 2654435761u);
     k.index = h1 & (TAU_GI_CACHE_ENTRIES - 1u);
-    k.checksum = max(h2, 1u);
+    k.checksum = max(h2, CACHE_SWEPT + 1u);
     return k;
 }
 
 // an entry's words: checksum, radiance, touched, shaded
-uint* cache_word(GiData* gi, uint slot, uint word) { return (uint*)gi.cache + slot * 4u + word; }
+public uint* cache_word(GiData* gi, uint slot, uint word) { return (uint*)gi.cache + slot * 4u + word; }
 
 public uint cache_now(GiData* gi) { return gi.frame + 1u; }
 
-// the key's slot, inserted if needed; ~0u: the window holds other live entries only
+public bool cache_expired(uint touched, uint now) { return now - touched > TAU_GI_CACHE_EVICT; }
+
+// the key's slot, inserted if needed (its other words 0); ~0u: the window holds other keys only. Entries are only freed
+// by the sweep before the frame's inserts: which keys live does not depend on the inserts' order
 public uint cache_find_or_insert(GiData* gi, CacheKey k)
 {
-    // the key further along the window: a stale slot before it is not taken over (a second copy, its history lost)
+    // the key further along the window, past a swept entry
     for (uint i = 0; i < TAU_GI_CACHE_WINDOW; ++i)
     {
         const uint slot = (k.index + i) & (TAU_GI_CACHE_ENTRIES - 1u);
@@ -88,29 +94,18 @@ public uint cache_find_or_insert(GiData* gi, CacheKey k)
         if (checksum == k.checksum) { return slot; }
         if (checksum == 0u) { break; }
     }
-    const uint now = cache_now(gi);
     for (uint i = 0; i < TAU_GI_CACHE_WINDOW; ++i)
     {
         const uint slot = (k.index + i) & (TAU_GI_CACHE_ENTRIES - 1u);
-        uint prev;
-        InterlockedCompareExchange(*cache_word(gi, slot, 0u), 0u, k.checksum, prev);
-        if (prev == 0u || prev == k.checksum) { return slot; }
-        // a stale entry (untouched for EVICT frames) is taken over
-        const uint touched = *cache_word(gi, slot, 2u);
-        if (now - touched > TAU_GI_CACHE_EVICT)
+        uint prev = *cache_word(gi, slot, 0u);
+        if (prev <= CACHE_SWEPT)
         {
-            uint seen;
-            InterlockedCompareExchange(*cache_word(gi, slot, 0u), prev, k.checksum, seen);
-            // won it: the entry starts from scratch
-            if (seen == prev)
-            {
-                *cache_word(gi, slot, 1u) = 0u;
-                *cache_word(gi, slot, 3u) = 0u;
-                return slot;
-            }
-            // someone else inserted the same key meanwhile
-            if (seen == k.checksum) { return slot; }
+            const uint free = prev;
+            InterlockedCompareExchange(*cache_word(gi, slot, 0u), free, k.checksum, prev);
+            if (prev == free) { return slot; }
         }
+        // someone else inserted the same key meanwhile
+        if (prev == k.checksum) { return slot; }
     }
     return ~0u;
 }
@@ -129,7 +124,13 @@ public void cache_insert_and_request(GiData* gi, float3 pos, float3 normal, uint
         return;
     }
     const uint now = cache_now(gi);
-    *cache_word(gi, slot, 2u) = now;
+    if (*cache_word(gi, slot, 2u) != now)
+    {
+        uint touched;
+        InterlockedExchange(*cache_word(gi, slot, 2u), now, touched);
+        // the sweep frees it some frames after its time, by its slot: until then it starts over just as well
+        if (touched != now && cache_expired(touched, now)) { *cache_word(gi, slot, 3u) = 0u; }
+    }
 
     const uint shaded = *cache_word(gi, slot, 3u);
     // shaded lately, and no region holding it changed since
@@ -167,6 +168,25 @@ public bool cache_lookup(GiData* gi, float3 pos, float3 normal, out float3 radia
             if (e.w == 0u) { return false; }
             radiance = unpack_rgb9e5(e.y);
             slot = s;
+            return true;
+        }
+        if (e.x == 0u) { return false; }
+    }
+    return false;
+}
+
+// the entry at pos without inserting, valid once shaded
+public bool cache_lookup(GiData* gi, float3 pos, float3 normal, out float3 radiance)
+{
+    radiance = 0.0f;
+    const CacheKey k = cache_key(gi, pos, normal);
+    for (uint i = 0; i < TAU_GI_CACHE_WINDOW; ++i)
+    {
+        const uint4 e = ((uint4*)gi.cache)[(k.index + i) & (TAU_GI_CACHE_ENTRIES - 1u)];
+        if (e.x == k.checksum)
+        {
+            if (e.w == 0u || cache_expired(e.z, cache_now(gi))) { return false; }
+            radiance = unpack_rgb9e5(e.y);
             return true;
         }
         if (e.x == 0u) { return false; }

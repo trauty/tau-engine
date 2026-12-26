@@ -1,10 +1,10 @@
 #include "gi_screen.h"
 
-#include "tau/hash.h"
 #include "tau/profiling.h"
 #include "tau/render/gi.h"
 #include "tau/render/gi_occlusion.h"
 #include "tau/render/history.h"
+#include "tau/render/post/exposure.h"
 #include "tau/render/rebase.h"
 #include "tau/render/regions.h"
 #include "tau/render/settings.h"
@@ -18,7 +18,6 @@
 #include "tau/rhi/shader_shared.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstring>
 
 namespace tau::renderer::gi_screen
@@ -31,6 +30,7 @@ namespace tau::renderer::gi_screen
 
         // switch: the view's regions
         pipelines::family_h g_gather;
+        pipelines::family_h g_gather_prior;
         // compat: the split gather's rays, bins, order, trace and shade; the rays and shade by the regions switch
         pipelines::pipeline_h g_gather_split[5];
         pipelines::family_h g_gather_rays;
@@ -48,18 +48,22 @@ namespace tau::renderer::gi_screen
             // the full-res history's frame-count cap and the cap's last value
             f32 n_cap = 1.0f;
             f32 n_max = 0.0f;
-            // its denoised pair is declared (the gather view keeps it without the whole chain)
+            // its frames since the history started
+            u32 age = 0;
+            // its denoised gather is declared (the gather view keeps it without the whole chain)
             bool allocated = false;
             // the young blur: the view's matrix last frame, the frames it has left
             mat4 young_view = mat4::zero();
             u32 young_left = 0;
-            // the frames without the gather's limit left after its history started over
-            u32 restart_left = 0;
+            // its histories' light is divided by the directional occlusion's factor
+            bool unoccluded = false;
         };
         history::view_map_t<view_state_t> g_views;
 
         struct gather_pass_t
         {
+            // g_gather or g_gather_prior (compat's split: its own)
+            pipelines::family_h kernel;
             graph::image_h depth;
             graph::image_h normal;
             graph::image_h albedo;
@@ -69,15 +73,17 @@ namespace tau::renderer::gi_screen
             visbuffer::drawn_lod_t lod;
             frame::view_targets_t::gi_screen_t out;
             // invalid: no history
-            graph::image_h prev_sh;
-            graph::image_h prev_l1;
-            graph::image_h prev_guide;
+            graph::image_h prev_gather;
             graph::image_h prev_gi;
+            graph::image_h light;
+            graph::image_h prev_light;
+            f32 light_max = 0.0f;
+            f32 light_weight = 0.0f;
+            f32 prior = 0.0f;
             f32 n_max = 0.0f;
             f32 n_dyn = 0.0f;
             u32 view_hash = 0;
-            u32 young = 0;
-            f32 limit = TAU_GI_GATHER_LIMIT;
+            f32 limit = 0.0f;
             // the region kernels
             bool regions = false;
         };
@@ -92,19 +98,22 @@ namespace tau::renderer::gi_screen
                 .motion = graph::storage_id(g, d.motion),
                 .vis = visbuffer::drawn_lod_vis(g, d.lod),
                 .prev_color = graph::sampled_id(g, d.prev_color),
-                .sh = graph::storage_id(g, d.out.sh),
-                .l1 = graph::storage_id(g, d.out.l1),
+                .gather = graph::storage_id(g, d.out.gather),
                 .aux = graph::storage_id(g, d.out.aux),
-                .guide = graph::storage_id(g, d.out.guide),
                 .scale = d.out.scale,
-                .young = d.young,
-                .prev_sh = graph::storage_id(g, d.prev_sh),
-                .prev_l1 = graph::storage_id(g, d.prev_l1),
-                .prev_guide = graph::storage_id(g, d.prev_guide),
+                .prev_gather = graph::storage_id(g, d.prev_gather),
                 .prev_gi = graph::storage_id(g, d.prev_gi),
                 .n_max = d.n_max,
                 .n_dyn = d.n_dyn,
                 .limit = d.limit,
+                .occlusion = graph::storage_id(g, d.out.occlusion),
+                .occlusion_guide = graph::storage_id(g, d.out.occlusion_guide),
+                .occlusion_scale = d.out.occlusion_scale,
+                .light = graph::storage_id(g, d.light),
+                .prev_light = graph::storage_id(g, d.prev_light),
+                .light_max = d.light_max,
+                .prior = d.prior,
+                .light_weight = d.light_weight,
             };
         }
 
@@ -113,15 +122,14 @@ namespace tau::renderer::gi_screen
             const gather_pass_t& d = *static_cast<const gather_pass_t*>(data);
             const graph::graph_t& g = *rc.graph;
             const gpu::GiGatherParams p = gather_params(g, d);
-            if (!pipelines::bind(rc, pipelines::kernel(g_gather, d.regions ? 1u : 0u),
-                                 frame::view_globals_offset(d.view_hash)))
+            if (!pipelines::bind(rc, pipelines::kernel(d.kernel, d.regions ? 1u : 0u),
+                                 frame::view_globals_offset(d.view_hash), upload_params(p)))
             {
                 return;
             }
             // region pixels' rays through the virtual grid's source
-            pipelines::push(rc.cmd,
-                            {upload_frame_data(&p, sizeof(p)), d.regions ? volumetrics::region_fog() : 0, 0, 0});
-            const VkExtent2D extent = graph::extent(g, d.out.sh);
+            pipelines::push(rc.cmd, {0, d.regions ? volumetrics::region_fog() : 0, 0, 0});
+            const VkExtent2D extent = graph::extent(g, d.out.gather);
             vkCmdDispatch(rc.cmd, (extent.width + TAU_GI_GATHER_GROUP - 1) / TAU_GI_GATHER_GROUP,
                           (extent.height + TAU_GI_GATHER_GROUP - 1) / TAU_GI_GATHER_GROUP, 1);
         }
@@ -143,10 +151,10 @@ namespace tau::renderer::gi_screen
             const pipelines::pipeline_h kernel = d.stage == 0   ? pipelines::kernel(g_gather_rays, switches)
                                                  : d.stage == 4 ? pipelines::kernel(g_gather_shade, switches)
                                                                 : g_gather_split[d.stage];
-            if (!pipelines::bind(rc, kernel, frame::view_globals_offset(d.base.view_hash))) { return; }
-            pipelines::push(rc.cmd,
-                            {upload_frame_data(&p, sizeof(p)), d.base.regions ? volumetrics::region_fog() : 0, 0, 0});
-            const VkExtent2D extent = graph::extent(g, d.base.out.sh);
+            const u32 globals = frame::view_globals_offset(d.base.view_hash);
+            if (!pipelines::bind(rc, kernel, globals, upload_params(p))) { return; }
+            pipelines::push(rc.cmd, {0, d.base.regions ? volumetrics::region_fog() : 0, 0, 0});
+            const VkExtent2D extent = graph::extent(g, d.base.out.gather);
             if (d.stage == 1) { vkCmdDispatch(rc.cmd, 1, 1, 1); }
             else if (d.stage == 3)
             {
@@ -164,19 +172,17 @@ namespace tau::renderer::gi_screen
         void record_gather_split_clear(const graph::record_ctx_t& rc, const void* data)
         {
             const gather_split_t& d = *static_cast<const gather_split_t*>(data);
-            const VkExtent2D extent = graph::extent(*rc.graph, d.base.out.sh);
+            const VkExtent2D extent = graph::extent(*rc.graph, d.base.out.gather);
             vkCmdFillBuffer(rc.cmd, graph::buffer(*rc.graph, d.rays), u64(extent.width) * extent.height * 64,
                             TAU_GI_GATHER_BINS * 4, 0u);
         }
 
         struct denoise_pass_t
         {
-            graph::image_h in_sh;
-            graph::image_h in_l1;
-            graph::image_h out_sh;
-            graph::image_h out_l1;
-            graph::image_h guide;
+            graph::image_h gather_in;
+            graph::image_h gather_out;
             graph::image_h aux;
+            graph::image_h light;
             u32 axis = 0;
             u32 radius = 0;
             u32 young_radius = 0;
@@ -191,25 +197,22 @@ namespace tau::renderer::gi_screen
             const denoise_pass_t& d = *static_cast<const denoise_pass_t*>(data);
             const graph::graph_t& g = *rc.graph;
             const gpu::GiDenoiseParams p = {
-                .in_sh = graph::storage_id(g, d.in_sh),
-                .in_l1 = graph::storage_id(g, d.in_l1),
-                .out_sh = graph::storage_id(g, d.out_sh),
-                .out_l1 = graph::storage_id(g, d.out_l1),
-                .guide = graph::storage_id(g, d.guide),
+                .gather_in = graph::storage_id(g, d.gather_in),
+                .gather_out = graph::storage_id(g, d.gather_out),
                 .aux = graph::storage_id(g, d.aux),
                 .axis = d.axis,
                 .radius = d.radius,
                 .young_radius = d.young_radius,
                 .scale = d.scale,
                 .settled = d.settled,
+                .light = graph::storage_id(g, d.light),
             };
             if (!pipelines::bind(rc, pipelines::kernel(g_denoise, d.regions ? 1u : 0u),
-                                 frame::view_globals_offset(d.view_hash)))
+                                 frame::view_globals_offset(d.view_hash), upload_params(p)))
             {
                 return;
             }
-            pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
-            const VkExtent2D extent = graph::extent(g, d.out_sh);
+            const VkExtent2D extent = graph::extent(g, d.gather_out);
             const u32 along = d.axis == 0 ? extent.width : extent.height;
             const u32 across = d.axis == 0 ? extent.height : extent.width;
             vkCmdDispatch(rc.cmd, (along + TAU_GI_DENOISE_GROUP - 1) / TAU_GI_DENOISE_GROUP, across, 1);
@@ -217,9 +220,7 @@ namespace tau::renderer::gi_screen
 
         struct upscale_pass_t
         {
-            graph::image_h sh;
-            graph::image_h l1;
-            graph::image_h guide;
+            graph::image_h gather;
             graph::image_h aux;
             graph::image_h depth;
             graph::image_h normal;
@@ -245,9 +246,7 @@ namespace tau::renderer::gi_screen
             const bool history = d.gi_in.valid();
             return {
                 .fixup = graph::address(g, d.fixup),
-                .sh = graph::storage_id(g, d.sh),
-                .l1 = graph::storage_id(g, d.l1),
-                .guide = graph::storage_id(g, d.guide),
+                .gather = graph::storage_id(g, d.gather),
                 .aux = graph::storage_id(g, d.aux),
                 .depth = graph::sampled_id(g, d.depth),
                 .normal = graph::storage_id(g, d.normal),
@@ -265,23 +264,18 @@ namespace tau::renderer::gi_screen
             };
         }
 
-        // the fixup's list: no pixels, no groups (the first listed pixel sets the args' y and z)
         void record_fixup_clear(const graph::record_ctx_t& rc, const void* data)
-        {
-            const VkBuffer b = graph::buffer(*rc.graph, *static_cast<const graph::buffer_h*>(data));
-            vkCmdFillBuffer(rc.cmd, b, 0, TAU_GI_FIXUP_HEADER * 4, 0u);
-        }
+        { graph::clear_lists(rc, *static_cast<const graph::buffer_h*>(data), 1); }
 
         void record_upscale(const graph::record_ctx_t& rc, const void* data)
         {
             const upscale_pass_t& d = *static_cast<const upscale_pass_t*>(data);
             const gpu::GiUpscaleParams p = upscale_params(*rc.graph, d);
             if (!pipelines::bind(rc, pipelines::kernel(g_upscale, d.regions ? 1u : 0u),
-                                 frame::view_globals_offset(d.view_hash)))
+                                 frame::view_globals_offset(d.view_hash), upload_params(p)))
             {
                 return;
             }
-            pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(*rc.graph, d.gi_out);
             vkCmdDispatch(rc.cmd, (extent.width + TAU_GI_UPSCALE_GROUP - 1) / TAU_GI_UPSCALE_GROUP,
                           (extent.height + TAU_GI_UPSCALE_GROUP - 1) / TAU_GI_UPSCALE_GROUP, 1);
@@ -292,18 +286,16 @@ namespace tau::renderer::gi_screen
             const upscale_pass_t& d = *static_cast<const upscale_pass_t*>(data);
             const gpu::GiUpscaleParams p = upscale_params(*rc.graph, d);
             if (!pipelines::bind(rc, pipelines::kernel(g_fixup, d.regions ? 1u : 0u),
-                                 frame::view_globals_offset(d.view_hash)))
+                                 frame::view_globals_offset(d.view_hash), upload_params(p)))
             {
                 return;
             }
-            pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             vkCmdDispatchIndirect(rc.cmd, graph::buffer(*rc.graph, d.fixup), 0);
         }
 
         struct view_pass_t
         {
-            graph::image_h sh;
-            graph::image_h l1;
+            graph::image_h gather;
             graph::image_h aux;
             graph::image_h color;
             graph::image_h normal;
@@ -322,8 +314,7 @@ namespace tau::renderer::gi_screen
             const view_pass_t& d = *static_cast<const view_pass_t*>(data);
             const graph::graph_t& g = *rc.graph;
             const gpu::GiScreenViewParams p = {
-                .sh = graph::storage_id(g, d.sh),
-                .l1 = graph::storage_id(g, d.l1),
+                .gather = graph::storage_id(g, d.gather),
                 .aux = graph::storage_id(g, d.aux),
                 .scale = d.scale,
                 .color = graph::storage_id(g, d.color),
@@ -335,8 +326,7 @@ namespace tau::renderer::gi_screen
                 .occlusion_guide = graph::storage_id(g, d.occlusion_guide),
                 .occlusion_scale = d.occlusion_scale,
             };
-            if (!pipelines::bind(rc, g_view, frame::view_globals_offset(d.view_hash))) { return; }
-            pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
+            if (!pipelines::bind(rc, g_view, frame::view_globals_offset(d.view_hash), upload_params(p))) { return; }
             const VkExtent2D extent = graph::extent(g, d.color);
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
         }
@@ -353,15 +343,6 @@ namespace tau::renderer::gi_screen
             return vs.young_left > 0;
         }
 
-        // the limit on a ray's light: none for TAU_GI_YOUNG_FRAMES after a view's history started over (every pixel is
-        // fresh, the view would fade in from black)
-        f32 ray_limit(view_state_t& vs, bool restart)
-        {
-            if (restart) { vs.restart_left = TAU_GI_YOUNG_FRAMES; }
-            else if (vs.restart_left > 0) { vs.restart_left--; }
-            return vs.restart_left > 0 ? TAU_GI_RADIANCE_MAX : TAU_GI_GATHER_LIMIT;
-        }
-
         void use_occlusion(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& t)
         {
             if (!t.gi_screen.occlusion.valid()) { return; }
@@ -373,6 +354,7 @@ namespace tau::renderer::gi_screen
     void init()
     {
         g_gather = pipelines::find_family(GATHER_PATH, "cs_gi_gather", {"regions"});
+        g_gather_prior = pipelines::find_family(GATHER_PATH, "cs_gi_gather_prior", {"regions"});
         const char* split[] = {"cs_gi_gather_rays", "cs_gi_gather_bins", "cs_gi_gather_order", "cs_gi_gather_trace",
                                "cs_gi_gather_shade"};
         // [SoftwareRaysOnly]: devices with ray queries have none
@@ -391,6 +373,7 @@ namespace tau::renderer::gi_screen
     void shutdown()
     {
         g_gather = {};
+        g_gather_prior = {};
         for (pipelines::pipeline_h& h : g_gather_split) { h = {}; }
         g_gather_rays = {};
         g_gather_shade = {};
@@ -413,12 +396,9 @@ namespace tau::renderer::gi_screen
             [&g](view_state_t& vs)
             {
                 if (!vs.allocated) { return; }
-                for (const char* name : {"GiDenoisedSH", "GiDenoisedL1"})
+                if (graph::persistent_alive(g, "GiDenoised", vs.view_hash))
                 {
-                    if (graph::persistent_alive(g, name, vs.view_hash))
-                    {
-                        graph::release_persistent(g, name, vs.view_hash);
-                    }
+                    graph::release_persistent(g, "GiDenoised", vs.view_hash);
                 }
                 vs = {.view_hash = vs.view_hash};
             });
@@ -449,20 +429,19 @@ namespace tau::renderer::gi_screen
         o.scale = scale;
         // its view: the raw gather, no history (the chain starts over after it)
         o.lit_from_gather = debug_view == frame::debug_view_e::GI_GATHER;
-        const history::pair_t guide =
-            history::persistent_pair(g, t.history, "GiGatherGuide", storage(VK_FORMAT_R32_UINT, w, h));
-        o.sh = image("GiGatherSH", VK_FORMAT_R16G16B16A16_SFLOAT);
-        o.l1 = image("GiGatherL1", VK_FORMAT_R16G16_SFLOAT);
+        o.gather = image("GiGather", VK_FORMAT_R32G32B32A32_UINT);
         o.aux = image("GiGatherAux", VK_FORMAT_R32_UINT);
-        o.guide = guide.current;
         // last frame's denoise output is this frame's gather history (read before the denoise rewrites it)
-        o.denoised_sh =
-            graph::persistent_image(g, "GiDenoisedSH", storage(VK_FORMAT_R16G16B16A16_SFLOAT, w, h), view.name_hash);
-        o.denoised_l1 =
-            graph::persistent_image(g, "GiDenoisedL1", storage(VK_FORMAT_R16G16_SFLOAT, w, h), view.name_hash);
+        const bool unoccluded = s.occlusion != gi_occlusion_e::OFF;
+        const bool same = vs.unoccluded == unoccluded;
+        vs.unoccluded = unoccluded;
+        o.denoised =
+            graph::persistent_image(g, "GiDenoised", storage(VK_FORMAT_R32G32B32A32_UINT, w, h), view.name_hash);
         vs.allocated = true;
         history::pair_t gi;
         history::pair_t side;
+        const history::pair_t light =
+            history::persistent_pair(g, t.history, "GiLight", storage(VK_FORMAT_R32G32_UINT, w, h));
         if (!o.lit_from_gather)
         {
             // copied by noise readbacks
@@ -475,13 +454,10 @@ namespace tau::renderer::gi_screen
             o.side = side.current;
         }
         // the chain whole last frame (the gather view declares no full-res pair: the chain starts over after it)
-        const bool valid = !o.lit_from_gather && guide.valid && gi.valid && side.valid;
-        // a rebased view's: the guides' normals and the denoised L1 turned into this frame's world
-        if (valid)
-        {
-            rebase::add_guides(g, t, guide.previous);
-            rebase::add_sh(g, t, o.denoised_sh, o.denoised_l1);
-        }
+        const bool valid = !o.lit_from_gather && same && gi.valid && side.valid && light.valid;
+        // a rebased view's: the denoised gather turned into this frame's world
+        if (valid) { rebase::add_gather(g, t, o.denoised); }
+        vs.age = valid ? vs.age + 1 : 0;
         // the full-res history's cap: 1 as it starts over, 8 after a full lighting change (8 / the share after a
         // smaller one), one more per frame
         if (!valid) { vs.n_cap = 1.0f; }
@@ -499,7 +475,13 @@ namespace tau::renderer::gi_screen
         const f32 gather_max = std::clamp(TAU_GI_GATHER_HISTORY_S / dt, 2.0f, 64.0f);
         const f32 gather_dyn = std::min(std::max(TAU_GI_HISTORY_DYN_S / dt, 2.0f), gather_max);
 
+        const bool moving = young(vs, view, !valid);
+
+        // the gather divides by it, but for its own view (nothing multiplies there)
+        if (!o.lit_from_gather) { gi_occlusion::build(g, t, valid ? gi.previous : graph::image_h{}); }
+
         gather_pass_t gp = {
+            .kernel = g_gather,
             .depth = t.scene_depth,
             .normal = t.gbuffer.normal,
             .albedo = t.gbuffer.albedo,
@@ -508,15 +490,23 @@ namespace tau::renderer::gi_screen
             .prev_color = t.prev.color,
             .lod = visbuffer::drawn_lod(t),
             .out = o,
-            .prev_sh = valid ? o.denoised_sh : graph::image_h{},
-            .prev_l1 = valid ? o.denoised_l1 : graph::image_h{},
-            .prev_guide = valid ? guide.previous : graph::image_h{},
+            .prev_gather = valid ? o.denoised : graph::image_h{},
             .prev_gi = valid ? gi.previous : graph::image_h{},
+            .light = light.current,
+            .prev_light = valid ? light.previous : graph::image_h{},
+            .light_max = moving ? TAU_GI_LIGHT_MOVING_FRAMES : TAU_GI_LIGHT_FRAMES,
+            .light_weight = vs.n_cap,
+            .prior = TAU_GI_GATHER_PRIOR * std::clamp((vs.n_cap - TAU_GI_GATHER_PRIOR_FROM) /
+                                                          (TAU_GI_GATHER_PRIOR_FULL - TAU_GI_GATHER_PRIOR_FROM),
+                                                      0.0f, moving && !o.lit_from_gather ? 1.0f : 0.0f),
             .n_max = gather_max,
             .n_dyn = gather_dyn,
             .view_hash = view.name_hash,
-            .young = young(vs, view, !t.history.valid) ? 1u : 0u,
-            .limit = ray_limit(vs, !t.history.valid),
+            // by the picture's light, only while the view moves (fresh pixels all over it); not in a history's first
+            // frames, it would fade in from black; its own view: every ray as it is
+            .limit = moving && vs.age >= TAU_GI_YOUNG_FRAMES && !o.lit_from_gather
+                         ? TAU_GI_GATHER_LIMIT * exposure::stats(view.name_hash).light
+                         : 0.0f,
             .regions = regions::active(t),
         };
         const auto gather_uses = [&](graph::pass_h pass)
@@ -524,19 +514,19 @@ namespace tau::renderer::gi_screen
             regions::use(g, pass, t);
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
             // the rays through the fog
-            volumetrics::use(g, pass, t);
-            if (gp.regions) { volumetrics::use_region_source(g, pass); }
+            volumetrics::use_rays(g, pass, t, gp.regions);
             graph::use(g, pass, t.gbuffer.albedo, access_e::SAMPLED);
             for (const graph::image_h im : {t.gbuffer.normal, t.gbuffer.motion})
             {
                 graph::use(g, pass, im, access_e::STORAGE_READ);
             }
             if (gp.prev_color.valid()) { graph::use(g, pass, gp.prev_color, access_e::SAMPLED); }
-            for (const graph::image_h im : {gp.prev_sh, gp.prev_l1, gp.prev_guide, gp.prev_gi})
+            use_occlusion(g, pass, t);
+            for (const graph::image_h im : {gp.prev_gather, gp.prev_gi, gp.prev_light})
             {
                 if (im.valid()) { graph::use(g, pass, im, access_e::STORAGE_READ); }
             }
-            for (const graph::image_h im : {o.sh, o.l1, o.aux, o.guide})
+            for (const graph::image_h im : {o.gather, o.aux, gp.light})
             {
                 graph::use(g, pass, im, access_e::STORAGE_WRITE);
             }
@@ -574,14 +564,25 @@ namespace tau::renderer::gi_screen
             }
         }
 
-        // the denoise: along x into a temporary, along y into the denoised pair
-        const graph::image_h tmp_sh = image("GiDenoiseTmpSH", VK_FORMAT_R16G16B16A16_SFLOAT);
-        const graph::image_h tmp_l1 = image("GiDenoiseTmpL1", VK_FORMAT_R16G16_SFLOAT);
+        if (gp.prior > 0.0f)
+        {
+            gp.kernel = g_gather_prior;
+            pass = graph::add_pass(g, "GiGatherPrior", &record_gather, gp);
+            regions::use(g, pass, t);
+            graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
+            graph::use(g, pass, t.gbuffer.normal, access_e::STORAGE_READ);
+            graph::use(g, pass, o.aux, access_e::STORAGE_READ);
+            graph::use(g, pass, o.gather, access_e::STORAGE_READ_WRITE);
+            gi::use(g, pass, world);
+        }
+
+        // the denoise: along x into a temporary, along y into the denoised gather
+        const graph::image_h tmp = image("GiDenoiseTmp", VK_FORMAT_R32G32B32A32_UINT);
         denoise_pass_t dp = {
-            .guide = o.guide,
             .aux = o.aux,
+            .light = light.current,
             .radius = s.denoise_radius,
-            .young_radius = gp.young != 0 ? TAU_GI_YOUNG_RADIUS : 0u,
+            .young_radius = moving ? TAU_GI_DENOISE_MAX_RADIUS : s.denoise_radius,
             .scale = scale,
             .settled = s.denoise_settled,
             .view_hash = view.name_hash,
@@ -590,26 +591,21 @@ namespace tau::renderer::gi_screen
         for (u32 axis = 0; axis < 2; axis++)
         {
             dp.axis = axis;
-            dp.in_sh = axis == 0 ? o.sh : tmp_sh;
-            dp.in_l1 = axis == 0 ? o.l1 : tmp_l1;
-            dp.out_sh = axis == 0 ? tmp_sh : o.denoised_sh;
-            dp.out_l1 = axis == 0 ? tmp_l1 : o.denoised_l1;
+            dp.gather_in = axis == 0 ? o.gather : tmp;
+            dp.gather_out = axis == 0 ? tmp : o.denoised;
             pass = graph::add_pass(g, axis == 0 ? "GiDenoiseX" : "GiDenoiseY", &record_denoise, dp);
-            for (const graph::image_h im : {dp.in_sh, dp.in_l1, o.guide, o.aux})
+            for (const graph::image_h im : {dp.gather_in, o.aux, dp.light})
             {
                 graph::use(g, pass, im, access_e::STORAGE_READ);
             }
             regions::use(g, pass, t);
-            graph::use(g, pass, dp.out_sh, access_e::STORAGE_WRITE);
-            graph::use(g, pass, dp.out_l1, access_e::STORAGE_WRITE);
+            graph::use(g, pass, dp.gather_out, access_e::STORAGE_WRITE);
         }
         if (o.lit_from_gather) { return; }
 
         // the upscale + temporal into the full-res GI, then the pixels no tap matched
         const upscale_pass_t up = {
-            .sh = o.denoised_sh,
-            .l1 = o.denoised_l1,
-            .guide = o.guide,
+            .gather = o.denoised,
             .aux = o.aux,
             .depth = t.scene_depth,
             .normal = t.gbuffer.normal,
@@ -621,8 +617,7 @@ namespace tau::renderer::gi_screen
             .side_in = valid ? side.previous : graph::image_h{},
             .gi_out = o.gi,
             .side_out = o.side,
-            .fixup = graph::create_buffer(g, "GiFixup",
-                                          {(u64(TAU_GI_FIXUP_HEADER) + u64(extent.width) * extent.height) * 4}),
+            .fixup = graph::create_buffer(g, "GiFixup", {(u64(TAU_LIST_HEAD) + u64(extent.width) * extent.height) * 4}),
             .scale = scale,
             .n_max = n_max,
             .n_dyn = n_dyn,
@@ -633,7 +628,7 @@ namespace tau::renderer::gi_screen
         graph::use(g, pass, up.fixup, access_e::TRANSFER_DST);
         const auto upscale_reads = [&](graph::pass_h ps)
         {
-            for (const graph::image_h im : {up.sh, up.l1, up.guide, up.aux, up.normal, up.material, up.motion})
+            for (const graph::image_h im : {up.gather, up.aux, up.normal, up.material, up.motion})
             {
                 graph::use(g, ps, im, access_e::STORAGE_READ);
             }
@@ -653,8 +648,6 @@ namespace tau::renderer::gi_screen
         pass = graph::add_pass(g, "GiUpscale", &record_upscale, up);
         upscale_reads(pass);
         graph::use(g, pass, up.fixup, access_e::STORAGE_READ_WRITE);
-        // reads no GI: fills the gap before the fixup's barrier
-        gi_occlusion::build(g, t);
         pass = graph::add_pass(g, "GiUpscaleFixup", &record_fixup, up);
         upscale_reads(pass);
         graph::use(g, pass, up.fixup, access_e::INDIRECT);
@@ -665,11 +658,7 @@ namespace tau::renderer::gi_screen
     void use_lit(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& t)
     {
         const frame::view_targets_t::gi_screen_t& o = t.gi_screen;
-        if (o.lit_from_gather)
-        {
-            graph::use(g, pass, o.sh, graph::access_e::STORAGE_READ);
-            graph::use(g, pass, o.l1, graph::access_e::STORAGE_READ);
-        }
+        if (o.lit_from_gather) { graph::use(g, pass, o.gather, graph::access_e::STORAGE_READ); }
         else if (o.gi.valid())
         {
             graph::use(g, pass, o.gi, graph::access_e::STORAGE_READ);
@@ -683,8 +672,7 @@ namespace tau::renderer::gi_screen
         gpu::ScreenAmbientRefs a = {};
         if (s.lit_from_gather)
         {
-            a.gather_sh = graph::storage_id(g, s.sh);
-            a.gather_l1 = graph::storage_id(g, s.l1);
+            a.gather = graph::storage_id(g, s.gather);
             a.gather_scale = s.scale;
         }
         else if (s.gi.valid())
@@ -728,7 +716,7 @@ namespace tau::renderer::gi_screen
                                           VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT});
         t.scene_color = color;
         // no gather this frame (GI off, nothing drawn): black
-        if (!o.sh.valid())
+        if (!o.gather.valid())
         {
             const graph::pass_h pass =
                 graph::add_pass(g, "GiScreenViewClear", [](const graph::record_ctx_t&, const void*) {});
@@ -736,8 +724,7 @@ namespace tau::renderer::gi_screen
             return;
         }
         const view_pass_t data = {
-            .sh = o.sh,
-            .l1 = o.l1,
+            .gather = o.gather,
             .aux = o.aux,
             .color = color,
             .normal = t.gbuffer.normal,
@@ -752,7 +739,7 @@ namespace tau::renderer::gi_screen
         };
         const graph::pass_h pass = graph::add_pass(g, "GiScreenView", &record_view, data);
         for (const graph::image_h im :
-             {data.sh, data.l1, data.aux, data.normal, data.gi, data.occlusion, data.occlusion_guide})
+             {data.gather, data.aux, data.normal, data.gi, data.occlusion, data.occlusion_guide})
         {
             if (im.valid()) { graph::use(g, pass, im, access_e::STORAGE_READ); }
         }

@@ -314,16 +314,22 @@ namespace tau::renderer
         // this frame's world boxes the GI's world data no longer matches (gi.h): what an instance shows to probe rays
         // (came, went, re-materialed, another mesh, a material or mesh edited), decal and local light edits (old and
         // new box), a mover once it settles (size: its own box's largest side, the GI skips small ones; 0 otherwise)
+        // light: the box is a light's reach. power: a glowing instance's, its brightest channel (nits) x its largest
+        // face (m^2): what it lights changed too, as far as the exposure shows it (gi::emitter_reach)
         struct gi_change_t
         {
             vec3 lo;
             vec3 hi;
             f32 size = 0.0f;
+            f32 power = 0.0f;
+            bool light = false;
         };
         std::vector<gi_change_t> gi_changes;
         // per instance slot: what probe rays saw of it at the last derive (0: nothing); its mesh or a material was
         // reloaded (the derive takes it as edited)
         std::vector<u64> gi_keys;
+        // per instance slot: the power per channel (gi_change_t) the GI was last told of
+        std::vector<vec3> gi_power;
         std::vector<u8> gi_reloaded;
         // per instance slot while it moves: its box at the start of the move's last window (a settle region spans
         // that box and where it stopped)

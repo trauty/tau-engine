@@ -123,7 +123,7 @@ OverlayVertex vs_gi_overlay_rays(uint vertex_id: SV_VertexID)
     const uint k = gi.trace_count - 1u;
     const GiCascade c = gi.cascades[gi.trace_sets[k]];
     const float3 origin = probe_slot_position(c, slot);
-    const float3 dir = probe_ray_dir(c, ray);
+    const float3 dir = probe_ray_dir(c.first_ray + ray);
     const uint4 record = hit_records(gi)[(k * TAU_GI_PROBES_PER_CASCADE + slot) * rays + ray];
     TraceHit h;
     const bool hit = unpack_hit(record, h);

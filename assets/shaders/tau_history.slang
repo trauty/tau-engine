@@ -37,6 +37,35 @@ public bool history_accept(float pd, float3 pn, float expect, float tol, float3 
 public float bilinear_weight(uint i, float2 fr)
 { return ((i & 1u) != 0u ? fr.x : 1.0f - fr.x) * ((i >> 1u) != 0u ? fr.y : 1.0f - fr.y); }
 
+// a texture at uv through a cubic (sharp -0.5: Catmull-Rom, lower: sharper) in 5 bilinear taps: the 4x4's corners
+// dropped, the weights renormalised. centre: the middle tap alone, a bilinear mean of the 2x2 around uv
+public float4 sample_cubic(Texture2D tex, float2 uv, float2 size, float sharp, out float4 centre)
+{
+    SamplerState s = getSampler(SAMPLER_LINEAR_CLAMP);
+    const float2 pos = uv * size;
+    const float2 p1 = floor(pos - 0.5f) + 0.5f;
+    const float2 f = pos - p1;
+    const float2 w0 = sharp * f * (1.0f - f) * (1.0f - f);
+    const float2 w1 = 1.0f + f * f * ((sharp + 2.0f) * f - (sharp + 3.0f));
+    const float2 w2 = f * (f * ((2.0f * sharp + 3.0f) - (sharp + 2.0f) * f) - sharp);
+    const float2 w3 = sharp * f * f * (1.0f - f);
+    const float2 w12 = w1 + w2;
+    const float2 t0 = (p1 - 1.0f) / size;
+    const float2 t12 = (p1 + w2 / w12) / size;
+    const float2 t3 = (p1 + 2.0f) / size;
+    centre = tex.SampleLevel(s, t12, 0.0f);
+    const float wc = w12.x * w12.y;
+    const float wt = w12.x * w0.y;
+    const float wl = w0.x * w12.y;
+    const float wr = w3.x * w12.y;
+    const float wb = w12.x * w3.y;
+    const float4 sum = centre * wc + tex.SampleLevel(s, float2(t12.x, t0.y), 0.0f) * wt +
+                       tex.SampleLevel(s, float2(t0.x, t12.y), 0.0f) * wl +
+                       tex.SampleLevel(s, float2(t3.x, t12.y), 0.0f) * wr +
+                       tex.SampleLevel(s, float2(t12.x, t3.y), 0.0f) * wb;
+    return sum / (wc + wt + wl + wr + wb);
+}
+
 // a pass's test of last frame's texel q against its surface
 public interface IHistoryGuide
 {
@@ -93,18 +122,27 @@ public RegionGuide<G> region_guide<G : IHistoryGuide>(G inner, uint region, uint
     return r;
 }
 
-// the 2x2 bilinear footprint at pp (last frame's texels, centres on integers) inside [0, size): each texel the guide
-// accepts, read at its bilinear weight
-public void history_fetch<G : IHistoryGuide, R : IHistoryRead>(G guide, inout R read, float2 pp, int2 size)
+// pp on the nearest texel where only rounding keeps it off: a still camera reads one texel, not four
+public float2 history_snap(float2 pp)
 {
+    const float2 q = round(pp);
+    return float2(abs(pp.x - q.x) < 1.0f / 256.0f ? q.x : pp.x, abs(pp.y - q.y) < 1.0f / 256.0f ? q.y : pp.y);
+}
+
+// the 2x2 bilinear footprint at at (last frame's texels, centres on integers) inside [0, size): each texel the guide
+// accepts, read at its bilinear weight
+public void history_fetch<G : IHistoryGuide, R : IHistoryRead>(G guide, inout R read, float2 at, int2 size)
+{
+    const float2 pp = history_snap(at);
     const int2 p0 = int2(floor(pp));
     const float2 fr = pp - float2(p0);
     for (uint i = 0; i < 4; ++i)
     {
         const int2 q = p0 + int2(i & 1u, i >> 1u);
-        if (any(q < 0) || any(q >= size)) { continue; }
+        const float w = bilinear_weight(i, fr);
+        if (w <= 0.0f || any(q < 0) || any(q >= size)) { continue; }
         if (!guide.accept(q)) { continue; }
-        read.add(q, bilinear_weight(i, fr));
+        read.add(q, w);
     }
 }
 
@@ -121,6 +159,23 @@ public void history_near<G : IHistoryGuide, R : IHistoryRead>(G guide, inout R r
             if (any(q < 0) || any(q >= size) || !guide.accept(q)) { continue; }
             read.add(q, exp2(-float(x * x + y * y)));
         }
+    }
+}
+
+// last frame's depth and geometric normal against a tangent plane, device depth dot(plane, (texel, 1)) (history_plane),
+// the normals within 60 deg: for bent surfaces
+public struct PlaneGuide : IHistoryGuide
+{
+    public Texture2D depth;
+    public RWTexture2D<float4> normal;
+    public float3 plane;
+    public float tol;
+    public float3 n;
+
+    public bool accept(int2 q)
+    {
+        const float pd = depth.Load(int3(q, 0)).r;
+        return history_accept(pd, oct_decode(normal[q].zw), dot(plane, float3(float2(q), 1.0f)), tol, n, 0.5f);
     }
 }
 

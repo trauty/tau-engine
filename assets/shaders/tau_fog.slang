@@ -520,6 +520,186 @@ public float fog_optical_depth(FogData* f, float3 o, float3 d, float t)
     return tau;
 }
 
+// the share of light an optical depth takes, 1 - exp(-tau)
+float fog_absorbed(float tau) { return tau < 1e-3f ? tau * (1.0f - 0.5f * tau) : 1.0f - exp(-tau); }
+
+// the first collision's place in a uniform stretch of optical depth tau that holds one, as a share of it; u in [0, 1)
+float fog_collision(float tau, float u)
+{ return tau < 1e-3f ? u : min(-log(1.0f - u * fog_absorbed(tau)) / tau, 1.0f); }
+
+// how far from the height y0 (at or above the base) along dy the height fog's optical depth reaches tau
+float height_distance(FogData* f, float y0, float dy, float tau)
+{
+    // e: the density at y0 over the base's, 0 in floats far above it
+    const float a = f.falloff * max(y0 - f.base_height, 0.0f);
+    const float e = exp(-a);
+    const float kd = f.falloff * dy;
+    const float z = tau * kd / f.density;
+    if (abs(z) < 1e-3f * e) { return tau / (f.density * e) * (1.0f + 0.5f * z / e); }
+    return -(log(max(e - z, 1e-12f * e + 1e-37f)) + a) / kd;
+}
+
+// fog_height_segment_depth inverted: how far along o + s d its optical depth reaches tau
+float fog_height_distance(FogData* f, float3 o, float3 d, float tau)
+{
+    const float b = f.base_height;
+    if (o.y >= b && d.y >= 0.0f) { return height_distance(f, o.y, d.y, tau); }
+    if (o.y <= b && d.y <= 0.0f) { return tau / f.density; }
+    // it crosses the base at sc, c the depth up to there
+    const float sc = (b - o.y) / d.y;
+    const float c = o.y < b ? f.density * sc : height_segment(f, o.y, d.y, sc);
+    if (o.y < b) { return tau < c ? tau / f.density : sc + height_distance(f, b, d.y, tau - c); }
+    return tau < c ? height_distance(f, o.y, d.y, tau) : sc + (tau - c) / f.density;
+}
+
+// a volume's steps gone through from its near end: the depth so far and the step of the first collision, drawn as if
+// there is one. u is rescaled by each choice, so what is left of it places the collision inside the step
+struct FogSteps
+{
+    float tau;
+    float hit;      // the share of light the steps so far took
+    float at;       // the collision's step (from the chord's near end)
+    float step_tau; // its depth
+    float u;
+
+    [mutating]
+    void add(float k, float t)
+    {
+        const float w = (1.0f - hit) * fog_absorbed(t);
+        if (w <= 0.0f) { return; }
+        const float x = u * (hit + w);
+        if (x >= hit)
+        {
+            u = (x - hit) / w;
+            at = k;
+            step_tau = t;
+        }
+        else { u = x / hit; }
+        u = clamp(u, 0.0f, 0.99999994f);
+        hit += w;
+        tau += t;
+    }
+
+    float place() { return at + fog_collision(step_tau, u); }
+};
+
+// where light scattered into a ray comes from (fog_ray)
+public struct FogPoint
+{
+    public float s;         // how far along the ray
+    public float3 albedo;   // the medium scattering there: its albedo, its emission as a source function (raw), its
+    public float3 emission; // Henyey-Greenstein anisotropy
+    public float g;
+    public float u;         // a random number to draw one of its local lights by
+    public float kept;      // thin fog's lights are looked up for some rays only: this share, theirs brighter by it
+};
+
+// the media along a ray gone through one by one: the depth so far, the first collision among them (how far, whose),
+// drawn as if there is one, and the random state
+struct FogRay
+{
+    float tau;
+    float s;
+    uint medium; // 0: the height fog, 1 + i: volume i, then the dense ones
+    uint rng;
+
+    [mutating]
+    float next()
+    {
+        rng = pcg_hash(rng);
+        return float(rng >> 8u) * (1.0f / 16777216.0f);
+    }
+
+    // medium m of depth t with its own first collision at q: the nearer one where both collide
+    [mutating]
+    void add(float t, float q, uint m)
+    {
+        if (t <= 0.0f) { return; }
+        const float pa = fog_absorbed(tau);
+        const float pb = fog_absorbed(t);
+        const float only_a = pa * (1.0f - pb);
+        const float only_b = pb * (1.0f - pa);
+        const float x = tau > 0.0f ? next() * (only_a + only_b + pa * pb) : 0.0f;
+        if (tau <= 0.0f || (x >= only_a && (x < only_a + only_b || q < s)))
+        {
+            s = q;
+            medium = m;
+        }
+        tau += t;
+    }
+};
+
+// the medium's optical depth along o + s d, s in [0, t] (the height fog analytically, each volume by a few jittered
+// points of its chord), and p: where light scattered into the ray comes from, a point drawn by u in [0, 1) as the first
+// collision of a ray that has one. The source function there x (1 - T) is then the ray's in-scatter on average,
+// whatever part of the ray the medium fills
+public float fog_ray(FogData* f, float3 o, float3 d, float t, float u, out FogPoint p)
+{
+    FogRay r = { 0.0f, 0.0f, 0u, asuint(u) };
+    const float th = fog_height_segment_depth(f, o, d, t);
+    if (th > 0.0f) { r.add(th, fog_height_distance(f, o, d, th * fog_collision(th, u)), 0u); }
+    for (uint i = 0; i < f.volume_count; ++i)
+    {
+        const FogVolume v = fog_volume(f, i);
+        float3 ol, dl;
+        float en, ex;
+        if (!fog_volume_chord(v, o, d, 0.0f, t, ol, dl, en, ex)) { continue; }
+        const float dt = (ex - en) / float(TAU_FOG_RAY_STEPS);
+        const float jitter = r.next();
+        FogSteps st = { 0.0f, 0.0f, 0.0f, 0.0f, r.next() };
+        for (uint k = 0; k < TAU_FOG_RAY_STEPS; ++k)
+        {
+            st.add(float(k), dt * fog_volume_density(v, o + d * (en + (float(k) + jitter) * dt)));
+        }
+        r.add(st.tau, en + dt * st.place(), 1u + i);
+    }
+    for (uint i = 0; i < f.dense_count; ++i)
+    {
+        FogDenseVolume* v = fog_dense(f, i);
+        float3 ol, dl;
+        float en, ex;
+        if (!fog_dense_chord(v, o, d, 0.0f, t, ol, dl, en, ex)) { continue; }
+        const float dt = (ex - en) / float(TAU_FOG_RAY_STEPS);
+        const float jitter = r.next();
+        FogSteps st = { 0.0f, 0.0f, 0.0f, 0.0f, r.next() };
+        for (uint k = 0; k < TAU_FOG_RAY_STEPS; ++k)
+        {
+            const float3 q = clamp(ol + dl * (en + (float(k) + jitter) * dt), -1.0f, 1.0f);
+            st.add(float(k), dt * v.density * fog_dense_tex(v.density_tex, q));
+        }
+        r.add(st.tau, en + dt * st.place(), 1u + f.volume_count + i);
+    }
+    float density;
+    if (r.medium == 0u)
+    {
+        p.albedo = f.albedo;
+        p.emission = f.emission;
+        p.g = f.anisotropy;
+        density = f.density;
+    }
+    else if (r.medium <= f.volume_count)
+    {
+        const FogVolume v = fog_volume(f, r.medium - 1u);
+        p.albedo = v.albedo;
+        p.emission = v.emission;
+        p.g = v.anisotropy;
+        density = v.density;
+    }
+    else
+    {
+        FogDenseVolume* v = fog_dense(f, r.medium - 1u - f.volume_count);
+        p.albedo = v.albedo;
+        p.emission = v.emission;
+        p.g = v.anisotropy;
+        density = v.density;
+    }
+    p.emission /= max(density, 1e-30f);
+    p.s = clamp(r.s, 0.0f, t);
+    p.u = r.next();
+    p.kept = min(8.0f * fog_absorbed(r.tau), 1.0f);
+    return r.tau;
+}
+
 // the medium as the local lights' loops read it, taken once per point (light_medium_transmittance per light)
 public struct LightMedium
 {

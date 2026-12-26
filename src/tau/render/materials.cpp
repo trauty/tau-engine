@@ -2,6 +2,7 @@
 
 #include "tau/assets/material.h"
 #include "tau/assets/shader.h"
+#include "tau/assets/texture.h"
 #include "tau/log.h"
 #include "tau/render/change_log.h"
 #include "tau/render/classes.h"
@@ -9,6 +10,7 @@
 #include "tau/rhi/material_heap.h"
 #include "tau/rhi/shader_shared.h"
 
+#include <algorithm>
 #include <cstring>
 #include <mutex>
 #include <unordered_set>
@@ -41,6 +43,8 @@ namespace tau::renderer::materials
         change_log::change_log_t g_log;
         u32 g_class_mask = 0;
         u32 g_placeholder = table::NO_SLOT;
+        std::mutex g_emission_mutex;
+        std::vector<vec3> g_emission;
 
         // g_mutex held
         void mark_dirty(u32 row)
@@ -140,6 +144,35 @@ namespace tau::renderer::materials
             return out;
         }
 
+        vec3 emission_of(const material_t& material)
+        {
+            vec3 emission = {};
+            f32 nits = 0.0f;
+            if (!material.get("emission_nits"_h, nits)) { return {}; }
+            u32 map = "emission_tex"_h;
+            if (!material.get("emission"_h, emission))
+            {
+                // unlit.slang: its colour, where it emits
+                u32 mode = 0;
+                vec4 color = {};
+                if (!material.get("mode"_h, mode) || mode != 1 || !material.get("color"_h, color)) { return {}; }
+                emission = color.xyz();
+                map = "color_tex"_h;
+            }
+            if (const asset_t<texture_t>* tex = material.textures.find(map))
+            {
+                if (const texture_t* t = assets::get(*tex)) { emission = emission * t->mean; }
+            }
+            return emission * nits;
+        }
+
+        void set_emission(u32 row, const vec3& value)
+        {
+            std::scoped_lock lock(g_emission_mutex);
+            if (row >= g_emission.size()) { g_emission.resize(row + 1); }
+            g_emission[row] = value;
+        }
+
         // g_mutex held
         void take(u32 row, const material_t& material, const ray_alpha_t& alpha)
         {
@@ -184,6 +217,7 @@ namespace tau::renderer::materials
     {
         const u32 row = table::alloc(g_rows, 1);
         const ray_alpha_t alpha = ray_alpha_of(material);
+        set_emission(row, emission_of(material));
         std::scoped_lock lock(g_mutex);
         take(row, material, alpha);
         return row;
@@ -193,6 +227,7 @@ namespace tau::renderer::materials
     {
         if (row == table::NO_SLOT) { return; }
         const ray_alpha_t alpha = ray_alpha_of(material);
+        set_emission(row, emission_of(material));
         std::scoped_lock lock(g_mutex);
         take(row, material, alpha);
     }
@@ -281,6 +316,8 @@ namespace tau::renderer::materials
         std::scoped_lock lock(g_mutex);
         return change_log::since(g_log, cursor, out, complete);
     }
+
+    emission_lock_t lock_emission() { return {std::unique_lock(g_emission_mutex), &g_emission}; }
 
     rows_lock_t lock_rows() { return {table::lock(static_cast<const table::table_t&>(g_rows))}; }
 

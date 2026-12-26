@@ -49,6 +49,8 @@ namespace tau::renderer::volumetrics
     bool lights_in_medium();
     // this frame, after begin: the medium holds dense volumes (the lighting's dense kernels)
     bool dense_media();
+    // this frame, after begin: the GI's world rays go through a medium (their fog kernels)
+    bool gi_rays();
     // this frame, after begin: the GI's world passes read the far sides' fog from last frame's virtual grid (the GI's
     // rays through the fog, FogData.region_source)
     bool region_source_prev();
@@ -65,6 +67,9 @@ namespace tau::renderer::volumetrics
     void use_region_grid(graph::graph_t& g, graph::pass_h pass);
     // a pass reading region_fog's source after build (the screen GI's rays from region pixels)
     void use_region_source(graph::graph_t& g, graph::pass_h pass);
+    // a pass whose rays run through the fog after build (fog_source: also its lights and their shadow maps); regions:
+    // from region pixels too (region_fog's source)
+    void use_rays(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& v, bool regions);
     // a pass reading only the integrated grid (froxel_fog, froxel_transmittance) and the medium
     void use_grid(graph::graph_t& g, graph::pass_h pass, const frame::view_targets_t& v);
     // a pass reading the main view's source before build (the GI's world passes)

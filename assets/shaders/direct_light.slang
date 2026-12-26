@@ -13,7 +13,6 @@ import tau_lighting;
 import tau_lights;
 import tau_lists;
 import tau_refl_probes;
-import tau_sampling;
 import tau_screen_ambient;
 import tau_sky;
 import tau_classes;
@@ -326,7 +325,7 @@ struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTES
     float3 diffuse_ambient(float3 dir)
     {
         if ((globals.flags & TAU_GLOBAL_NO_SURFACE_GI) != 0u) { return 0.0f; }
-        if (p.ambient.gather_sh != TAU_BINDLESS_NONE) { return gather_ambient(p.ambient, px, dir); }
+        if (p.ambient.gather != TAU_BINDLESS_NONE) { return gather_ambient(p.ambient, px, dir); }
         if (p.ambient.gi != TAU_BINDLESS_NONE) { return screen_towards(dir); }
         if (globals.gi == 0u) { return sky_irradiance_over_pi(dir) * globals.ambient_scale; }
         GiData* gi = (GiData*)globals.gi;
@@ -340,14 +339,15 @@ struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTES
         if ((globals.flags & TAU_GLOBAL_NO_SURFACE_GI) != 0u) { return 0.0f; }
         float3 env;
         float so = 1.0f;
-        if (p.ambient.gather_sh != TAU_BINDLESS_NONE) { env = gather_ambient(p.ambient, px, dir); }
+        if (p.ambient.gather != TAU_BINDLESS_NONE) { env = gather_ambient(p.ambient, px, dir); }
         else if (p.ambient.gi != TAU_BINDLESS_NONE)
         {
             const GiSide side = gi_side_unpack(getStorageImageUint(p.ambient.gi_side)[px]);
             bool has_diffuse;
             const float vis = screen_visibility<REGIONS>(p.ambient, p.depth, px, screen_ng(), side, has_diffuse);
             so = specular_occlusion(saturate(dot(n, v)), vis, roughness);
-            env = screen_towards(dir) * so;
+            // without the directional occlusion the GI's own rays saw it
+            env = screen_towards(dir) * (has_diffuse ? so : 1.0f);
         }
         else if (globals.gi == 0u) { env = sky_specular(dir, roughness) * globals.ambient_scale; }
         else
@@ -357,8 +357,7 @@ struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTES
         }
         const uint64_t probes = pixel_probes<REGIONS>(f);
         if (probes == 0) { return env; }
-        return refl_probe_environment(probes, env, so, pos, n, dir, roughness, diffuse_ambient(n) * occlusion(),
-                                      globals.gi != 0u);
+        return refl_probe_environment(probes, env, so, pos, n, dir, roughness, diffuse_ambient(n), globals.gi != 0u);
     }
 
     // the directional occlusion's factor on the screen GI's diffuse
@@ -367,7 +366,7 @@ struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTES
         if (p.ambient.gi == TAU_BINDLESS_NONE || p.ambient.occlusion == TAU_BINDLESS_NONE) { return 1.0f; }
         const GiSide side = gi_side_unpack(getStorageImageUint(p.ambient.gi_side)[px]);
         bool has_diffuse;
-        return occlusion_diffuse(screen_visibility<REGIONS>(p.ambient, p.depth, px, screen_ng(), side, has_diffuse));
+        return occlusion_factor(screen_visibility<REGIONS>(p.ambient, p.depth, px, screen_ng(), side, has_diffuse));
     }
 
     float3 standard(MaterialSample m)

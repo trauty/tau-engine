@@ -48,7 +48,7 @@ void cs_exposure_histogram(uint3 tid: SV_DispatchThreadID, uint lane: SV_GroupIn
 }
 
 // the mean EV100 of the band [meter_low, meter_high] of the samples, clamped into the auto range; the EV moves
-// towards it exponentially (a restart snaps); the next frame's exposure
+// towards it exponentially (a restart snaps); the next frame's exposure; the samples' mean light
 [shader("compute")]
 [numthreads(TAU_EXPOSURE_BINS, 1, 1)]
 void cs_exposure_adapt(uint lane: SV_GroupIndex)
@@ -66,20 +66,26 @@ void cs_exposure_adapt(uint lane: SV_GroupIndex)
 
     float ev = restart || isnan(s.ev100) ? p.start_ev100 : s.ev100;
     float target = clamp(ev, p.min_ev100, p.max_ev100);
+    float light = s.light;
     if (total > 0u)
     {
         const float lo = float(total) * p.meter_low;
         const float hi = float(total) * p.meter_high;
         float below = 0.0f, weight = 0.0f, sum = 0.0f;
+        float nits = 0.0f, nits_sum = 0.0f;
         for (uint i = 0u; i < TAU_EXPOSURE_BINS; i++)
         {
             const float c = float(gs_bins[i]);
             const float w = max(min(below + c, hi) - max(below, lo), 0.0f);
             sum += w * bin_ev100(i);
             weight += w;
+            // the brightest 1 % (the sun, sparkle) counts like the rest's brightest
+            if (below < 0.99f * float(total)) { nits = exp2(bin_ev100(i) - 3.0f); }
+            nits_sum += c * nits;
             below += c;
         }
         if (weight > 0.0f) { target = clamp(sum / weight, p.min_ev100, p.max_ev100); }
+        light = nits_sum / float(total);
     }
 
     float next = p.fixed;
@@ -105,6 +111,7 @@ void cs_exposure_adapt(uint lane: SV_GroupIndex)
     s.used = globals.exposure;
     s.ev100 = ev;
     s.target = target;
+    s.light = light;
     s.samples = total;
 }
 

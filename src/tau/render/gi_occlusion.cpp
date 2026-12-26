@@ -21,14 +21,11 @@ namespace tau::renderer::gi_occlusion
         // switch: the view's regions
         pipelines::family_h g_search;
         pipelines::family_h g_temporal;
-        pipelines::family_h g_filter;
 
         enum class step_e : u8
         {
             SEARCH,
             TEMPORAL,
-            FILTER_X,
-            FILTER_Y,
         };
 
         struct pass_t
@@ -42,8 +39,9 @@ namespace tau::renderer::gi_occlusion
             graph::image_h prev_guide;
             graph::image_h hist_in;
             graph::image_h hist_out;
-            graph::image_h tmp;
-            graph::image_h out;
+            // invalid: a cut, the first frame
+            graph::image_h prev_color;
+            graph::image_h prev_gi;
             u32 scale = 0;
             u32 slices = 0;
             f32 n_max = 0.0f;
@@ -58,15 +56,20 @@ namespace tau::renderer::gi_occlusion
             const pass_t& d = *static_cast<const pass_t*>(data);
             const graph::graph_t& g = *rc.graph;
             gpu::GiOcclusionParams p = {.guide = graph::storage_id(g, d.guide), .scale = d.scale};
-            pipelines::family_h family = g_filter;
+            pipelines::family_h family = g_search;
             switch (d.step)
             {
             case step_e::SEARCH:
-                family = g_search;
                 p.depth = graph::sampled_id(g, d.depth);
                 p.normal = graph::storage_id(g, d.normal);
                 p.raw = graph::storage_id(g, d.raw);
                 p.slices = d.slices;
+                if (d.prev_color.valid() && d.prev_gi.valid())
+                {
+                    p.motion = graph::storage_id(g, d.motion);
+                    p.prev_color = graph::sampled_id(g, d.prev_color);
+                    p.prev_gi = graph::storage_id(g, d.prev_gi);
+                }
                 break;
             case step_e::TEMPORAL:
                 family = g_temporal;
@@ -81,23 +84,12 @@ namespace tau::renderer::gi_occlusion
                     p.n_max = d.n_max;
                 }
                 break;
-            case step_e::FILTER_X:
-                p.hist_out = graph::storage_id(g, d.hist_out);
-                p.tmp = graph::storage_id(g, d.tmp);
-                p.axis = 0;
-                break;
-            case step_e::FILTER_Y:
-                p.tmp = graph::storage_id(g, d.tmp);
-                p.out = graph::storage_id(g, d.out);
-                p.axis = 1;
-                break;
             }
             if (!pipelines::bind(rc, pipelines::kernel(family, d.regions ? 1u : 0u),
-                                 frame::view_globals_offset(d.view_hash)))
+                                 frame::view_globals_offset(d.view_hash), upload_params(p)))
             {
                 return;
             }
-            pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, d.guide);
             vkCmdDispatch(rc.cmd, (extent.width + TAU_GI_DO_GROUP - 1) / TAU_GI_DO_GROUP,
                           (extent.height + TAU_GI_DO_GROUP - 1) / TAU_GI_DO_GROUP, 1);
@@ -108,17 +100,15 @@ namespace tau::renderer::gi_occlusion
     {
         g_search = pipelines::find_family(PATH, "cs_gi_occlusion", {"regions"});
         g_temporal = pipelines::find_family(PATH, "cs_gi_occlusion_temporal", {"regions"});
-        g_filter = pipelines::find_family(PATH, "cs_gi_occlusion_filter", {"regions"});
     }
 
     void shutdown()
     {
         g_search = {};
         g_temporal = {};
-        g_filter = {};
     }
 
-    void build(graph::graph_t& g, frame::view_targets_t& t)
+    void build(graph::graph_t& g, frame::view_targets_t& t, graph::image_h prev_gi)
     {
         const frame::render_view_t& view = t.view;
         using graph::access_e;
@@ -148,13 +138,13 @@ namespace tau::renderer::gi_occlusion
             .depth = t.scene_depth,
             .normal = t.gbuffer.normal,
             .motion = t.gbuffer.motion,
-            .raw = image("GiOcclusionRaw", VK_FORMAT_R16_SFLOAT),
+            .raw = image("GiOcclusionRaw", VK_FORMAT_R16G16_SFLOAT),
             .guide = guide.current,
             .prev_guide = valid ? guide.previous : graph::image_h{},
             .hist_in = valid ? hist.previous : graph::image_h{},
             .hist_out = hist.current,
-            .tmp = image("GiOcclusionTmp", VK_FORMAT_R16G16_SFLOAT),
-            .out = image("GiOcclusion", VK_FORMAT_R16_SFLOAT),
+            .prev_color = t.prev.color,
+            .prev_gi = prev_gi,
             .scale = scale,
             .slices = very_high ? 2u : 1u,
             // the history's seconds as frames at this frame rate
@@ -167,6 +157,12 @@ namespace tau::renderer::gi_occlusion
         graph::pass_h pass = graph::add_pass(g, "GiOcclusion", &record, d);
         graph::use(g, pass, d.depth, access_e::SAMPLED);
         graph::use(g, pass, d.normal, access_e::STORAGE_READ);
+        if (d.prev_color.valid() && d.prev_gi.valid())
+        {
+            graph::use(g, pass, d.motion, access_e::STORAGE_READ);
+            graph::use(g, pass, d.prev_color, access_e::SAMPLED);
+            graph::use(g, pass, d.prev_gi, access_e::STORAGE_READ);
+        }
         graph::use(g, pass, d.raw, access_e::STORAGE_WRITE);
         graph::use(g, pass, d.guide, access_e::STORAGE_WRITE);
         regions::use(g, pass, t);
@@ -186,21 +182,7 @@ namespace tau::renderer::gi_occlusion
             }
         }
 
-        d.step = step_e::FILTER_X;
-        pass = graph::add_pass(g, "GiOcclusionX", &record, d);
-        graph::use(g, pass, d.hist_out, access_e::STORAGE_READ);
-        graph::use(g, pass, d.guide, access_e::STORAGE_READ);
-        graph::use(g, pass, d.tmp, access_e::STORAGE_WRITE);
-        regions::use(g, pass, t);
-
-        d.step = step_e::FILTER_Y;
-        pass = graph::add_pass(g, "GiOcclusionY", &record, d);
-        graph::use(g, pass, d.tmp, access_e::STORAGE_READ);
-        graph::use(g, pass, d.guide, access_e::STORAGE_READ);
-        graph::use(g, pass, d.out, access_e::STORAGE_WRITE);
-        regions::use(g, pass, t);
-
-        t.gi_screen.occlusion = d.out;
+        t.gi_screen.occlusion = d.hist_out;
         t.gi_screen.occlusion_guide = d.guide;
         t.gi_screen.occlusion_scale = scale;
     }

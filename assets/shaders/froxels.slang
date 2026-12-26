@@ -223,13 +223,13 @@ void froxel_gi<let MEDIUM : int, let DENSE : bool, let REGIONS : bool>(uint3 tid
     }
     for (uint ch = 0; ch < 3; ++ch) { getStorageImage3D(p.sh_out[ch])[tid] = sh[ch]; }
 
-    // the source function here: albedo x ((directional light + local lights) / 4 pi + the GI's mean radiance) +
-    // emission / sigma_t
+    // the source function here: albedo x (the local lights / 4 pi + the GI's mean radiance) + emission / sigma_t; the
+    // directional light is each ray's own (tau_lighting's fog_dir_source)
     const FogMedium m = DENSE ? fog_medium(f, pos) : fog_medium_analytic(f, pos);
     float3 J = 0.0f;
     if (m.sigma_t > 1e-6f)
     {
-        float3 E = dir_light_in_medium<DENSE>(f, p, REGIONS ? region_dir_light_maps(world) : dir_light_maps(), pos);
+        float3 E = 0.0f;
         if ((p.flags & TAU_FROXEL_LOCAL) != 0u)
         {
             E += local_in_medium<false, MEDIUM>(REGIONS ? region_lights(p.lights, world) : p.lights, pos, pos, pos, 1u,

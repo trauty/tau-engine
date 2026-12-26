@@ -1,7 +1,7 @@
 // a rebased view's last-frame images carried into this frame's world (rebase.h): before their readers, in place
 //   cs_rebase_normals: the G-buffer's normal pair (oct n, oct ng) turned
-//   cs_rebase_guides: the GI gather's guide words (f16 depth | oct 8:8 normal) turned, sky (0) kept
-//   cs_rebase_sh: the luma SH pair's L1 (sh.w, l1.xy) turned
+//   cs_rebase_guides: the directional occlusion's guide words (f16 depth | oct 8:8 normal) turned, sky (0) kept
+//   cs_rebase_gather: the denoised gather's texels (GatherTexel): the slope and the guide's normal turned
 //   cs_rebase_ids: a region id image renumbered (lut)
 import tau_globals;
 import tau_gbuffer;
@@ -38,17 +38,17 @@ void cs_rebase_guides(uint3 tid: SV_DispatchThreadID)
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_rebase_sh(uint3 tid: SV_DispatchThreadID)
+void cs_rebase_gather(uint3 tid: SV_DispatchThreadID)
 {
     RebaseParams* p = params();
     if (tid.x >= p.width || tid.y >= p.height) { return; }
-    RWTexture2D<float4> sh = getStorageImage(p.image);
-    RWTexture2D<float4> l1 = getStorageImage(p.image2);
-    const float4 a = sh[tid.xy];
-    const float4 b = l1[tid.xy];
-    const float3 d = turn(p, float3(a.w, b.xy));
-    sh[tid.xy] = float4(a.xyz, d.x);
-    l1[tid.xy] = float4(d.yz, b.zw);
+    RWTexture2D<uint4> im = getStorageImageUint4(p.image);
+    const uint4 v = im[tid.xy];
+    if (guide_depth(v.w) <= 0.0f) { return; }
+    const float4 e = gather_e(v);
+    const float3 d = turn(p, float3(e.w, gather_g(v)));
+    const GatherTexel t = { float4(e.xyz, d.x), d.yz, guide_pack(guide_depth(v.w), turn(p, guide_normal(v.w))) };
+    im[tid.xy] = gather_pack(t);
 }
 
 [shader("compute")]

@@ -64,6 +64,12 @@ public float3 reflection_hit_model<let VIS : int>(float3 radiance, float3 pos, f
     return radiance + m.albedo * irradiance;
 }
 
+// the albedo of a surface the light only passes on its way to the visible ones, its specular's share spread as diffuse:
+// for light from everywhere, and for light at an angle of cosine nl
+public float3 gi_albedo(MaterialSample m) { return sent_albedo(m.albedo, m.roughness, m.metallic); }
+
+float3 gi_albedo_at(MaterialSample m, float nl) { return sent_albedo_at(nl, m.albedo, m.roughness, m.metallic); }
+
 // a reflection / capture hit's direct light, added to `radiance`: the directional light and the local lights
 // (VIS_FILTER the cascades and the screen's filters, VIS_RAYS rays: a probe capture doesn't change with the view).
 // n: Lambert's normal; dir: the ray's; albedo: what is left to add, x hit_ambient; raw
@@ -110,6 +116,27 @@ public float3 cache_hit_model(GiData* gi, float3 radiance, float3 pos, float3 ng
     return radiance;
 }
 
+// a radiance cache cell from `radiance` (raw): the directional light and the local lights at coarse visibility, x the
+// GI's world exposure, + its bounce (cache_bounce, last frame's light: multi-bounce), each x gi_albedo. dir: the ray's;
+// traced: the cell's traced bounce (gi.bounce_rays > 0)
+public float3 cache_hit_model(GiData* gi, float3 radiance, float3 pos, float3 ng, float3 n, float3 dir,
+                              MaterialSample m, float3 traced)
+{
+    radiance += eval_dir_light_coarse(dir_light_maps(), pos, ng, n,
+                                      gi_albedo_at(m, dot(n, globals.dir_light_direction.xyz)));
+    // one albedo for all of them, at a middling angle: at grazing ones little light arrives
+    radiance += eval_local_lights_lambert<1, VIS_COARSE>(gi.lights, pos, ng, n, gi_albedo_at(m, 0.7f),
+                                                         gi.shadowed_lights);
+    radiance *= gi_world_exposure(gi);
+    if ((gi.flags & TAU_GI_BOUNCE) != 0u)
+    {
+        // the probes' irradiance runs bright near walls: the diffuse albedo alone keeps the bounces from adding it up
+        const float3 albedo = gi.bounce_rays > 0u ? gi_albedo(m) : m.albedo * (1.0f - m.metallic);
+        radiance += albedo * cache_bounce(gi, traced, pos, n, n, dir);
+    }
+    return radiance;
+}
+
 // a shaded class at a ray hit: the hit model's lights, shadows and ambient. VIS_COARSE: a radiance cache cell (coarse
 // visibility, the bounce's irradiance), else a reflection (VIS_FILTER) / capture (VIS_RAYS) hit
 public struct HitLight<let VIS : int> : ILightContext
@@ -120,6 +147,8 @@ public struct HitLight<let VIS : int> : ILightContext
     public float3 n;
     // the ray's direction, towards the hit
     public float3 dir;
+    // hit_free_space
+    public float3 free;
     public LightRefs lights;
     // the shadowed point / spot lights tested, the rest at their ratio
     public uint shadow_max;
@@ -202,6 +231,24 @@ public HitLight<VIS> hit_light<let VIS : int>(SurfaceInput s, float3 dir, LightR
     h.ng = s.geo_normal;
     h.n = s.normal;
     h.dir = dir;
+    h.lights = lights;
+    h.shadow_max = shadow_max;
+    h.view_exposure = exposure;
+    h.bounce = 0.0f;
+    return h;
+}
+
+// s: the hit's surface (hit_surface); free: hit_free_space (a cache cell: none); exposure: what the result is viewed at
+// (the view's, a capture's, the GI's world exposure for a cache cell)
+public HitLight<VIS> hit_light<let VIS : int>(SurfaceInput s, float3 dir, float3 free, LightRefs lights,
+                                               uint shadow_max, float exposure)
+{
+    HitLight<VIS> h;
+    h.pos = s.position;
+    h.ng = s.geo_normal;
+    h.n = s.normal;
+    h.dir = dir;
+    h.free = free;
     h.lights = lights;
     h.shadow_max = shadow_max;
     h.view_exposure = exposure;

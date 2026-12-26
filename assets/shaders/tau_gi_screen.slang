@@ -1,7 +1,6 @@
-// the screen GI's gather texels (gi_screen.h): the pick, the aux and guide words, a pixel's nearest texel
+// the screen GI's gather texels (gi_screen.h): the pick, the gather, aux and guide words, a pixel's nearest texel
 module tau_gi_screen;
 
-__exported import tau_sh;
 import tau_gbuffer;
 import tau_globals;
 import tau_history;
@@ -40,6 +39,38 @@ public float guide_depth(uint g) { return half_value(g); }
 public float3 guide_normal(uint g)
 { return oct_decode(float2(float((g >> 16) & 0xFFu), float(g >> 24)) / 255.0f * 2.0f - 1.0f); }
 
+// a texel of the gather, RGBA32_UINT: in halves (rounded before: round_half_stochastic) its pick's E / pi at the
+// shading normal (e.rgb, pre-exposed) and the luminance's slope towards other normals (e.w, g), its guide word
+public struct GatherTexel
+{
+    public float4 e;
+    public float2 g;
+    public uint guide;
+}
+
+public uint4 gather_pack(GatherTexel t)
+{ return uint4(packHalf2x16(t.e.xy), packHalf2x16(t.e.zw), packHalf2x16(t.g), t.guide); }
+
+public float4 gather_e(uint4 v) { return float4(unpackHalf2x16ToFloat(v.x), unpackHalf2x16ToFloat(v.y)); }
+public float2 gather_g(uint4 v) { return unpackHalf2x16ToFloat(v.z); }
+
+// a cosine-distributed ray from a surface with normal n: E / pi there is its radiance, at another normal the radiance x
+// cos' / cos. Of that ratio only the slope across n is kept: the part along n shrinks with any turn away from n, as if
+// what lies below this surface's horizon were black (a filter over a curved surface lost 13 % of an even sky)
+public void gather_project(float3 dir, float3 n, float3 radiance, out float4 e, out float2 g)
+{
+    const float c = dot(dir, n);
+    const float3 s = (dir - n * c) * (luminance(radiance) / max(c, TAU_GI_GATHER_MIN_COS));
+    e = float4(radiance, s.x);
+    g = s.yz;
+}
+
+// E / pi towards n, each channel by its share of the luminance. SLOPE: the slope is right at 1 where the light varies
+// evenly over the directions, but it is the noisier half of a ray
+static const float SLOPE = 0.75f;
+public float3 gather_evaluate(float4 e, float2 g, float3 n)
+{ return e.rgb * max(1.0f + SLOPE * dot(float3(e.w, g), n) / max(luminance(e.rgb), 1e-12f), 0.0f); }
+
 // f16 hit distance (< 0: none) | TAU_GI_SRC_* << 16 | age << 24
 public uint aux_pack(float hit_t, uint src, float age)
 { return half_bits(hit_t) | (src << 16) | (uint(clamp(age, 0.0f, 255.0f) + 0.5f) << 24); }
@@ -48,12 +79,39 @@ public float aux_hit_t(uint a) { return half_value(a); }
 public uint aux_src(uint a) { return (a >> 16) & 0xFFu; }
 public float aux_age(uint a) { return float(a >> 24); }
 
-// E / pi of a luma pair's texel towards n (pre-exposed)
-public float3 gather_irradiance(uint sh, uint l1, uint2 gp, float3 n)
-{ return sh_luma_irradiance_over_pi(getStorageImage(sh) [gp], getStorageImage(l1)[gp].xy, n); }
+// the light the denoise tells edges by, from the rays alone, RG32_UINT: halves of the mean luminance and a ray's
+// deviation from it, the open block's mean; the frames in the mean and in the block, 8 bits each
+public struct GiLight
+{
+    public float mean;
+    public float dev;
+    public float block;
+    public float frames;
+    public float block_frames;
+}
 
-// the full-res GI's side word: the specular ratio (f16, 0..2), the near-field obscurance (unorm8, 1: open) and the
-// moving share (unorm8: of the pixel's gather rays that saw a mover or a changed region, smoothed)
+public uint2 gi_light_pack(GiLight l)
+{
+    return uint2(packHalf2x16(float2(l.mean, l.dev)),
+                 half_bits(l.block) | (uint(l.frames) << 16) | (uint(l.block_frames) << 24));
+}
+
+public GiLight gi_light_unpack(uint2 v)
+{
+    const float2 m = unpackHalf2x16ToFloat(v.x);
+    const GiLight l = { m.x, m.y, half_value(v.y), float((v.y >> 16) & 0xFFu), float(v.y >> 24) };
+    return l;
+}
+
+// E / pi of a gather texel towards n (pre-exposed)
+public float3 gather_irradiance(uint gather, uint2 gp, float3 n)
+{
+    const uint4 v = getStorageImageUint4(gather)[gp];
+    return gather_evaluate(gather_e(v), gather_g(v), n);
+}
+
+// the full-res GI's side word: the specular ratio (f16, up to SPEC_RATIO_MAX), the near-field obscurance (unorm8, 1:
+// open) and the moving share (unorm8: of the pixel's gather rays that saw a mover or a changed region, smoothed)
 public struct GiSide
 {
     public float spec_ratio;
@@ -67,7 +125,8 @@ public uint gi_side_pack(GiSide s, float2 u)
     const uint a = uint(saturate(s.ao) * 255.0f + u.y);
     // truncated: rounded, the upscale's x 0.75 decay sticks at 1 / 255 and keeps the history below n_max
     const uint d = uint(saturate(s.dyn) * 255.0f);
-    return half_bits(round_half_stochastic(clamp(s.spec_ratio, 0.0f, 2.0f), u.x)) | (a << 16) | (d << 24);
+    const float ratio = clamp(s.spec_ratio, 0.0f, TAU_GI_SPEC_RATIO_MAX);
+    return half_bits(round_half_stochastic(ratio, u.x)) | (a << 16) | (d << 24);
 }
 
 public GiSide gi_side_unpack(uint v)
@@ -134,13 +193,48 @@ public struct GuideHistory : IHistoryGuide
 // the directional occlusion's texels (gi_occlusion.h) at 1 / scale resolution: texel q holds full-res pixel q x scale
 public uint2 occlusion_size(uint scale) { return (globals.render_size + scale - 1u) / scale; }
 
-// a texel's weight against a surface at device depth d0 with geometric normal n0 (guide g, 0: sky): 0 beyond
-// TAU_GI_DO_DEPTH_REL (reverse depth is 1 / distance up to a constant, the relative test works on it directly)
-public float occlusion_weight(float d0, float3 n0, uint g)
+// a pixel's surface to weigh the occlusion's texels against: its tangent plane by a texel's pixel and depth. A position
+// is ray(pixel) x near / depth, so its height along n is dot(ray, float3(px, 1)) / depth
+public struct OcclusionSurface
 {
-    const float d = guide_depth(g);
-    if (g == 0u || abs(d - d0) > TAU_GI_DO_DEPTH_REL * d0) { return 0.0f; }
-    return pow(saturate(dot(n0, guide_normal(g))), TAU_GI_DO_NORMAL_POW);
+    float3 n;
+    float3 ray;
+    float height;
+    float tol;
+
+    // 0 beyond TAU_GI_DO_PLANE_TOL of the plane (and the guide's half-float depth, ~1 / 2000 of the distance); its
+    // guide g (0: sky), its pixel px
+    public float weight(uint g, int2 px)
+    {
+        if (g == 0u) { return 0.0f; }
+        const float off = dot(ray, float3(float2(px), 1.0f)) / guide_depth(g) - height;
+        const float c = saturate(dot(n, guide_normal(g)));
+        const float c2 = c * c;
+        const float c4 = c2 * c2;
+        return saturate(2.0f - 2.0f * abs(off) / tol) * c4 * c4;
+    }
+}
+
+// the surface at pixel px, device depth depth, geometric normal n
+public OcclusionSurface occlusion_surface(int2 px, float depth, float3 n)
+{
+    const float z_near = globals.projection[2][3];
+    const float3 c = mul(float4(n, 0.0f), globals.inv_view_proj_rel).xyw * z_near;
+    const float2 step = 2.0f * c.xy * globals.inv_render_size;
+    OcclusionSurface s;
+    s.n = n;
+    s.ray = float3(step, c.z - c.x - c.y + 0.5f * (step.x + step.y));
+    s.height = dot(s.ray, float3(float2(px), 1.0f)) / depth;
+    s.tol = TAU_GI_DO_PLANE_TOL + 2e-3f * z_near / depth;
+    return s;
+}
+
+// the tangent plane of pixel px (device depth depth, geometric normal n) in last frame's pixels, as PlaneGuide takes
+// it: px lay at pp there, at device depth expect
+public float3 history_plane(int2 px, float depth, float3 n, float2 pp, float expect)
+{
+    const float3 r = occlusion_surface(px, depth, n).ray;
+    return float3(r.xy, r.z + dot(r.xy, float2(px) - pp)) * (expect / dot(r, float3(float2(px), 1.0f)));
 }
 
 // the visibility at a full-res pixel (1: open): its 4 nearest texels bilinearly, those of the pixel's surface only;
@@ -156,6 +250,7 @@ public float occlusion_at<let REGIONS : bool>(uint occlusion, uint guide, uint s
     float sum = 0.0f;
     float wsum = 0.0f;
     const uint region = REGIONS ? pixel_region(px) : 0u;
+    const OcclusionSurface surface = occlusion_surface(int2(px), depth, ng);
     for (uint i = 0; i < 4; ++i)
     {
         const int2 q = min(q0 + int2(i & 1u, i >> 1u), last);
@@ -163,7 +258,7 @@ public float occlusion_at<let REGIONS : bool>(uint occlusion, uint guide, uint s
         if (w <= 0.0f) { continue; }
         // texel q holds pixel q x scale
         if (REGIONS && pixel_region(min(uint2(q) * scale, globals.render_size - 1u)) != region) { continue; }
-        const float wg = w * occlusion_weight(depth, ng, gd[q]);
+        const float wg = w * surface.weight(gd[q], min(q * int(scale), int2(globals.render_size) - 1));
         sum += occ[q].r * wg;
         wsum += wg;
     }
@@ -172,8 +267,9 @@ public float occlusion_at<let REGIONS : bool>(uint occlusion, uint guide, uint s
     {
         return 1.0f;
     }
-    return wsum > 1e-3f ? sum / wsum : occ[min(q0, last)].r;
+    return saturate(wsum > 1e-3f ? sum / wsum : occ[min(q0, last)].r);
 }
 
-// the diffuse GI's factor at a visibility
-public float occlusion_diffuse(float vis) { return 1.0f - TAU_GI_DO_STRENGTH * (1.0f - vis); }
+// the diffuse GI's factor at a visibility. The gather divides its rays' light by it before the denoise, the lighting
+// multiplies: the blur spreads the light without the occlusion, the pixel's own comes back sharp, nothing is lost twice
+public float occlusion_factor(float vis) { return max(vis, TAU_GI_DO_MIN); }

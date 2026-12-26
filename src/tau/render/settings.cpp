@@ -853,8 +853,8 @@ namespace tau::reflection
                 tooltip("The denoise's width in the world once a texel has history, as a share of a new texel's: "
                         "smaller keeps dark spaces beside bright ones darker, for a little more noise. 1: as wide"))
             .field<&gi_t::occlusion>(
-                tooltip("The occlusion of the diffuse GI and the specular's. Off: the gather's near-field obscurance "
-                        "occludes the specular only"))
+                tooltip("The contact detail the GI's blur loses, on the diffuse GI and the specular's. Off: the "
+                        "blurred GI, a near-field obscurance on the reflection probes only"))
             .field<&gi_t::boost_frames>(tooltip(
                 "After a start or load, a cut of the main view, a full lighting change (and in a changed region "
                 "for as long): probes and cache entries follow at once, easing back to their hysteresis over "

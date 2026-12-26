@@ -174,6 +174,34 @@ public float3 ambient_diffuse_weight(float3 base, float3 albedo, float metallic)
 public float3 ambient_diffuse_weight(float3 base, SurfaceBrdf b)
 { return base * ((1.0f - b.metallic) * b.share); }
 
+// ltc_amplitude's cosine-weighted mean over the angles, for light from everywhere (fitted, 0.003 off at most)
+float2 mean_amplitude(float roughness)
+{
+    const float r = saturate(roughness);
+    return float2(1.0f + r * r * (0.2773f - r * (2.1239f - r * 1.2576f)),
+                  0.0496f - r * (0.0189f + r * (0.1341f - r * 0.1087f)));
+}
+
+// the whole surface as one Lambert albedo: the share it sends on, over all directions, of the light falling on it (the
+// diffuse's share and the multiple scattering go by the viewer's angle: their means). amp: of the light's angle
+float3 sent_albedo(float3 albedo, float metallic, float2 mean, float2 amp)
+{
+    const float3 f0 = specular_f0(albedo, metallic);
+    return albedo * ((1.0f - metallic) * diffuse_share(mean)) +
+           (f0 * amp.x + (1.0f - f0) * amp.y) * (1.0f + f0 * multiscatter_gain(mean));
+}
+
+// for light from everywhere: never above 1
+public float3 sent_albedo(float3 albedo, float roughness, float metallic)
+{
+    const float2 mean = mean_amplitude(roughness);
+    return sent_albedo(albedo, metallic, mean, mean);
+}
+
+// for light at an angle of cosine nl
+public float3 sent_albedo_at(float nl, float3 albedo, float roughness, float metallic)
+{ return sent_albedo(albedo, metallic, mean_amplitude(roughness), ltc_amplitude(roughness, saturate(nl))); }
+
 // the GGX lobe's dominant direction (Lagarde & de Rousiers 2014): towards the normal as the roughness grows
 public float3 specular_dominant_dir(float3 n, float3 v, float roughness)
 {

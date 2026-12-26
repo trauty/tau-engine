@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tau/defines.h"
+#include "tau/math.h"
 #include "tau/render/table.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/graph.h"
@@ -54,4 +55,15 @@ namespace tau::renderer::materials
         u32 flags(u32 row) const { return row < rows.slots() ? rows.row<gpu::MaterialRow>(0, row)->flags : 0u; }
     };
     rows_lock_t lock_rows();
+
+    // what a row's class emits by its fields' names (emission x emission_nits x emission_tex's mean), nits; 0 for a
+    // class without them. Any thread; no other lock is taken under it
+    struct emission_lock_t
+    {
+        std::unique_lock<std::mutex> lock;
+        const std::vector<vec3>* rows = nullptr;
+
+        vec3 of(u32 row) const { return row < rows->size() ? (*rows)[row] : vec3{}; }
+    };
+    emission_lock_t lock_emission();
 } // namespace tau::renderer::materials

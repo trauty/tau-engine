@@ -514,7 +514,8 @@ namespace tau::renderer::scene
             table::read(s.lights, 1, slot, &shape);
             if (row.range <= 0.0f) { return; }
             const f32 r = row.range + length(shape.axis) + shape.half_height;
-            s.gi_changes.push_back({row.position - vec3(r, r, r), row.position + vec3(r, r, r)});
+            s.gi_changes.push_back(
+                {.lo = row.position - vec3(r, r, r), .hi = row.position + vec3(r, r, r), .light = true});
         }
 
         // a changed record: the GI's old and new reach
@@ -587,6 +588,7 @@ namespace tau::renderer::scene
             for (const u32 slot : s.moving) { s.moving_left[slot] = 0; }
             s.moving.clear();
             s.gi_keys.clear();
+            s.gi_power.clear();
             s.gi_reloaded.clear();
             s.move_anchors.clear();
             s.transparent.clear();
@@ -1292,6 +1294,18 @@ namespace tau::renderer::scene
             return out;
         }
 
+        // a glowing instance's change below this share is not told to the GI until it adds up
+        constexpr f32 GLOW_STEP = 0.05f;
+
+        f32 brightest(const vec3& c) { return std::max({c.x, c.y, c.z}); }
+
+        // the largest face of its world box (m^2)
+        f32 largest_face(const gpu::CullRecord& cull)
+        {
+            const vec3 d = cull.aabb_max - cull.aabb_min;
+            return std::max({d.x * d.y, d.y * d.z, d.z * d.x});
+        }
+
         // what the cached cascades redraw of a caster that changed: where it was and where it is, one box while they
         // touch
         void add_caster_boxes(render_scene_t& s, const gpu::CullRecord& was, const gpu::CullRecord& is)
@@ -1313,6 +1327,24 @@ namespace tau::renderer::scene
             }
             if (had) { s.caster_boxes.push_back({was.aabb_min, was.aabb_max}); }
             if (has) { s.caster_boxes.push_back({is.aabb_min, is.aabb_max}); }
+        }
+
+        // a glowing instance lights its surroundings: a change or a move is told to the GI like a light's
+        void tell_glow(render_scene_t& s, u32 slot, const vec3& glow, bool moved, const gpu::CullRecord& was,
+                       const gpu::CullRecord& is)
+        {
+            const f32 power = brightest(glow);
+            const f32 told = brightest(s.gi_power[slot]);
+            const vec3 d = glow - s.gi_power[slot];
+            const bool changed = std::max(brightest(d), brightest(-d)) > GLOW_STEP * std::max(power, told);
+            if (!changed && !(moved && power > 0.0f)) { return; }
+
+            if (told > 0.0f && was.bucket != TAU_CULL_BUCKET_NONE)
+            {
+                s.gi_changes.push_back({.lo = was.aabb_min, .hi = was.aabb_max, .power = std::max(told, power)});
+            }
+            if (power > 0.0f) { s.gi_changes.push_back({.lo = is.aabb_min, .hi = is.aabb_max, .power = power}); }
+            s.gi_power[slot] = glow;
         }
 
         // the culling side of an instance row: world box, bucket, scale
@@ -1449,6 +1481,8 @@ namespace tau::renderer::scene
             const geometry::parts_lock_t parts = geometry::lock_parts();
             const materials::rows_lock_t material_rows = materials::lock_rows();
             if (s.gi_keys.size() < t.slots) { s.gi_keys.resize(t.slots, 0); }
+            if (s.gi_power.size() < t.slots) { s.gi_power.resize(t.slots); }
+            const materials::emission_lock_t emission = materials::lock_emission();
             if (s.gi_reloaded.size() < t.slots) { s.gi_reloaded.resize(t.slots, 0); }
             if (s.move_anchors.size() < t.slots) { s.move_anchors.resize(t.slots); }
             if (!ctx.caps.ray_query && s.trace_boxes.size() < t.slots) { s.trace_boxes.resize(t.slots); }
@@ -1537,6 +1571,8 @@ namespace tau::renderer::scene
                         a = {old_cull.aabb_min, old_cull.aabb_max, s.syncs, true};
                     }
                 }
+                const vec3 glow = key != 0 ? emission.of(inst.material) * largest_face(cull) : vec3{};
+                tell_glow(s, slot, glow, traced && transformed, old_cull, cull);
                 if (std::memcmp(&prev, &next, sizeof(next)) == 0) { return cull_changed; }
                 const bool same_structure =
                     prev.accelerationStructureReference == next.accelerationStructureReference &&

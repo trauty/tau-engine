@@ -15,3 +15,14 @@ public MaterialSample hit_material<L : ITexLookup>(uint instance, SurfaceInput s
     const MaterialRow row = hit_row(instance);
     return any_surface(row.material_class, row.data, s, tex);
 }
+
+// the light of a GI ray's hit without a cache cell (no probe's ray reached it), x the world exposure: emission + the
+// albedo at a coarse level x the probes, read in front of it (hit_free_space; from_ng: the surface the ray left)
+public float3 uncached_hit(GiData* gi, TraceHit hit, float3 origin, float3 dir, float3 hit_ng, float3 from_ng,
+                           bool fade_in)
+{
+    const MaterialSample m =
+        hit_material(hit.instance, hit_surface(hit, dir, false), FixedLod(TAU_GI_GATHER_FALLBACK_LOD));
+    const float3 at = origin + dir * hit.t + hit_free_space(probe_handoff(gi, origin), hit_ng, dir, hit.t, from_ng);
+    return m.emission * gi_world_exposure(gi) + gi_albedo(m) * sample_irradiance_far(gi, at, hit_ng, fade_in);
+}

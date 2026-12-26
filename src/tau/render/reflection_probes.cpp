@@ -550,9 +550,12 @@ namespace tau::renderer::reflection_probes
             }
             vec3 lo, hi;
             probe_aabb(sl, lo, hi);
-            for (const render_scene_t::gi_change_t& c : scene->gi_changes)
+            for (render_scene_t::gi_change_t c : scene->gi_changes)
             {
                 if (sl.drift >= 1.0f) { break; }
+                const f32 reach = gi::emitter_reach(c.power, exposure);
+                c.lo = c.lo - vec3(reach, reach, reach);
+                c.hi = c.hi + vec3(reach, reach, reach);
                 if (c.lo.x <= hi.x && c.hi.x >= lo.x && c.lo.y <= hi.y && c.hi.y >= lo.y && c.lo.z <= hi.z &&
                     c.hi.z >= lo.z)
                 {

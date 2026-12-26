@@ -66,8 +66,8 @@ namespace tau::renderer
         u32 probe_rays = 32;
         u32 cascades = 6;
         u32 cascades_per_frame = 1;
-        u32 cache_budget = 40000;
-        u32 bounce_rays = 1;
+        u32 cache_budget = 60000;
+        u32 bounce_rays = 2;
         u32 cache_shadowed_lights = 2;
         u32 gather_scale = 2;
         u32 denoise_radius = 16;

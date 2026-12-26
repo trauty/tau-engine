@@ -35,7 +35,7 @@ namespace tau::renderer::exposure
     values_t begin(graph::graph_t& g, u32 view_hash, bool main, const view_profile_t& profile, bool restart,
                    VkBuffer globals, std::span<const u32> offsets);
 
-    // after the lit HDR's last writer, before post: the histogram (auto, measure) and the adaptation; luminance: the
+    // after the lit HDR's last writer, before post: the histogram (measure) and the adaptation (auto); luminance: the
     // debug view into a target of its own that becomes v.scene_color (the lit image stays the next frame's screen
     // reuse)
     void build(graph::graph_t& g, frame::view_targets_t& v, bool measure, bool luminance);
@@ -57,6 +57,8 @@ namespace tau::renderer::exposure
         f32 exposure = 1.0f;
         f32 ev100 = 0.0f;
         f32 target = 0.0f;
+        // the picture's mean light, nits (its brightest 1 % clamped; also with a fixed exposure), 0: none measured yet
+        f32 light = 0.0f;
         // the auto range and the metered band (fractions)
         f32 min_ev100 = 0.0f;
         f32 max_ev100 = 0.0f;

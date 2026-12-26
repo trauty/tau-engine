@@ -29,6 +29,7 @@ public static const uint NOISE_ROUND_FROXELS = 21;
 public static const uint NOISE_ROUND_FOG_LIGHTS = 22;
 public static const uint NOISE_ROUND_FOG_DENSE = 23;
 public static const uint NOISE_ROUND_PROBES = 24;
+public static const uint NOISE_HIT_GATHER = 26; // a reflection's hit: its gather ray, its picks (at the ray texel)
 
 // R2 / R3 (Roberts 2018) point i in 0.32 fixed point
 public uint2 r2(uint i) { return i * uint2(3242174889u, 2447445414u); }
@@ -62,5 +63,15 @@ public float2 screen_noise(uint2 pixel, uint stream)
     // the 8-bit texel's centre in 0.32
     const uint2 bn = (uint2(getTexture(globals.blue_noise).Load(int3(q, 0)).rg * 255.0f + 0.5f) << 24u) | 0x800000u;
     const uint2 s = bn + r2(noise_index(stream));
+    return float2(unorm32(s.x), unorm32(s.y));
+}
+
+// screen_noise for a texel whose pixels take turns (every 4th frame is one pixel's): R2's first value hardly moves over
+// 4 steps, these steps are spaced well at strides 1 and 4
+public float2 screen_noise_strided(uint2 pixel, uint stream)
+{
+    const uint2 q = (pixel + stream * uint2(47u, 79u)) % TAU_BLUE_NOISE_SIZE;
+    const uint2 bn = (uint2(getTexture(globals.blue_noise).Load(int3(q, 0)).rg * 255.0f + 0.5f) << 24u) | 0x800000u;
+    const uint2 s = bn + noise_index(stream) * uint2(3544292150u, 982846924u);
     return float2(unorm32(s.x), unorm32(s.y));
 }

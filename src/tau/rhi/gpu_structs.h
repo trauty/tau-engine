@@ -240,8 +240,8 @@ namespace tau::gpu
     struct RebaseParams
     {
         float4 turn[3]; // the carry's rotation, rows
-        uint image;     // storage ids (image2: the SH pair's L1)
-        uint image2;
+        uint image;     // storage id
+        uint _pad;
         uint width;
         uint height;
         uint lut[8]; // a region id image's new ids, a byte per id (4 per word)
@@ -496,10 +496,8 @@ namespace tau::gpu
     {
         int3 origin; // the window's first probe, in probe coordinates
         float spacing;
-        float4 rotation[3]; // rows: its last update's random rotation of the ray directions
-        uint rays;
-        uint update_interval; // frames between its updates
-        uint _pad[2];
+        uint first_ray; // its last update's place in the ray directions' sequence (probe_ray_dir)
+        uint _pad[3];
     };
 
     // the GI's world side this frame (gi.h), by address in GlobalData.gi
@@ -516,7 +514,7 @@ namespace tau::gpu
         uint64_t job_order;                // jobs grouped by bin
         // the world data holds radiance x this: a power of two near the main view's exposure (gi.h)
         float world_exposure;
-        uint _pad0;
+        uint cascade_count; // the cascades updated and read (the finest)
         LightRefs lights;
         DecalRefs decals;
         uint anchor_count;   // anchors
@@ -535,14 +533,9 @@ namespace tau::gpu
         uint irr_sampled;
         uint irr_storage;
         uint vis_sampled;
-        uint vis_storage;
-        uint cascade_count; // the cascades updated and read (the finest)
-        // this frame's: a boost eases them from 0.5 and 1 back to TAU_GI_PROBE_HYSTERESIS and TAU_GI_CACHE_BLEND
-        float probe_hysteresis;
-        float cache_blend;
+        float cache_blend; // this frame's: a boost eases it from 1 back to TAU_GI_CACHE_BLEND
         uint region_count;
-        uint _pad1;
-        // TAU_GI_REGIONS boxes: lo.w the weight (1 at the change, 0 after the boost frames), hi.w the cache frame of
+        // TAU_GI_REGIONS boxes: lo.w the weight (1 at the change, 0 at its life's end), hi.w the cache frame of
         // the change (asfloat)
         float4 region_lo[TAU_GI_REGIONS];
         float4 region_hi[TAU_GI_REGIONS];
@@ -563,7 +556,6 @@ namespace tau::gpu
     {
         float4 world_to_grid[3]; // rows; the box is grid [0, dims]
         float4 grid_to_world[3];
-        float4 rotation[3]; // rows: its last update's random rotation of the ray directions
         uint3 dims;
         float spacing;  // the largest grid step in metres: bias, visibility range, regions
         uint64_t state; // uint per probe (TAU_GI_PROBE_*)
@@ -571,9 +563,33 @@ namespace tau::gpu
         uint irr_sampled;
         uint irr_storage;
         uint vis_sampled;
-        uint vis_storage;
+        uint first_ray; // as GiCascade's
+        uint _pad[2];
+    };
+
+    // gi_probes.slang's trace and update of one traced set: a cascade, or the traced volume
+    struct GiProbeSetParams
+    {
+        float4 grid_to_world[3]; // the volume's
+        int3 origin;             // the cascade's window
+        float spacing;
+        uint3 dims;     // the volume's
+        uint cascade;   // ~0u: the volume
+        uint64_t state; // the set's first probe
+        uint64_t hits;
+        uint set;
+        uint probes;
+        uint rays;      // per probe: the hit records' stride
+        uint first_ray; // GiCascade.first_ray
         uint update_interval; // frames between its updates
-        float follow;         // its update this frame follows a move at least this much (0..1, as a change region)
+        float follow;         // this update follows a volume's move at least this much (0..1, as a change region)
+        // the atlas, storage ids
+        uint irradiance;
+        uint visibility;
+        float hysteresis;
+        float world_exposure;
+        uint region_count;
+        uint frame;
     };
 
     // gi_cache.slang's debug views; storage ids
@@ -595,21 +611,24 @@ namespace tau::gpu
         uint motion;       // this pixel's position last frame - this frame's, in uv
         uint vis;          // the visibility buffer
         uint prev_color;   // sampled id: last frame's lit HDR at its exposure, 0: none (a cut, the first frame)
-        uint sh;           // RGBA16F: L0 r, g, b, the luminance's L1 x
-        uint l1;           // RG16F: the luminance's L1 y, z
+        uint gather;       // RGBA32_UINT, tau_gi_screen.slang GatherTexel
         uint aux;          // R32_UINT: f16 hit distance | TAU_GI_SRC_* << 16 | age << 24
-        uint guide;        // R32_UINT: f16 device depth | the geometric normal, oct 8:8 (the picked pixel's)
         uint scale;        // a gather texel is a scale^2 pixel block
-        uint young;        // 1: the view moved within TAU_GI_YOUNG_FRAMES (age from prev_gi)
-        // the history, 0: none: last frame's denoised pair, its guide and its full-res GI (alpha: frame count)
-        uint prev_sh;
-        uint prev_l1;
-        uint prev_guide;
+        // the history, 0: none: last frame's denoised gather and its full-res GI (alpha: frame count)
+        uint prev_gather;
         uint prev_gi;
         float n_max;
         float n_dyn;
-        float limit;       // a ray's luminance at most limit x (1 + age): TAU_GI_GATHER_LIMIT, more after a restart
-        uint _pad[3];
+        float limit;       // a ray's luminance on a fresh texel at most, nits (0: none)
+        // the directional occlusion the rays' light is divided by (ScreenAmbientRefs), 0: none
+        uint occlusion;
+        uint occlusion_guide;
+        uint occlusion_scale;
+        uint light; // RG32_UINT, tau_gi_screen.slang GiLight
+        uint prev_light;
+        float light_max;    // frames in its mean at most
+        float prior;        // frames the probes' light counts for on a new texel
+        float light_weight; // frames its old mean counts for at most: few after a lighting change
     };
 
     // compat: gi_gather.slang's split gather (cs_gi_gather_rays ... _shade)
@@ -622,10 +641,8 @@ namespace tau::gpu
     // gi_upscale.slang's cs_gi_upscale / cs_gi_upscale_fixup; storage ids unless noted
     struct GiUpscaleParams
     {
-        uint64_t fixup; // TAU_GI_FIXUP_HEADER words (indirect args, count), then the listed pixels
-        uint sh;        // the denoised pair at gather resolution
-        uint l1;
-        uint guide; // this frame's
+        uint64_t fixup; // TAU_LIST_HEAD words (indirect args, count), then the listed pixels
+        uint gather;    // the denoised gather
         uint aux;
         uint depth;    // sampled id
         uint normal;   // the G-buffer's
@@ -646,25 +663,22 @@ namespace tau::gpu
     // gi_denoise.slang's cs_gi_denoise, one axis; storage ids at gather resolution
     struct GiDenoiseParams
     {
-        uint in_sh;
-        uint in_l1;
-        uint out_sh;
-        uint out_l1;
-        uint guide;
+        uint gather_in;
+        uint gather_out;
         uint aux;
         uint axis; // 0: along x, 1: along y
         uint radius;
-        uint young_radius; // 0: none
+        uint young_radius; // a texel's without history
         uint scale;
         float settled; // the world width's share for a texel with history (gi.denoise_settled)
+        uint light;
         uint _pad;
     };
 
     // gi_gather.slang's cs_gi_screen_view: the nearest gather texel at each pixel; storage ids
     struct GiScreenViewParams
     {
-        uint sh; // TAU_DEBUG_VIEW_GI_GATHER: the raw gather
-        uint l1;
+        uint gather; // TAU_DEBUG_VIEW_GI_GATHER: the raw gather
         uint aux; // TAU_DEBUG_VIEW_GI_GATHER_SOURCE
         uint scale;
         uint color;
@@ -676,6 +690,7 @@ namespace tau::gpu
         uint occlusion;
         uint occlusion_guide;
         uint occlusion_scale;
+        uint _pad;
     };
 
     // gi_occlusion.slang's passes; storage ids unless noted, at 1 / scale resolution unless noted
@@ -684,39 +699,38 @@ namespace tau::gpu
         uint depth;      // sampled id, full res
         uint normal;     // the G-buffer's
         uint motion;     // the G-buffer's
-        uint raw;        // R16F visibility, unclamped
+        uint raw;        // RG16F the share of the light left | the open arc
         uint guide;      // R32_UINT guide_pack (depth | geometric normal), 0: sky
         uint prev_guide; // last frame's; 0: no history
         uint hist_in;    // RG16F visibility | frame count; 0: no history
-        uint hist_out;
-        uint tmp; // RG16F the filter's x pass
-        uint out; // R16F visibility, 1: open
+        uint hist_out;   // the visibility the lighting reads, 1: open
+        uint prev_color; // sampled id: last frame's lit HDR at its exposure, 0: none (a cut, the first frame)
+        uint prev_gi;    // last frame's full-res GI (GiUpscaleParams.gi_out), 0: none
         uint scale;
         uint slices;
-        uint axis; // the filter's: 0 along x, 1 along y
         float n_max;
-        uint _pad[2];
+        uint _pad[3];
     };
 
     // the ambient's light at a screen pixel (tau_screen_ambient.slang); storage ids
     struct ScreenAmbientRefs
     {
         // the screen GI's raw gather (gi_screen.h) as the ambient's light, nearest texel (its view)
-        uint gather_sh;
-        uint gather_l1;
+        uint gather;
         uint gather_scale;
+        uint _pad;
         // the screen GI: RGBA16F E / pi pre-exposed, R32_UINT its side word (GiUpscaleParams); 0 (and no gather):
         // the volumes
         uint gi;
         uint gi_side;
-        // the directional occlusion (gi_occlusion.h): R16F visibility, R32_UINT its guide, at 1 / occlusion_scale; 0:
-        // none (the specular occlusion from the side word's obscurance)
+        // the directional occlusion (gi_occlusion.h): RG16F visibility (r), R32_UINT its guide, at 1 / occlusion_scale;
+        // 0: none (the reflection probes' occlusion from the side word's obscurance)
         uint occlusion;
         uint occlusion_guide;
         uint occlusion_scale;
     };
 
-    // reflect.slang's passes; storage ids unless noted
+    // the reflect_*.slang passes'; storage ids unless noted
     struct ReflectParams
     {
         uint64_t clusters; // the visibility buffer's clusters: rays leave the drawn level
@@ -851,6 +865,8 @@ namespace tau::gpu
         // last frame's virtual grid's source (sampled id, 3D, the source's dims; alpha the region whose world each cell
         // was lit in then), for the GI's world passes serving a far side (GiData.anchor_regions); 0: none
         uint region_source;
+        // the local lights as the GI's rays through the fog off the grid find them (tau_lighting's fog_source)
+        LightRefs lights;
     };
 
     // a dense fog volume (fog_volume_t, mode DENSE; tau_fog.slang, fog_dense.slang): the density baked into a texture
@@ -1784,7 +1800,8 @@ namespace tau::gpu
         float ev100;  // adapted, before the compensation
         float target; // metered, clamped into the auto range; ev100 without a measurement
         uint samples; // in the histogram this frame
-        uint _pad[3];
+        float light;  // the picture's mean, nits (its brightest 1 % clamped); the last one without a measurement
+        uint _pad[2];
         uint bins[TAU_EXPOSURE_BINS];
     };
 
@@ -1904,14 +1921,15 @@ namespace tau::gpu
     X(LocalShadowViewParams, 24)                                                                                       \
     X(SkyParams, 40)                                                                                                   \
     X(SkySH, 144)                                                                                                      \
-    X(GiCascade, 80)                                                                                                   \
-    X(GiData, 1184)                                                                                                    \
-    X(GiVolume, 192)                                                                                                   \
+    X(GiCascade, 32)                                                                                                   \
+    X(GiData, 880)                                                                                                     \
+    X(GiVolume, 144)                                                                                                   \
+    X(GiProbeSetParams, 144)                                                                                           \
     X(GiViewParams, 16)                                                                                                \
     X(GiGatherParams, 96)                                                                                              \
     X(GiGatherSplitParams, 104)                                                                                        \
-    X(GiUpscaleParams, 80)                                                                                             \
-    X(GiDenoiseParams, 48)                                                                                             \
+    X(GiUpscaleParams, 72)                                                                                             \
+    X(GiDenoiseParams, 40)                                                                                             \
     X(GiScreenViewParams, 48)                                                                                          \
     X(GiOcclusionParams, 64)                                                                                           \
     X(ReflectParams, 224)                                                                                              \
@@ -1919,7 +1937,7 @@ namespace tau::gpu
     X(ReflProbeData, 48)                                                                                               \
     X(ReflProbeParams, 200)                                                                                            \
     X(FogVolume, 128)                                                                                                  \
-    X(FogData, 160)                                                                                                    \
+    X(FogData, 216)                                                                                                    \
     X(FogDenseVolume, 176)                                                                                             \
     X(FogDenseBakeParams, 160)                                                                                         \
     X(FogDenseParams, 112)                                                                                             \

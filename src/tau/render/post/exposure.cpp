@@ -251,6 +251,7 @@ namespace tau::renderer::exposure
             st.exposure = s.next;
             st.ev100 = s.ev100;
             st.target = s.target;
+            st.light = s.light;
             st.min_ev100 = m.params.min_ev100;
             st.max_ev100 = m.params.max_ev100;
             st.meter_low = m.params.meter_low;
@@ -342,7 +343,8 @@ namespace tau::renderer::exposure
         vs.valid = false;
         using graph::access_e;
 
-        measure = measure && (vs.params.flags & TAU_EXPOSURE_AUTO) != 0u && t.scene_color.valid();
+        // a fixed one is measured too: stats_t::light
+        measure = measure && t.scene_color.valid();
         if (measure)
         {
             vs.params.flags |= TAU_EXPOSURE_MEASURED;
@@ -355,7 +357,7 @@ namespace tau::renderer::exposure
         vs.commit.adapt = graph::add_pass(g, "ExposureAdapt", &record_compute, compute_pass(vs, {}, {}, kind_e::ADAPT));
         graph::use(g, vs.commit.adapt, vs.state, access_e::STORAGE_READ_WRITE);
         graph::pass_h pass;
-        vs.rescale = measure && vs.restart;
+        vs.rescale = measure && vs.restart && (vs.params.flags & TAU_EXPOSURE_AUTO) != 0u;
 
         if (luminance && t.scene_color.valid())
         {

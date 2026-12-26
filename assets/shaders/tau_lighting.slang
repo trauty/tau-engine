@@ -1031,3 +1031,99 @@ public float3 fog_source(FogData* f, float3 p, float3 gi, float exposure)
     }
     return (m.sigma_s * lit + m.emission * exposure) / m.sigma_t;
 }
+
+// the directional light a ray's medium scatters into it at world point at (fog_ray's p on the ray along unit dir): raw,
+// at coarse visibility. Per ray, not in the froxels' source: the phase towards the ray makes a shaft seen from the side
+// half as bright as an isotropic one
+public float3 fog_dir_source(FogData* f, FogPoint p, float3 at, float3 dir)
+{
+    const float3 to_light = globals.dir_light_direction.xyz;
+    if ((globals.dir_light_flags & TAU_DIR_LIGHT_VALID) == 0u || to_light.y <= -0.1f || f.dir_light_volumetric <= 0.0f)
+    {
+        return 0.0f;
+    }
+    if (p.u >= p.kept) { return 0.0f; }
+    const float vis = dir_light_visibility_coarse(dir_light_maps(), at, to_light);
+    if (vis <= 0.0f) { return 0.0f; }
+    return p.albedo * globals.dir_light_illuminance.xyz *
+           (vis * fog_dir_light_transmittance_dense(at) * f.dir_light_volumetric * hg_phase(dot(to_light, dir), p.g) /
+            p.kept);
+}
+
+// the local lights a ray's medium scatters into it at world point at (as fog_dir_source): raw. One of four
+// taken evenly from the point's cell, drawn by what it would scatter unshadowed, through its shadow and the medium. The
+// peak beside a light is spread over a tenth of the ray's length: a point drawn there is a firefly
+float3 fog_local_source(FogData* f, FogPoint p, float3 at, float3 dir)
+{
+    const LightRefs r = f.lights;
+    if (r.count == 0u || p.u >= p.kept) { return 0.0f; }
+    Light* lights = (Light*)r.lights;
+    LightShape* shapes = (LightShape*)r.shapes;
+    const LightCell lc = light_cell_all_kinds(r, at);
+    float u = p.u / p.kept;
+    float sum = 0.0f;
+    float3 c = 0.0f;
+    uint drawn = ~0u;
+    const uint count = min(lc.listed, 4u);
+    const float stride = float(lc.listed) / float(max(count, 1u));
+    const float shift = frac(u * 1024.0f);
+    for (uint k = 0u; k < count; ++k)
+    {
+        const uint id = lc.id(min(uint((float(k) + shift) * stride), lc.listed - 1u));
+        float3 l;
+        float dist;
+        const float3 li = local_light_incident_medium(lights[id], at, l, dist);
+        if (all(li <= 0.0f)) { continue; }
+        const float near = dist * dist / max(dist * dist + 0.01f * p.s * p.s, 1e-12f);
+        const float3 s = li * (hg_phase(dot(l, dir), p.g) * shapes[id].volumetric * near);
+        const float y = luminance(s);
+        if (y <= 0.0f) { continue; }
+        sum += y;
+        const float share = y / sum;
+        if (u < share)
+        {
+            u /= share;
+            c = s / y;
+            drawn = id;
+        }
+        else { u = (u - share) / max(1.0f - share, 1e-6f); }
+    }
+    if (drawn == ~0u) { return 0.0f; }
+    const Light light = lights[drawn];
+    float vis = 1.0f;
+    if ((light.flags & TAU_LIGHT_NO_SHADOW) == 0u)
+    {
+        // no ray of its own: dark without the atlas
+        if (globals.light_shadow_atlas == TAU_BINDLESS_NONE) { return 0.0f; }
+        local_shadow_coarse<false>(light, at, 0.0f, vis);
+        if (vis <= 0.0f) { return 0.0f; }
+    }
+    vis *= light_medium_transmittance_dense(light_medium(), at, light, drawn);
+    return p.albedo * c * (sum * stride * vis / p.kept);
+}
+
+// the rest of the medium's source function where the froxels hold none (off the grid): the local lights, the mean
+// radiance gi (x exposure) and emission
+public float3 fog_source(FogData* f, FogPoint p, float3 at, float3 dir, float3 gi, float exposure)
+{ return p.albedo * gi + (fog_local_source(f, p, at, dir) + p.emission) * exposure; }
+
+// a ray's light L from its hit t out (TAU_FOG_FAR: the sky) through the fog to origin, for the world data (x the world
+// exposure): L T + J (1 - T), J last frame's froxel source at a random point of the ray (u: noise, fog_ray), FAR_SIDES
+// the virtual grid's cells of region's world; off the grid the medium there lit by the directional light and the mean
+// radiance gi. The multiple scattering builds up through the probe <-> cache loop as the bounces do
+public float3 through_fog_prev<let FAR_SIDES : bool>(FogData* f, float3 origin, float3 dir, float t, float u,
+                                                     uint region, float3 L, float3 gi, float world_exposure)
+{
+    FogPoint p;
+    const float T = exp(-fog_ray(f, origin, dir, t, u, p));
+    const float3 at = origin + dir * p.s;
+    float3 J;
+    if (FAR_SIDES ? world_source_prev(f, at, region, J)
+                  : (f.flags & TAU_FOG_SOURCE_PREV) != 0u && froxel_source(f, at, J))
+    {
+        J *= world_exposure / max(globals.prev_exposure, 1e-30f);
+    }
+    else { J = fog_source(f, p, at, dir, gi, world_exposure); }
+    if (T < 1.0f) { J += fog_dir_source(f, p, at, dir) * world_exposure; }
+    return L * T + J * (1.0f - T);
+}

@@ -18,10 +18,10 @@ namespace tau::renderer::rebase
     bool turns(const frame::view_targets_t& t);
     // last frame's G-buffer normal pair (oct n, oct ng)
     void add_normals(graph::graph_t& g, const frame::view_targets_t& t, graph::image_h image);
-    // last frame's GI guide words (tau_gi_screen.slang guide_pack)
+    // last frame's directional occlusion guide words (tau_gi_screen.slang guide_pack)
     void add_guides(graph::graph_t& g, const frame::view_targets_t& t, graph::image_h image);
-    // last frame's luma SH pair (sh.w, l1.xy: the luminance's L1)
-    void add_sh(graph::graph_t& g, const frame::view_targets_t& t, graph::image_h sh, graph::image_h l1);
+    // last frame's denoised gather (tau_gi_screen.slang GatherTexel)
+    void add_gather(graph::graph_t& g, const frame::view_targets_t& t, graph::image_h image);
     // last frame's region id image: id i becomes lut[i] (ids past the lut: 0)
     void add_ids(graph::graph_t& g, const frame::view_targets_t& t, graph::image_h image, std::span<const u8> lut);
 } // namespace tau::renderer::rebase

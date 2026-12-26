@@ -2,8 +2,8 @@
 // once per class (each class's surface() through its own kernel); emission + the hit model (tau_hit_light.slang:
 // Lambert, the directional light and the local lights at coarse visibility, the bounce: last frame's light,
 // multi-bounce), a shaded class's shade() in its place. The bounce: gi.bounce_rays cosine rays per job before the
-// shade (cs_gi_cache_bounce: the cache at a hit inside the probes' handoff, the far field past it), 0 the probes'
-// irradiance at the cell. The debug views read the cache, the probes and their atlas
+// shade (cs_gi_cache_bounce: the cache at their hits, the sky), 0 the probes' irradiance at the cell. The debug views
+// read the cache, the probes and their atlas
 import tau_classes;
 import tau_color;
 import tau_decals;
@@ -125,7 +125,8 @@ void cs_gi_cache_accept(uint3 tid: SV_DispatchThreadID)
     uint n;
     InterlockedAdd(c[0], 1u, n);
     if (n >= gi.cache_budget) { return; }
-    entry[3] = now;
+    // never shaded: once it holds light (store_job), the bounce rays before that miss it
+    if (shaded != 0u) { entry[3] = now; }
     const uint job = (won & TAU_GI_CLAIM_JOB_MASK) - 1u;
     const uint age = shaded == 0u ? 0u : min(now - shaded, TAU_GI_JOB_AGE_MAX);
     ((uint2*)gi.jobs)[n] = uint2(slot, job | (age << TAU_GI_JOB_AGE_SHIFT) | (shaded == 0u ? TAU_GI_JOB_FIRST : 0u));
@@ -235,6 +236,7 @@ void store_job(GiData* gi, CacheJob job, SurfaceInput s, float3 radiance)
     // seeded by the key, not the slot (where a key lands depends on the order of inserts)
     entry[1] = pack_rgb9e5_stochastic(job.first ? radiance : lerp(prev, radiance, blend),
                                       pcg_hash(entry[0] + pcg_hash(gi.frame + globals.noise_offset)));
+    if (job.first) { entry[3] = cache_now(gi); }
 }
 
 // the job's traced bounce (cs_gi_cache_bounce), 0 without one
@@ -244,9 +246,9 @@ float3 job_traced_bounce(GiData* gi, CacheJob job)
 void shade_job(GiData* gi, CacheJob job, SurfaceInput s, MaterialSample m)
 {
     job_decals(gi, job, s, m);
-    const float3 albedo = m.albedo * (1.0f - m.metallic);
     store_job(gi, job, s,
-              cache_hit_model(gi, m.emission, s.position, s.geo_normal, s.normal, job.dir, albedo, job_traced_bounce(gi, job)));
+              cache_hit_model(gi, m.emission, s.position, s.geo_normal, s.normal, job.dir, m,
+                              job_traced_bounce(gi, job)));
 }
 
 // a class's jobs (bin pc.custom_data) through its surface()
@@ -296,52 +298,35 @@ void cs_gi_cache_shade_plain(uint3 tid: SV_DispatchThreadID)
     shade_job(gi, job, s, m);
 }
 
-// one ray of a job's bounce from origin: the cache at a hit inside the handoff (a miss: the gather's fallback, the
-// albedo x the probes in front of the hit), past it the far field at the handoff, no hit that far field blended into
-// the sky (enclosed, a sky ray is a rare bright spike the far field already holds on average); x the world exposure.
-// t: how far the fog along it reaches
-float3 bounce_ray(GiData* gi, float3 origin, float3 dir, float handoff, out float t)
+// one ray of a job's bounce from origin on a surface of geometric normal ng: the light of what it hits (the cache; at a
+// miss, as the gather, the albedo x the probes in front of the hit), else the sky; x the world exposure. t: how far the
+// fog along it reaches
+float3 bounce_ray(GiData* gi, float3 origin, float3 ng, float3 dir, out float t)
 {
     const float world_exposure = gi_world_exposure(gi);
     TraceHit hit;
-    const bool found = trace_closest(origin, dir, TAU_GI_PROBE_RAY_DIST, TAU_RAY_MASK_GI, hit);
-    t = found ? min(hit.t, handoff) : TAU_FOG_FAR;
-    // the probes, read once: the far field at the handoff, at a cache miss the light on the hit's surface
-    float3 at = origin + dir * handoff;
-    float3 towards = dir;
-    float3 emission = 0.0f;
-    float3 albedo = 1.0f;
-    if (found && hit.t <= handoff)
+    if (!trace_closest(origin, dir, TAU_GI_PROBE_RAY_DIST, TAU_RAY_MASK_GI, hit))
     {
-        // inside geometry
-        if (!hit_from_outside(hit)) { return 0.0f; }
-        float3 hit_ng = hit_geo_normal(hit);
-        if (dot(hit_ng, dir) > 0.0f) { hit_ng = -hit_ng; }
-        float3 cached;
-        uint slot;
-        if (cache_lookup(gi, origin + dir * hit.t, hit_ng, cached, slot)) { return cached; }
-        const SurfaceInput s = hit_surface(hit, dir, false);
-        const MaterialSample m = hit_material(hit.instance, s, FixedLod(TAU_GI_GATHER_FALLBACK_LOD));
-        emission = m.emission * world_exposure;
-        albedo = m.albedo * (1.0f - m.metallic);
-        at = origin + dir * (hit.t - hit_backoff(handoff, hit.t));
-        towards = hit_ng;
+        t = TAU_FOG_FAR;
+        return sky_radiance(dir, TAU_GI_GATHER_SKY_ANGLE) * world_exposure;
     }
-    const float3 far = emission + albedo * sample_irradiance_far(gi, at, towards, false);
-    if (found) { return far; }
-    const float ratio = luminance(far) / max(luminance(sky_irradiance_over_pi(dir) * world_exposure), 1e-4f);
-    return lerp(far, sky_radiance(dir, TAU_GI_GATHER_SKY_ANGLE) * world_exposure,
-                smoothstep(TAU_GI_BOUNCE_SKY_LO, TAU_GI_BOUNCE_SKY_HI, ratio));
+    t = hit.t;
+    // inside geometry
+    if (!hit_from_outside(hit)) { return 0.0f; }
+    const float3 hit_ng = hit_facing_normal(hit, dir);
+    float3 cached;
+    if (cache_lookup(gi, origin + dir * hit.t, hit_ng, cached)) { return cached; }
+    return uncached_hit(gi, hit, origin, dir, hit_ng, ng, false);
 }
 
 // a thread per job: its bounce, E / pi x the world exposure, from gi.bounce_rays cosine rays around the hit's vertex
-// normal (bounce_ray, the handoff by the cell's cascade); last frame's cache and probes (the shade writes after). Each
-// ray through the fog as the probes' rays (gi_probes.slang), its own light standing in for the probe's mean. Noise from
-// the entry's key and the frame: the same whatever the job order. Switch FAR_SIDES: a far side's cells read its
-// region's virtual grid (GiData.anchor_regions)
+// normal (bounce_ray); last frame's cache and probes (the shade writes after). Each ray through the fog as the probes'
+// (through_fog_prev), its own light standing in for the probe's mean. Noise from the entry's key and the frame: the
+// same whatever the job order. Switch FAR_SIDES: a far side's cells read its region's virtual grid
+// (GiData.anchor_regions)
 [shader("compute")]
 [numthreads(TAU_GI_CACHE_GROUP, 1, 1)]
-void cs_gi_cache_bounce<let FAR_SIDES : bool>(uint3 tid: SV_DispatchThreadID)
+void cs_gi_cache_bounce<let FOG : bool, let FAR_SIDES : bool>(uint3 tid: SV_DispatchThreadID)
 {
     GiData* gi = gi_data();
     uint* c = counters(gi);
@@ -355,34 +340,27 @@ void cs_gi_cache_bounce<let FAR_SIDES : bool>(uint3 tid: SV_DispatchThreadID)
     {
         const SurfaceInput s = hit_surface(hit, traced_ray_dir(gi, traced_set_of(probe), ray), false);
         const float3 origin = offset_ray_origin(s.position, s.geo_normal);
-        const float handoff = probe_handoff(gi, s.position);
         const float world_exposure = gi_world_exposure(gi);
         const uint key = ((uint*)gi.cache)[j.x * 4u];
         const uint rays = min(gi.bounce_rays, TAU_GI_BOUNCE_MAX_RAYS);
+        // the directions run through the R2 sequence over the cell's shades, from a start of its own
+        const uint2 start = pcg3d(uint3(key, 0u, globals.noise_offset)).xy;
+        const uint first = gi.frame / TAU_GI_CACHE_REUSE * rays;
         FogData* fog = fog_data();
-        const bool fog_rays = fog != nullptr && (fog.flags & TAU_FOG_RAYS) != 0u;
-        const uint region = FAR_SIDES && fog_rays ? anchor_region(gi, s.position) : 0u;
+        const uint region = FAR_SIDES ? anchor_region(gi, s.position) : 0u;
         for (uint r = 0; r < rays; ++r)
         {
             const uint3 q = pcg3d(uint3(key, r, gi.frame + globals.noise_offset));
-            float3 dir = sample_cosine(s.normal, float2(unorm32(q.x), unorm32(q.y)));
+            const uint2 u = start + r2(first + r);
+            float3 dir = sample_cosine(s.normal, float2(unorm32(u.x), unorm32(u.y)));
             // above the geometric surface
             if (dot(dir, s.geo_normal) <= 0.0f) { dir = reflect(dir, s.geo_normal); }
             float t;
-            float3 radiance = bounce_ray(gi, origin, dir, handoff, t);
-            if (fog_rays)
+            float3 radiance = bounce_ray(gi, origin, s.geo_normal, dir, t);
+            if (FOG)
             {
-                const float tau = fog_optical_depth(fog, origin, dir, t);
-                const float T = exp(-tau);
-                const float3 at = origin + dir * fog_source_distance(tau, t, unorm32(q.z));
-                float3 J;
-                if (FAR_SIDES ? world_source_prev(fog, at, region, J)
-                              : (fog.flags & TAU_FOG_SOURCE_PREV) != 0u && froxel_source(fog, at, J))
-                {
-                    J *= world_exposure / max(globals.prev_exposure, 1e-30f);
-                }
-                else { J = fog_source(fog, at, radiance, world_exposure); }
-                radiance = radiance * T + J * (1.0f - T);
+                radiance = through_fog_prev<FAR_SIDES>(fog, origin, dir, t, unorm32(q.z), region, radiance, radiance,
+                                                       world_exposure);
             }
             const float lum = luminance(radiance);
             if (!all(isfinite(radiance)) || !(lum >= 0.0f)) { radiance = 0.0f; }
@@ -470,8 +448,7 @@ void cs_gi_cache_view(uint3 tid: SV_DispatchThreadID)
         return;
     }
     float3 radiance;
-    uint slot;
-    if (cache_lookup(gi, pos, ng, radiance, slot))
+    if (cache_lookup(gi, pos, ng, radiance))
     {
         color[tid.xy] = float4(radiance / gi_world_exposure(gi) * globals.exposure, 1.0f);
         return;

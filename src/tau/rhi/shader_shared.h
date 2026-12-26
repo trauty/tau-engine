@@ -323,10 +323,20 @@ TAU_SHARED_CHECK(TAU_CULL_BUCKETS + 1u <= TAU_CULL_GROUP);
 #define TAU_GI_HIT_FRONT_FACE 1u
 // a back face of a double-sided material: lit as its other side
 #define TAU_GI_HIT_DOUBLE_SIDED 2u
-// GiData.probe_state (and a volume's state) per probe: updates since it was exposed (low 16 bits, 0: never traced or
-// no valid ray yet), BURIED (inside geometry: more than a quarter of its rays on single-sided back faces, or three
-// quarters on any back face; no weight, and no rays until its cascade scrolls it out or a change region holds it)
+// GiData.probe_state (and a volume's state) per probe, 0: never traced or no valid ray yet. COUNT_MAX: the updates its
+// mean stands for; UPDATES: those since it was exposed, to 15; FOLLOWED: something changed since, the count started
+// over; DRIFT, SPREAD: how far the last updates' light was off the mean, signed and either way (8 bits each); BURIED
+// (inside geometry: more than a quarter of its rays on single-sided back faces, or three quarters on any back face; no
+// weight, and no rays until its cascade scrolls it out or a change region holds it)
+#define TAU_GI_PROBE_COUNT_MAX 511u
+#define TAU_GI_PROBE_UPDATES_SHIFT 9u
+#define TAU_GI_PROBE_FOLLOWED 0x2000u
+#define TAU_GI_PROBE_DRIFT_SHIFT 14u
+#define TAU_GI_PROBE_SPREAD_SHIFT 22u
 #define TAU_GI_PROBE_BURIED 0x80000000u
+// every ray missed at its last update: traced at every IDLE-th update only
+#define TAU_GI_PROBE_SKY 0x40000000u
+#define TAU_GI_PROBE_IDLE 8u
 // the probes' atlas: a TILE^2 tile per probe, OCT^2 octahedral texels and a 1-texel border mirroring the edges
 // (seamless bilinear), ATLAS_PROBES_X tiles across, cascade c from tile row c x ROWS_PER_CASCADE; irradiance E / pi x
 // the world exposure (R32_UINT RGB9E5, sampled as E5B9G9R9), visibility RG16F mean distance and its square
@@ -341,11 +351,14 @@ TAU_SHARED_CHECK(TAU_GI_PROBE_MAX_RAYS <= TAU_GI_PROBE_OCT * TAU_GI_PROBE_OCT);
 // visibility distances clamp to this many spacings
 #define TAU_GI_PROBE_VIS_MAX_SPACINGS 4.0f
 // per cascade-0 update (every other frame): cascades updated less often blend more per update; a boost eases
-// GiData's from 0.5 back to this
-#define TAU_GI_PROBE_HYSTERESIS 0.95f
+// GiData's from 0.5 back to this. FOLLOW: at most this near something that moves or changes
+#define TAU_GI_PROBE_HYSTERESIS 0.99f
+#define TAU_GI_PROBE_FOLLOW_HYSTERESIS 0.95f
 // lookups: offsets along the normal and towards the viewer (spacings), the blend into the next cascade (probes)
 #define TAU_GI_PROBE_NORMAL_BIAS 0.5f
 #define TAU_GI_PROBE_VIEW_BIAS 0.7f
+// a ray's hit reads the probes at least this many spacings off its surface (hit_free_space)
+#define TAU_GI_PROBE_CLEARANCE 0.25f
 #define TAU_GI_PROBE_BLEND_BAND 2.0f
 // local irradiance volumes (irradiance_volume_t): an oriented box's grid of probes at cell centres (the box is grid
 // [0, dims]), x fastest; inside the box they win over the cascades, outside they blend into them over BLEND_BAND
@@ -365,15 +378,17 @@ TAU_SHARED_CHECK(TAU_GI_VOLUME_MAX_DIM * TAU_GI_VOLUME_MAX_DIM * TAU_GI_VOLUME_M
 // 2^floor(log2(1 + distance to the nearest anchor / LOD_DISTANCE)) metres, keyed by its level and the normal's face
 // (dominant axis and sign); the anchors (GiData.anchors, ANCHORS at most): the views the cells follow
 #define TAU_GI_CACHE_ENTRIES 2097152u
-#define TAU_GI_CACHE_WINDOW 8u
+// never full in practice: with a full one the order of the inserts decides which cells live
+#define TAU_GI_CACHE_WINDOW 64u
 #define TAU_GI_CACHE_BASE_CELL 0.25f
-#define TAU_GI_CACHE_LOD_DISTANCE 8.0f
+#define TAU_GI_CACHE_LOD_DISTANCE 16.0f
 #define TAU_GI_ANCHORS 4u
 // an entry is shaded again after REUSE frames, blending BLEND per REUSE frames in (a boost eases GiData's from 1
-// back to this); untouched for EVICT frames: free
+// back to this); untouched for EVICT frames: freed by the sweep, 1 / SWEEP of the table a frame
 #define TAU_GI_CACHE_REUSE 4u
 #define TAU_GI_CACHE_BLEND 0.1f
 #define TAU_GI_CACHE_EVICT 240u
+#define TAU_GI_CACHE_SWEEP 64u
 #define TAU_GI_CACHE_MAX_BUDGET 65536u
 #define TAU_GI_CACHE_GROUP 64u
 // world boxes where something changed lately (gi.h): probes and cache entries in them follow faster
@@ -403,6 +418,7 @@ TAU_SHARED_CHECK(((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE) <=
 #define TAU_GI_COUNTER_THRESHOLD 8u
 #define TAU_GI_COUNTER_DROPPED 9u
 #define TAU_GI_COUNTER_OVER 10u
+#define TAU_GI_COUNTER_LIVE 11u
 #define TAU_GI_COUNTER_HEAD 16u // read back for the stats
 #define TAU_GI_BIN_FIRST TAU_GI_COUNTER_HEAD
 #define TAU_GI_BIN_WORDS 8u
@@ -423,20 +439,17 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_GI_BOUNCE 1u // the cache shading adds the light bounced off other surfaces (last frame's): multi-bounce
 // the cache bounce's rays per shade at most (gi.bounce_rays)
 #define TAU_GI_BOUNCE_MAX_RAYS 4u
-// a bounce ray reads the probes HANDOFF_SPACINGS spacings of the finest cascade holding its origin out (a cascade
-// resolves nothing smaller than its spacing); on a miss blended into the sky by their luminance over the sky's,
-// BOUNCE_SKY_LO..BOUNCE_SKY_HI
+// a ray hands over to the probes HANDOFF_SPACINGS spacings of the finest cascade holding its origin out (a cascade
+// resolves nothing smaller than its spacing)
 #define TAU_GI_HANDOFF_SPACINGS 2.0f
-#define TAU_GI_BOUNCE_SKY_LO 0.25f
-#define TAU_GI_BOUNCE_SKY_HI 0.75f
 // the shading's top-K: the brightest shadowed lights tested at most
 #define TAU_GI_SHADOW_TOPK 16u
 // the screen side (gi_screen.h): one cosine ray per gather texel (a full-res pixel of its scale^2 block, the pick
 // rotating per frame); its hit's radiance (last frame's lit image up to SCREEN_MAX m, the cache, the fallback material
-// at texture level FALLBACK_LOD x the probes), on a miss the sky; radiance pre-exposed, its luminance at most LIMIT x
-// (1 + the history's frames), RADIANCE_MAX after a restart and with a long one (the SH's half floats at the largest
-// weight); weight pi / max(cos, MIN_COS). Last frame's lit image only where its pixel spans at most SCREEN_FOOTPRINT m
-// of the hit's surface (half the denoise's world sigma)
+// at texture level FALLBACK_LOD x the probes), on a miss the sky; radiance pre-exposed, its luminance at most
+// RADIANCE_MAX (the slope's half floats at MIN_COS, the smallest cosine it divides by), while the view moves LIMIT x
+// the picture's mean light x (1 + the history's frames) x (1 + the frames / LIMIT_AGE). Last frame's lit image only
+// where its pixel spans at most SCREEN_FOOTPRINT m of the hit's surface (half the denoise's world sigma)
 #define TAU_GI_GATHER_GROUP 8u
 // compat: the split gather's direction bins and its trace group
 #define TAU_GI_GATHER_BINS 256u
@@ -444,7 +457,14 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_GI_GATHER_SCREEN_MAX 2.0f
 #define TAU_GI_GATHER_SCREEN_FOOTPRINT (0.5f * TAU_GI_DENOISE_WORLD_SIGMA)
 #define TAU_GI_GATHER_MIN_COS 0.1f
-#define TAU_GI_GATHER_LIMIT 8.0f
+#define TAU_GI_SPEC_RATIO_MAX 4.0f // the specular's light over the diffuse's at most
+#define TAU_GI_GATHER_LIMIT 25.0f
+#define TAU_GI_GATHER_LIMIT_AGE 2.0f
+// a new texel starts from the probes' light, worth PRIOR frames: from PRIOR_FROM to PRIOR_FULL frames after the view's
+// history started or the lighting changed, when they have settled
+#define TAU_GI_GATHER_PRIOR 3.0f
+#define TAU_GI_GATHER_PRIOR_FROM 64.0f
+#define TAU_GI_GATHER_PRIOR_FULL 192.0f
 #define TAU_GI_RADIANCE_MAX 4000.0f
 #define TAU_GI_GATHER_FALLBACK_LOD 6.0f
 // the sky's footprint at a ray (radians): the cosine lobe's light needs no sharper sky
@@ -462,50 +482,63 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 // the gather's denoise: a separable Gaussian (sigma SIGMA x the radius) x geometric normal weight, floored, x
 // 2^-(DEPTH_K x the tap's distance from the centre's tangent plane / its linear depth) x a Gaussian of its distance
 // from the centre (WORLD_SIGMA m, x gi.denoise_settled once a texel has YOUNG_FRAMES of history); for YOUNG_FRAMES
-// after the view moves the radius grows towards YOUNG_RADIUS by age
+// after the view moves the radius grows to MAX_RADIUS by age
 #define TAU_GI_DENOISE_GROUP 64u
 #define TAU_GI_DENOISE_MAX_RADIUS 24u
 #define TAU_GI_DENOISE_SIGMA 0.75f
 #define TAU_GI_DENOISE_DEPTH_K 40.0f
-#define TAU_GI_DENOISE_FLOOR 0.04f
 #define TAU_GI_DENOISE_NORMAL_CAP 5u
 #define TAU_GI_DENOISE_WORLD_SIGMA 0.5f
-#define TAU_GI_YOUNG_RADIUS 24u
 #define TAU_GI_YOUNG_FRAMES 32u
-// the gather's history (last frame's denoised pair, reprojected): HISTORY_S seconds, DYN_S on movers and changed
+// edges of the light: a Gaussian of the difference of two texels' mean rays (GiLight) against what chance explains
+// (K: its variance x 2^2 x 2 ln 2, FLOOR: 3 % of the mean, YOUNG_FRAMES: more below). The mean takes whole blocks of
+// BLOCK..BLOCK + 15 frames, over up to FRAMES frames, MOVING_FRAMES while the view moves or a ray sees something that
+// does; after a lighting change it follows fast but keeps its count: starting over, the edges were gone for seconds
+#define TAU_GI_LIGHT_BLOCK 32u
+#define TAU_GI_LIGHT_FRAMES 255.0f
+#define TAU_GI_LIGHT_MOVING_FRAMES 64.0f
+#define TAU_GI_LIGHT_SPREAD 0.05f
+#define TAU_GI_LIGHT_FIRST_VAR 9.0f
+#define TAU_GI_LIGHT_K 5.5452f
+#define TAU_GI_LIGHT_FLOOR 0.000624f
+#define TAU_GI_LIGHT_YOUNG_FRAMES 128.0f
+// the gather's history (last frame's denoised gather, reprojected): HISTORY_S seconds, DYN_S on movers and changed
 // regions, as frames 2..64
 #define TAU_GI_GATHER_HISTORY_S 0.067f
 // the upscale: 4 rotated taps TAP_RADIUS gather texels out, weighted by depth (relative difference x DEPTH_K) and
-// geometric normal (^NORMAL_POW); the near-field obscurance from the taps' hit distances over AO_RADIUS m
+// geometric normal (^8); the near-field obscurance from the taps' hit distances over AO_RADIUS m
 #define TAU_GI_UPSCALE_GROUP 8u
 #define TAU_GI_UPSCALE_TAP_RADIUS 1.2f
 #define TAU_GI_UPSCALE_DEPTH_K 20.0f
-#define TAU_GI_UPSCALE_NORMAL_POW 8.0f
 #define TAU_GI_UPSCALE_AO_RADIUS 1.0f
 // its temporal history: HISTORY_S seconds (8..256 frames), DYN_S on movers and where the taps saw one; image motion
 // (pixels^2, saturated) x MOTION_K added to the blend
 #define TAU_GI_HISTORY_S 0.7f
 #define TAU_GI_HISTORY_DYN_S 0.1f
 #define TAU_GI_UPSCALE_MOTION_K 0.02f
-// the pixels no tap matched (GiUpscaleFixup): args (groups, 1, 1; zero without pixels), count, then x | y << 16 per
-// pixel
+// the pixels no tap matched (GiUpscaleFixup): a list's head (tau_lists.slang), then x | y << 16 per pixel
 #define TAU_GI_FIXUP_GROUP 64u
-#define TAU_GI_FIXUP_HEADER 4u
 // the directional occlusion (gi_occlusion.h): per texel of 1 / scale resolution a horizon search over STEPS depth
-// samples to each side of 1 or 2 screen slices, RADIUS m out (MAX_PX full-res pixels at most); a temporal over
-// HISTORY_S seconds (1..64 frames); a separable filter FILTER_R / (1 + count x FILTER_K) texels wide. Neighbours,
-// history taps and the upsample's taps count on the same surface only: device depth within DEPTH_REL, geometric normal
-// ^NORMAL_POW. The diffuse GI x 1 - STRENGTH x (1 - visibility)
+// samples to each side of 1 or 2 screen slices, RADIUS m out (about what the gather's denoise blurs over; MAX_HEIGHT of
+// the render height at most), fading out from FADE of it on; samples within PLANE_SIN (sine) of the surface's plane are
+// the surface, an occluder faces the texel from FACING (cosine) on: beside a wall it is seen nearly edge-on, more would
+// lose its light. A temporal over HISTORY_S seconds (1..64 frames), its history within DEPTH_REL in device depth; a
+// texel of fewer than YOUNG frames averages its neighbours within YOUNG_R, others within 1. Neighbours and the
+// upsample's taps count within PLANE_TOL m of the surface's plane, by their geometric normals. At least MIN of the
+// light is left
 #define TAU_GI_DO_GROUP 8u
 #define TAU_GI_DO_STEPS 6u
-#define TAU_GI_DO_RADIUS 0.2f
-#define TAU_GI_DO_MAX_PX 48.0f
+#define TAU_GI_DO_RADIUS 0.35f
+#define TAU_GI_DO_FADE 0.75f
+#define TAU_GI_DO_MAX_HEIGHT 0.125f
+#define TAU_GI_DO_PLANE_SIN 0.05f
+#define TAU_GI_DO_FACING 0.002f
 #define TAU_GI_DO_HISTORY_S 0.5f
-#define TAU_GI_DO_FILTER_R 8
-#define TAU_GI_DO_FILTER_K 0.25f
 #define TAU_GI_DO_DEPTH_REL 0.1f
-#define TAU_GI_DO_NORMAL_POW 32.0f
-#define TAU_GI_DO_STRENGTH 0.25f
+#define TAU_GI_DO_YOUNG 8.0f
+#define TAU_GI_DO_YOUNG_R 3
+#define TAU_GI_DO_PLANE_TOL 0.05f
+#define TAU_GI_DO_MIN 0.2f
 
 // traced reflections (reflections.h): a GGX ray per scale^2 block (lobe alpha at least ALPHA_MIN^2, RAY_MAX m), a sky
 // ray's hit distance MISS_T; hits shade with the probes' irradiance, their lookup offset clipped by a BIAS_RAY m ray;
@@ -600,6 +633,8 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 // local volumes' optical depth: midpoints along the chord through the shape; a local light's segment: fewer
 #define TAU_FOG_CHORD_STEPS 8u
 #define TAU_FOG_LIGHT_CHORD_STEPS 2u
+// a GI ray's (jittered)
+#define TAU_FOG_RAY_STEPS 4u
 // a local light's segment through dense volumes ends this share of its radius before its centre: the emitting sphere's
 // visible cap, on average (the mean height of a hemisphere over its disk)
 #define TAU_FOG_LIGHT_CAP 0.6666667f

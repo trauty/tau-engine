@@ -109,6 +109,13 @@ public float3 hit_geo_normal(TraceHit hit)
     return normalize(mul(h.inst.normal, float4(cross(positions[h.v.y] - p0, positions[h.v.z] - p0), 0.0f)));
 }
 
+// facing a ray along dir
+public float3 hit_facing_normal(TraceHit hit, float3 dir)
+{
+    const float3 n = hit_geo_normal(hit);
+    return dot(n, dir) > 0.0f ? -n : n;
+}
+
 // how far the hit's point came since last frame with its instance (not by a deformation)
 public float3 hit_moved(TraceHit hit)
 {

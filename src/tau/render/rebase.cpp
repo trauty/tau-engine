@@ -16,14 +16,13 @@ namespace tau::renderer::rebase
 
         pipelines::pipeline_h g_normals;
         pipelines::pipeline_h g_guides;
-        pipelines::pipeline_h g_sh;
+        pipelines::pipeline_h g_gather;
         pipelines::pipeline_h g_ids;
 
         struct pass_t
         {
             gpu::RebaseParams params{};
             graph::image_h image;
-            graph::image_h image2;
             pipelines::pipeline_h pipeline;
             u32 view_hash = 0;
         };
@@ -33,7 +32,6 @@ namespace tau::renderer::rebase
             const pass_t& p = *static_cast<const pass_t*>(data);
             gpu::RebaseParams params = p.params;
             params.image = graph::storage_id(*rc.graph, p.image);
-            params.image2 = p.image2.valid() ? graph::storage_id(*rc.graph, p.image2) : 0u;
             if (!pipelines::bind(rc, p.pipeline, frame::view_globals_offset(p.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
             vkCmdDispatch(rc.cmd, (params.width + 7) / 8, (params.height + 7) / 8, 1);
@@ -58,7 +56,6 @@ namespace tau::renderer::rebase
         {
             const graph::pass_h pass = graph::add_pass(g, name, &record, p);
             graph::use(g, pass, p.image, graph::access_e::STORAGE_READ_WRITE);
-            if (p.image2.valid()) { graph::use(g, pass, p.image2, graph::access_e::STORAGE_READ_WRITE); }
         }
     } // namespace
 
@@ -66,11 +63,11 @@ namespace tau::renderer::rebase
     {
         g_normals = pipelines::find(SHADER_PATH, "cs_rebase_normals");
         g_guides = pipelines::find(SHADER_PATH, "cs_rebase_guides");
-        g_sh = pipelines::find(SHADER_PATH, "cs_rebase_sh");
+        g_gather = pipelines::find(SHADER_PATH, "cs_rebase_gather");
         g_ids = pipelines::find(SHADER_PATH, "cs_rebase_ids");
     }
 
-    void shutdown() { g_normals = g_guides = g_sh = g_ids = {}; }
+    void shutdown() { g_normals = g_guides = g_gather = g_ids = {}; }
 
     bool turns(const frame::view_targets_t& t)
     {
@@ -98,12 +95,10 @@ namespace tau::renderer::rebase
         add(g, "RebaseGuides", make(g, t, image, g_guides));
     }
 
-    void add_sh(graph::graph_t& g, const frame::view_targets_t& t, graph::image_h sh, graph::image_h l1)
+    void add_gather(graph::graph_t& g, const frame::view_targets_t& t, graph::image_h image)
     {
-        if (!turns(t) || !sh.valid() || !l1.valid()) { return; }
-        pass_t p = make(g, t, sh, g_sh);
-        p.image2 = l1;
-        add(g, "RebaseSH", p);
+        if (!turns(t) || !image.valid()) { return; }
+        add(g, "RebaseGather", make(g, t, image, g_gather));
     }
 
     void add_ids(graph::graph_t& g, const frame::view_targets_t& t, graph::image_h image, std::span<const u8> lut)

@@ -6,11 +6,11 @@
 #include "tau/rhi/graph.h"
 
 // the GI's screen side (gi_gather.slang, gi_denoise.slang, gi_upscale.slang): one cosine ray per gather texel (a
-// scale^2 pixel block of the view, the picked pixel rotating per frame), its radiance from last frame's lit image,
-// the world radiance cache, the hit's material x the probes or the sky (gi.h's world data), into a luma SH pair
-// blended into last frame's denoised pair; denoised by a separable bilateral filter at gather resolution; upscaled to
-// full resolution at the shading normal (with the specular ratio, a near-field obscurance) and blended into the
-// full-res history over seconds, the pixels without a matching gather texel from the probes. Pre-exposed histories.
+// scale^2 pixel block of the view, the picked pixel rotating per frame), its radiance from last frame's lit image, the
+// world radiance cache, the hit's material x the probes or the sky (gi.h's world data), as E / pi and its slope over
+// the normals blended into last frame's denoised gather; denoised by a separable bilateral filter at gather resolution;
+// upscaled to full resolution at the shading normal (with the specular ratio, a near-field obscurance) and blended into
+// the full-res history over seconds, the pixels without a matching gather texel from the probes. Pre-exposed histories.
 // The directional occlusion (gi_occlusion.h) runs within the chain. Runs in every view while the world data is there
 // (the world data stays around the main view)
 namespace tau::renderer::gi_screen

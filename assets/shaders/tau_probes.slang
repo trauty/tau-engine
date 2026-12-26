@@ -3,6 +3,7 @@
 module tau_probes;
 
 import tau_globals;
+import tau_noise;
 __exported import tau_hit_record;
 
 #include "tau/rhi/shader_shared.h"
@@ -62,19 +63,16 @@ public float3 probe_position(GiCascade c, int3 world) { return (float3(world) + 
 public float3 probe_slot_position(GiCascade c, uint slot)
 { return probe_position(c, probe_world_from_slot(c.origin, probe_slot_coords(slot))); }
 
-// spherical Fibonacci direction i of rays, turned by rotation (rows)
-public float3 fibonacci_ray_dir(float4 rotation[3], uint rays, uint i)
+// direction i of the R2 sequence over the sphere: any run of it is spread evenly, one update's rays as well as all that
+// a probe's mean holds
+public float3 probe_ray_dir(uint i)
 {
-    const float n = float(rays);
-    const float phi = 2.0f * PI * frac(float(i) * 0.6180339887f);
-    const float cos_theta = 1.0f - (2.0f * float(i) + 1.0f) / n;
-    const float sin_theta = sqrt(saturate(1.0f - cos_theta * cos_theta));
-    const float3 d = float3(cos(phi) * sin_theta, sin(phi) * sin_theta, cos_theta);
-    return float3(dot(rotation[0].xyz, d), dot(rotation[1].xyz, d), dot(rotation[2].xyz, d));
+    const uint2 u = r2(i);
+    const float z = 1.0f - 2.0f * unorm32(u.x);
+    const float phi = 2.0f * PI * unorm32(u.y);
+    const float r = sqrt(saturate(1.0f - z * z));
+    return float3(cos(phi) * r, sin(phi) * r, z);
 }
-
-// direction i, turned by the cascade's rotation of its last update
-public float3 probe_ray_dir(GiCascade c, uint i) { return fibonacci_ray_dir(c.rotation, c.rays, i); }
 
 public GiVolume* gi_volume(GiData* gi, uint v) { return (GiVolume*)gi.volumes + v; }
 
@@ -115,41 +113,17 @@ public uint2 volume_tile_origin(uint slot)
 // this frame's traced set k: a cascade (k < trace_count), or the traced volume (k == trace_count)
 public bool traced_is_volume(GiData* gi, uint k) { return k >= gi.trace_count; }
 
-public uint traced_set_probes(GiData* gi, uint k)
-{
-    return traced_is_volume(gi, k) ? volume_probe_count(gi_volume(gi, gi.volume_traced).dims)
-                                   : TAU_GI_PROBES_PER_CASCADE;
-}
-
-public uint* traced_state(GiData* gi, uint k, uint slot)
-{
-    if (traced_is_volume(gi, k)) { return (uint*)gi_volume(gi, gi.volume_traced).state + slot; }
-    return (uint*)gi.probe_state + probe_global(gi.trace_sets[k], slot);
-}
-
-public float3 traced_position(GiData* gi, uint k, uint slot)
-{
-    if (traced_is_volume(gi, k)) { return volume_probe_position(gi_volume(gi, gi.volume_traced), slot); }
-    return probe_slot_position(gi.cascades[gi.trace_sets[k]], slot);
-}
-
-public float traced_spacing(GiData* gi, uint k)
-{ return traced_is_volume(gi, k) ? gi_volume(gi, gi.volume_traced).spacing : gi.cascades[gi.trace_sets[k]].spacing; }
-
-// frames between the set's updates
-public uint traced_interval(GiData* gi, uint k)
-{
-    return traced_is_volume(gi, k) ? gi_volume(gi, gi.volume_traced).update_interval
-                                   : gi.cascades[gi.trace_sets[k]].update_interval;
-}
-
 public float3 traced_ray_dir(GiData* gi, uint k, uint ray)
 {
-    if (traced_is_volume(gi, k)) { return fibonacci_ray_dir(gi_volume(gi, gi.volume_traced).rotation, gi.rays, ray); }
-    return probe_ray_dir(gi.cascades[gi.trace_sets[k]], ray);
+    const uint first = traced_is_volume(gi, k) ? gi_volume(gi, gi.volume_traced).first_ray
+                                               : gi.cascades[gi.trace_sets[k]].first_ray;
+    return probe_ray_dir(first + ray);
 }
 
 // a probe traced this frame: its index = its set k x TAU_GI_PROBES_PER_CASCADE + its slot
 public uint traced_set_of(uint probe) { return probe / TAU_GI_PROBES_PER_CASCADE; }
 
 public uint4* hit_records(GiData* gi) { return (uint4*)gi.hits; }
+
+// updates since the probe was exposed, to 15
+public uint probe_updates(uint state) { return state >> TAU_GI_PROBE_UPDATES_SHIFT & 15u; }

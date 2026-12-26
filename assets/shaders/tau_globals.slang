@@ -18,6 +18,8 @@ public RWTexture2D<float4> global_storage_images[];
 [[vk::binding(2, 0)]]
 public RWTexture2D<uint> global_storage_images_uint[];
 [[vk::binding(2, 0)]]
+public RWTexture2D<uint4> global_storage_images_uint4[];
+[[vk::binding(2, 0)]]
 public RWTexture3D<float4> global_storage_images_3d[];
 [[vk::binding(2, 0)]]
 public RWTexture2DArray<float4> global_storage_images_array[];
@@ -46,6 +48,8 @@ public TextureCube getTextureCube(uint id) { return global_textures_cube[NonUnif
 public RWTexture2D<float4> getStorageImage(uint id) { return global_storage_images[NonUniformResourceIndex(id)]; }
 public RWTexture2D<uint> getStorageImageUint(uint id)
 { return global_storage_images_uint[NonUniformResourceIndex(id)]; }
+public RWTexture2D<uint4> getStorageImageUint4(uint id)
+{ return global_storage_images_uint4[NonUniformResourceIndex(id)]; }
 public RWTexture3D<float4> getStorageImage3D(uint id) { return global_storage_images_3d[NonUniformResourceIndex(id)]; }
 public RWTexture2DArray<float4> getStorageImageArray(uint id)
 { return global_storage_images_array[NonUniformResourceIndex(id)]; }

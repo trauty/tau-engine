@@ -460,21 +460,18 @@ namespace tau::renderer::frame
             } regions[TAU_REGIONS_MAX];
             u32 region_count = 0;
         } dir_light;
-        // the GI's screen side (gi_screen.h): at gather resolution the gather (luma SH pair, aux, guide) and its
-        // denoised pair, at full resolution the GI (RGBA16F E / pi pre-exposed | frame count) and its side word (spec
+        // the GI's screen side (gi_screen.h): at gather resolution the gather (GatherTexel), its aux word and the
+        // denoised gather, at full resolution the GI (RGBA16F E / pi pre-exposed | frame count) and its side word (spec
         // ratio | near-field obscurance | moving share, gi_upscale.slang); invalid without it this frame
         struct gi_screen_t
         {
-            graph::image_h sh;
-            graph::image_h l1;
+            graph::image_h gather;
             graph::image_h aux;
-            graph::image_h guide;
-            graph::image_h denoised_sh;
-            graph::image_h denoised_l1;
+            graph::image_h denoised;
             graph::image_h gi;
             graph::image_h side;
-            // the directional occlusion (gi_occlusion.h) at 1 / occlusion_scale: R16F visibility, R32_UINT its guide;
-            // invalid when off
+            // the directional occlusion (gi_occlusion.h) at 1 / occlusion_scale: RG16F visibility (r), R32_UINT its
+            // guide; invalid when off
             graph::image_h occlusion;
             graph::image_h occlusion_guide;
             u32 occlusion_scale = 0;
