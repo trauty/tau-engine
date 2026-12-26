@@ -70,7 +70,10 @@ namespace tau::renderer::lighting
             graph::image_h refl;
             // compat: the shadow rays' mask a pixel (8 B), the light slots' words, the traced pixels' list
             // (direct_light.slang ray_light_words, ray_list); invalid: DirectLight traces its own
+            // the ray passes' (gpu::DirectLightParams), invalid: no pixel can need one
+            graph::buffer_h ray_tiles;
             graph::buffer_h ray_mask;
+            graph::buffer_h dir_rays;
             u32 view_hash = 0;
             // the switches: some slot holds an area light, some light reaches into the medium, dense volumes
             u32 switches = 0;

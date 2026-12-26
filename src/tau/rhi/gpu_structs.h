@@ -121,7 +121,8 @@ namespace tau::gpu
         uint dir_light_atlas;        // sampled id, depth
         uint dir_light_shadow_res;   // a cascade's side in texels, the atlas is twice that
         float dir_light_contact_len; // metres along the directional light, 0: no contact shadows
-        float dir_light_cos;         // cos of the directional light's angular radius: its disc (PCSS penumbrae)
+        float dir_light_cos;         // the directional light's disc: cos and tan of its angular radius
+        float dir_light_tan;
 
         // screen noise (tau_noise.slang)
         uint noise_frame;  // follows the frames, restarts with measure::start
@@ -154,7 +155,6 @@ namespace tau::gpu
         uint64_t region_dir_lights;
         // RegionGrids per region id - 1, 0: every region reads the view's grids
         uint64_t region_grids;
-        uint _pad[2];
     };
 
     // a view region's own world grids around its camera (regions.h region_t::grids); 0: it reads the view's
@@ -1411,6 +1411,13 @@ namespace tau::gpu
         ScreenAmbientRefs ambient;
         // the traced reflections (reflections.h): RGBA16F radiance pre-exposed | frame count; 0: none
         uint refl;
+        // the shadow rays in passes of their own, 0: none. The local lights': the light tiles that may take one, a list
+        // (tau_lists.slang), and 64 bits a pixel, bit k the ray to its light cell's light k
+        uint64_t ray_tiles;
+        uint64_t ray_mask;
+        // the directional light's: a list of light tiles, then 3 words for each tile of the screen: whether it is
+        // listed, a bit per pixel
+        uint64_t dir_rays;
     };
 
     // transparent.slang's parameters (transparency.h); pc.custom_data: the drawn instance slot
@@ -1689,9 +1696,9 @@ namespace tau::gpu
     {
         float4x4 view_proj; // world -> cascade clip: xy in [-1, 1] (its atlas quadrant), z in [0, 1] from the
                             // directional light
-        float4 info;        // x texel size (m), y depth range (m), z the split's far distance
+        float4 info;        // x texel size (m), y depth range (m)
         float4 rect;        // cascade uv (min, max) whose casters were drawn: lookups outside it read as outside
-        float4 cast_rect;   // the same rect in light space (lo.xy, hi.xy), for the escape test
+        float4 direction;   // towards the light as fitted: a slowly turning light refits it once it matters
     };
 
     // the fit's output and its state across frames, in a renderer-owned buffer
@@ -1700,11 +1707,9 @@ namespace tau::gpu
         DirLightCascade cascades[TAU_DIR_LIGHT_CASCADES];
         // per cascade non-zero when it renders this frame: the conditional-rendering predicate of its quadrant's clear
         uint renders[TAU_DIR_LIGHT_CASCADES];
-        float4 direction; // as fitted; w 1 once fitted
-        float split_near;
-        float split_far;
-        uint update_mask; // the cascades rendered this frame
-        uint stale_mask;  // cascades whose casters changed since they last rendered
+        uint fitted;     // 0: the cascades hold nothing yet
+        uint stale_mask; // cascades whose casters changed since they last rendered
+        uint _pad[2];
     };
 
     // dir_light_shadows.slang's cs_dir_light_fit
@@ -1724,6 +1729,9 @@ namespace tau::gpu
         uint frame;
         uint flags;         // TAU_DIR_LIGHT_FIT_*
         float split_lambda; // 0 uniform, 1 logarithmic
+        uint64_t boxes;     // float4 lo, hi pairs: what casters changed since the last fit
+        uint box_count;
+        uint _pad;
     };
 
     // dir_light_shadows.slang's cs_depth_reduce
@@ -1811,16 +1819,17 @@ namespace tau::gpu
         uint motion;      // this pixel's position last frame - this frame's, in uv
         uint prev_depth;  // sampled id
         uint prev_normal; // last frame's G-buffer normal
-        uint raw;         // RG16F: visibility (< 0: no light reaches), penumbra width (m)
+        uint raw;         // RG16F: visibility, -1: no light reaches; the length of the ray it still lacks (m), 0: none
         uint hist_in;     // RG16F: visibility, frame count; last frame's
         uint hist_out;
-        uint out;    // R16F: the spatial filter's visibility
-        uint minmax; // sampled id: the atlas's min / max pyramid (TAU_DIR_LIGHT_MINMAX_LEVELS mips), 0: no early-out
+        uint minmax; // sampled id: the atlas's min / max pyramid (TAU_DIR_LIGHT_MINMAX_LEVELS mips)
         uint flags;  // TAU_DIR_LIGHT_VIS_*
         float n_max; // the history's frame count cap
         uint vis;    // the visibility buffer: its rays leave the drawn level (clusters 0: none)
+        uint tiles; // R8UI, 8x8 pixels: what the raw values in it are (TILE_* in the kernel)
         uint _pad;
         uint64_t clusters;
+        uint64_t lists; // the rays' pixels and the temporal pass's tiles, their indirect groups before them
     };
 
 #define TAU_GPU_STRUCT_SIZES(X)                                                                                        \
@@ -1862,17 +1871,17 @@ namespace tau::gpu
     X(VisPickRegion, 32)                                                                                               \
     X(GbufferViewParams, 152)                                                                                          \
     X(ScreenAmbientRefs, 32)                                                                                           \
-    X(DirectLightParams, 160)                                                                                          \
+    X(DirectLightParams, 184)                                                                                          \
     X(TransparentParams, 96)                                                                                           \
     X(OutlineParams, 96)                                                                                               \
     X(DirLightCascade, 112)                                                                                            \
-    X(DirLightCascades, 496)                                                                                           \
-    X(DirLightFitParams, 160)                                                                                          \
+    X(DirLightCascades, 480)                                                                                           \
+    X(DirLightFitParams, 176)                                                                                          \
     X(DepthReduceParams, 40)                                                                                           \
     X(ShadowMinMaxParams, 56)                                                                                          \
     X(ExposureState, 1056)                                                                                             \
     X(ExposureParams, 64)                                                                                              \
-    X(DirLightVisParams, 64)                                                                                           \
+    X(DirLightVisParams, 72)                                                                                           \
     X(LightFace, 16)                                                                                                   \
     X(LightClearanceParams, 24)                                                                                        \
     X(LightShadowDrawParams, 48)                                                                                       \

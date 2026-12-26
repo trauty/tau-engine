@@ -758,8 +758,8 @@ namespace tau::reflection
                                                   tooltip("The directional light cascades' filter"))
             .value<renderer::dir_light_filter_e::PCF>(tooltip("5x5 texels in 9 taps, inline in the lighting"))
             .value<renderer::dir_light_filter_e::PCSS>(
-                tooltip("Penumbrae from the directional light's size and the "
-                        "blocker distance, in a filter pass with its own history"));
+                tooltip("Penumbrae from the directional light's size and its casters' distance, a ray where they are "
+                        "finer than the cascades show; in passes of its own with a short history"));
         structure<shadows_t>(types, label("Shadows"))
             .field<&shadows_t::dir_light_maps>(
                 label("Directional Light Cascades"),
@@ -782,8 +782,6 @@ namespace tau::reflection
                         "atlas per far side on screen). Off: the view's, a ray outside them"))
             .field<&shadows_t::pcss_history>(label("PCSS History"), min(0.0), units::SECONDS,
                                              tooltip("PCSS: seconds of history per pixel. 0: this frame's taps only"))
-            .field<&shadows_t::pcss_spatial>(label("PCSS Spatial"),
-                                             tooltip("PCSS: an edge-aware blur as wide as the penumbrae around"))
             .field<&shadows_t::local_maps>(
                 label("Local Light Maps"),
                 tooltip("The local lights' atlas (cube faces, a spot's one face). Off: one ray per light and pixel"))

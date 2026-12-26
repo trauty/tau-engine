@@ -9,6 +9,11 @@
                     "ty": 2,
                     "v": 0.8
                 },
+                "dir_light_filter": {
+                    "ty": 0,
+                    "v": 0,
+                    "n": "PCF"
+                },
                 "local_face_budget": {
                     "ty": 1,
                     "v": 24

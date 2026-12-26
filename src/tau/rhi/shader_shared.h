@@ -258,6 +258,8 @@ TAU_SHARED_CHECK(TAU_CULL_BUCKETS + 1u <= TAU_CULL_GROUP);
 // compat: DirectLight's shadow rays (direct_light.slang cs_direct_rays), 64 bits a pixel: bit k the light cell's light
 // k, this one the directional light's
 #define TAU_DIRECT_RAYS_DIR_LIGHT_BIT 63u
+// a list for an indirect dispatch (tau_lists.slang, graph::clear_lists): its head's words
+#define TAU_LIST_HEAD 4u
 // LightRefs.flags
 #define TAU_LIGHT_REFS_ALL_SLOTS 1u // never set: eval_local_lights' register ballast (tau_lighting.slang)
 #define TAU_LIGHT_REFS_AREA 2u      // some slot holds an area light: the grid lists them (after the others)
@@ -651,13 +653,9 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_DIR_LIGHT_SPLIT_NEAR 0.05f
 // filter radius cap in cascade texels
 #define TAU_DIR_LIGHT_SHADOW_MAX_RADIUS 16.0f
-// the longest of the shadow filters' Poisson taps (tau_shadow.slang POISSON16)
-#define TAU_POISSON16_REACH 1.24f
 // texels a PCSS lookup reads around its centre (rotated taps + a gather's 1.5): lookups stay this far inside the drawn
 // rect, which reaches this far past the view's slice
-#define TAU_DIR_LIGHT_SHADOW_REACH (TAU_DIR_LIGHT_SHADOW_MAX_RADIUS * TAU_POISSON16_REACH + 1.5f)
-// PCSS: the blocker search covers the penumbrae of casters up to this far above the receiver (m)
-#define TAU_DIR_LIGHT_SHADOW_MAX_BLOCKER 10.0f
+#define TAU_DIR_LIGHT_SHADOW_REACH (TAU_DIR_LIGHT_SHADOW_MAX_RADIUS + 1.5f)
 // the min / max kernel (shadow_minmax.slang): its level l holds one texel per (BASE_CELL << l)^2 atlas texels, level 0
 // its 2x2 threads of 4x4 texels; one group reduces a tile of the coarsest cell
 #define TAU_SHADOW_MINMAX_BASE_CELL 8u
@@ -668,7 +666,7 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_DIR_LIGHT_MINMAX_CELL TAU_SHADOW_MINMAX_BASE_CELL
 // the local lights' shadow atlas (light_shadows.slang): square faces, 6 per group; a point, tube or rect light takes a
 // group (its cube faces: +x, -x, +y, -y, +z, -z), a spot one face of a group of spots. Perspective depth over
-// [NEAR, range], 0 at NEAR, linear in 1 / z
+// [near, range], 0 at near, linear in 1 / z; near: tau_shadow.slang light_shadow_near, at least NEAR
 #define TAU_LIGHT_SHADOW_NEAR 0.05f
 // a face's basis takes +y as its reference axis, +x where the face's |forward.y| reaches this
 #define TAU_LIGHT_FACE_REF_LIMIT 0.99f
@@ -676,12 +674,13 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_LIGHT_FACE_COS_MIN 0.2f
 #define TAU_LIGHT_FACE_TAN_MAX 4.0f
 // texels of filter margin around a cube face's 90 degrees: the filter's reach along an axis (unrotated taps:
-// MAX_RADIUS x 0.975 + a gather's 0.5) + the normal offset's shift at a face's edge (1.5 x sqrt 2)
+// MAX_RADIUS x 0.975 + a gather's 0.5) + the normal offset's shift at a face's edge (sqrt 2)
 #define TAU_LIGHT_SHADOW_BORDER 8u
 // PCSS's filter radius cap in texels
 #define TAU_LIGHT_SHADOW_MAX_RADIUS 5.0f
-// texels the blocker search and the filter reach around a lookup (what the min / max early-out reads)
-#define TAU_LIGHT_SHADOW_REACH 8.0f
+// texels the blocker search and the filter reach around a lookup (what the min / max early-out reads): the filter's
+// farthest tap + a gather's 1.5
+#define TAU_LIGHT_SHADOW_REACH (TAU_LIGHT_SHADOW_MAX_RADIUS + 1.5f)
 // the atlas's min / max: the kernel's one LEVEL, (min, max) per CELL^2 texels
 #define TAU_LIGHT_SHADOW_MINMAX_LEVEL 1u
 #define TAU_LIGHT_SHADOW_MINMAX_CELL (TAU_SHADOW_MINMAX_BASE_CELL << TAU_LIGHT_SHADOW_MINMAX_LEVEL)
@@ -700,7 +699,6 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 
 // DirLightVisParams.flags
 #define TAU_DIR_LIGHT_VIS_HISTORY 1u // hist_in, prev_depth and prev_normal hold last frame's
-#define TAU_DIR_LIGHT_VIS_WIDTH 2u   // the spatial filter reads penumbra widths: shadowed pixels search their blockers
 // the exposure histogram (exposure.slang): bins over absolute EV100 (log2 of nits x 100 / 12.5)
 #define TAU_EXPOSURE_BINS 256u
 #define TAU_EXPOSURE_MIN_EV100 (-10.0f)
@@ -737,7 +735,8 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_SKY_SH_SIZE 32u
 // DirLightFitParams.flags
 #define TAU_DIR_LIGHT_FIT_RESET 1u           // the atlas and the fit state hold nothing: every cascade renders
-#define TAU_DIR_LIGHT_FIT_CASTERS_CHANGED 2u // a caster moved, came or went: no cascade is skipped as unchanged
+#define TAU_DIR_LIGHT_FIT_CASTERS_CHANGED 2u // changes missed (another scene, frames left out): all cascades stale
+#define TAU_DIR_LIGHT_FIT_BOXES 32u          // changed casters' boxes tested per cascade; past it the last one grows
 #define TAU_DIR_LIGHT_FIT_REGION 4u          // a view region's: no pixel in its depth range, nothing renders
 
 // an instance index naming none (a ray's miss, a surface whose instance the context does not know)

@@ -281,6 +281,9 @@ namespace tau::renderer
         // 3), sorted; per slot the plane its culling side was derived with (a moved plane redraws the shadow maps)
         std::vector<u32> clipped;
         std::vector<vec4> clip_derived;
+        // per instance slot: a key of its material's alpha test at the last derive (0: none); another one redraws the
+        // shadow maps around it
+        std::vector<u64> cutouts;
         // level-0 meshlets (the most of any level) of the instances in each cull bucket, and their batches
         u32 cull_meshlets[TAU_CULL_BUCKETS] = {};
         u64 cull_batches = 0;
@@ -290,14 +293,23 @@ namespace tau::renderer
         vec3 bounds_max = {-1e30f, -1e30f, -1e30f};
         // bumped when a build changes a culling or TLAS row (moved, added, removed, re-materialed) or refits a BLAS
         u64 casters_version = 0;
-        // the slots whose culling or TLAS row derive changed this frame (may repeat); moved: its box or transform
-        // changed, or it was deformed again (else: material, mask, structure)
+        // the slots whose culling or TLAS row, or whose alpha test derive changed this frame (may repeat); moved: its
+        // box or transform changed, or it was deformed again (else: material, mask, structure)
         struct caster_change_t
         {
             u32 slot = 0;
             bool moved = false;
         };
         std::vector<caster_change_t> caster_changes;
+        // the world boxes this derive changed what shadows see in (old and new), for the cached cascades; derives
+        // counts them, so a view that missed one knows
+        struct caster_box_t
+        {
+            vec3 lo;
+            vec3 hi;
+        };
+        std::vector<caster_box_t> caster_boxes;
+        u64 derives = 0;
 
         // this frame's world boxes the GI's world data no longer matches (gi.h): what an instance shows to probe rays
         // (came, went, re-materialed, another mesh, a material or mesh edited), decal and local light edits (old and

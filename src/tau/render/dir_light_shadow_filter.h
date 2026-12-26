@@ -4,7 +4,7 @@
 #include "tau/rhi/graph.h"
 
 // the directional light's PCSS visibility in passes of its own (dir_light_shadow_filter.slang): per pixel with rotated
-// taps, a short temporal history, optionally an edge-aware blur (with the cascades and shadows.dir_light_filter PCSS);
+// taps or a ray, a short temporal history (with the cascades and shadows.dir_light_filter PCSS);
 // the directional light visibility debug view in every mode
 namespace tau::renderer::dir_light_shadow_filter
 {

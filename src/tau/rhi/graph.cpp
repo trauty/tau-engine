@@ -2035,6 +2035,15 @@ namespace tau::renderer::graph
         return g.buffers[h.index].address;
     }
 
+    void clear_lists(const record_ctx_t& ctx, buffer_h h, u32 lists)
+    {
+        constexpr u32 HEAD[TAU_LIST_HEAD] = {0, 1, 1, 0};
+        for (u32 l = 0; l < lists; l++)
+        {
+            vkCmdUpdateBuffer(ctx.cmd, buffer(*ctx.graph, h), l * sizeof(HEAD), sizeof(HEAD), HEAD);
+        }
+    }
+
     bool realized(const graph_t& g, image_h h) { return h.valid() && g.compiled && is_realized(g.images[h.index]); }
     bool realized(const graph_t& g, buffer_h h) { return h.valid() && g.compiled && is_realized(g.buffers[h.index]); }
 

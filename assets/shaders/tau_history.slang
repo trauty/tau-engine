@@ -108,6 +108,22 @@ public void history_fetch<G : IHistoryGuide, R : IHistoryRead>(G guide, inout R 
     }
 }
 
+// at's nearest texel and the 8 around it, for a surface the footprint does not show (an edge pixel shows either side of
+// it as the jitter moves): the nearer the more. guide: best one that knows the surface's depth at each texel
+// (PlaneGuide)
+public void history_near<G : IHistoryGuide, R : IHistoryRead>(G guide, inout R read, float2 at, int2 size)
+{
+    for (int y = -1; y <= 1; ++y)
+    {
+        for (int x = -1; x <= 1; ++x)
+        {
+            const int2 q = int2(round(at)) + int2(x, y);
+            if (any(q < 0) || any(q >= size) || !guide.accept(q)) { continue; }
+            read.add(q, exp2(-float(x * x + y * y)));
+        }
+    }
+}
+
 // a pass's accepted weight alone: the history check views
 public struct HistoryWeight : IHistoryRead
 {

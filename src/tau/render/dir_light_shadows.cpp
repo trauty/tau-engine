@@ -45,9 +45,10 @@ namespace tau::renderer::dir_light_shadows
             bool minmax_built = false;
             u32 first_pass = 0;
             u32 end_pass = 0;
-            // the casters the cached quadrants hold; also catches changes in frames that built no cascades
+            // the casters the cached quadrants hold (render_scene_t.derives); also catches changes in frames that
+            // built no cascades
             const render_scene_t* casters_scene = nullptr;
-            u64 casters_version = 0;
+            u64 derives = 0;
             u64 frame = 0;
         };
         history::view_map_t<view_state_t> g_views;
@@ -151,7 +152,7 @@ namespace tau::renderer::dir_light_shadows
             };
             if (!pipelines::bind(rc, g_reduce, frame::view_globals_offset(r.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
-            vkCmdDispatch(rc.cmd, (extent.width + 15) / 16, (extent.height + 15) / 16, 1);
+            vkCmdDispatch(rc.cmd, (extent.width + 31) / 32, (extent.height + 31) / 32, 1);
         }
 
         void record_fit(const graph::record_ctx_t& rc, const void* data)
@@ -267,12 +268,32 @@ namespace tau::renderer::dir_light_shadows
             p.max_dist = std::max(rs.environment.shadow_distance * s.distance_scale, 1.0f);
             p.res = res;
             p.frame = static_cast<u32>(vs.frame);
-            if (&rs != vs.casters_scene || rs.casters_version != vs.casters_version)
+            // the last derive's boxes: older changes are lost
+            if (&rs != vs.casters_scene || rs.derives > vs.derives + 1) { p.flags = TAU_DIR_LIGHT_FIT_CASTERS_CHANGED; }
+            else if (rs.derives != vs.derives && !rs.caster_boxes.empty())
             {
-                p.flags = TAU_DIR_LIGHT_FIT_CASTERS_CHANGED;
+                vec4 boxes[2 * TAU_DIR_LIGHT_FIT_BOXES];
+                for (const render_scene_t::caster_box_t& b : rs.caster_boxes)
+                {
+                    if (p.box_count < TAU_DIR_LIGHT_FIT_BOXES)
+                    {
+                        boxes[2 * p.box_count] = vec4(b.lo, 0.0f);
+                        boxes[2 * p.box_count + 1] = vec4(b.hi, 0.0f);
+                        p.box_count++;
+                        continue;
+                    }
+                    vec4& lo = boxes[2 * TAU_DIR_LIGHT_FIT_BOXES - 2];
+                    vec4& hi = boxes[2 * TAU_DIR_LIGHT_FIT_BOXES - 1];
+                    for (i32 k = 0; k < 3; k++)
+                    {
+                        lo[k] = std::min(lo[k], b.lo[k]);
+                        hi[k] = std::max(hi[k], b.hi[k]);
+                    }
+                }
+                p.boxes = upload_frame_data(boxes, p.box_count * 2 * sizeof(vec4));
             }
             vs.casters_scene = &rs;
-            vs.casters_version = rs.casters_version;
+            vs.derives = rs.derives;
             p.split_lambda = s.split_lambda;
             return p;
         }

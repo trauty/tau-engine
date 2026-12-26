@@ -1,13 +1,16 @@
 // the directional light's PCSS visibility in passes of its own (dir_light_shadow_filter.cpp), after the cascades and
 // before the lighting, so it converges in its own history with or without TAA:
-//   cs_dir_light_vis: PCSS per pixel, its taps rotated per frame; outside the cascades one ray (width 0); -1 where the
-//     directional light does not reach the surface
+//   cs_dir_light_vis: the cascades' min / max pyramid decides most pixels; the others PCSS, its taps rotated per frame;
+//     -1 where the directional light does not reach the surface
+//   cs_dir_light_tiles: the 8x8 tiles the temporal pass works on
+//   cs_dir_light_rays: a ray to a point of the light's disc where the penumbra is finer than the cascade's texels and
+//     outside the cascades
 //   cs_dir_light_temporal: last frame's visibility reprojected and clamped to this frame's 3x3 range, a short history
 //     in frames (n_max); flat neighbourhoods take this frame's value
-//   cs_dir_light_spatial (option): an edge-aware 16-tap disc whose radius is half the largest penumbra width nearby
 //   cs_dir_light_vis_view: the debug view
 import tau_globals;
 import tau_history;
+import tau_lists;
 import tau_view;
 import tau_gbuffer;
 import tau_lighting;
@@ -19,8 +22,6 @@ import tau_color;
 
 #include "tau/rhi/shader_shared.h"
 
-static const float MAX_RADIUS_PX = 16.0f;
-
 // camera relative
 float3 view_rel(uint2 px, float depth)
 {
@@ -28,45 +29,157 @@ float3 view_rel(uint2 px, float depth)
     return world_rel(uv, depth);
 }
 
-// switch: REGIONS the view has regions (a region pixel's position and normal carried to the world, regions.h)
+TAU_PARAMS(DirLightVisParams, params);
+
+// what a tile's raw values are: 0, 1 (both exact, from the min / max pyramid), a sample
+static const uint TILE_SHADOWED = 1u;
+static const uint TILE_LIT = 2u;
+static const uint TILE_SAMPLED = 4u;
+
+// how much longer the history gets where nothing moves on the screen
+static const float STILL_HISTORY = 2.0f;
+// frames until a surface's own samples are enough
+static const float YOUNG = 4.0f;
+
+// DirLightVisParams.lists: two lists' indirect groups and counts, the pixels of the rays, then the temporal pass's
+// tiles (tau_lists.slang)
+static const uint LIST_RAYS = 0u;
+static const uint LIST_TILES = 1u;
+
+uint2 tile_grid() { return (globals.render_size + 7u) / 8u; }
+uint list_base(uint list)
+{ return 2u * TAU_LIST_HEAD + (list == LIST_RAYS ? 0u : 64u * tile_grid().x * tile_grid().y); }
+
+groupshared uint gs_tile;
+
+// a ray to a point of the directional light's disc, length m long
+float dir_light_ray(float3 pos, float3 ng, float2 noise, float length, DrawnLod lod)
+{
+    const float3 l = globals.dir_light_direction.xyz;
+    const float3 t1 = normalize(cross(l, abs(l.y) < 0.9f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f)));
+    const float3 t2 = cross(l, t1);
+    const float r = globals.dir_light_tan * sqrt(noise.x);
+    const float a = noise.y * (2.0f * PI);
+    const float3 dir = normalize(l + t1 * (r * cos(a)) + t2 * (r * sin(a)));
+    if (dot(dir, ng) <= 0.0f) { return 0.0f; }
+    return trace_visible(offset_ray_origin(pos, ng, lod), dir, length, TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
+}
+
+// a pixel's surface in the world, the cascades it reads
+struct ShadowPoint
+{
+    float3 pos;
+    float3 ng;
+    DirLightMaps maps;
+};
+
+// REGIONS: a region pixel's position and normal carried to the world (regions.h)
+ShadowPoint shadow_point<let REGIONS : bool>(DirLightVisParams p, uint2 px, float depth)
+{
+    ShadowPoint s;
+    s.pos = globals.camera_pos.xyz + view_rel(px, depth);
+    s.ng = oct_decode(getStorageImage(p.normal)[px].zw);
+    s.maps = dir_light_maps();
+    if (REGIONS)
+    {
+        const RegionFrame f = region_frame(px);
+        s.pos = f.point(s.pos);
+        s.ng = f.dir(s.ng);
+        s.maps = region_dir_light_maps(f.region);
+    }
+    return s;
+}
+
+// switch: REGIONS the view has regions
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_dir_light_vis<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
+void cs_dir_light_vis<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uint gi: SV_GroupIndex)
 {
-    const DirLightVisParams p = getBufferAs<DirLightVisParams>(pc.object_buffer)[0];
-    if (any(tid.xy >= globals.render_size)) { return; }
-    const float depth = getTexture(p.depth).Load(int3(tid.xy, 0)).r;
-    float2 o = float2(-1.0f, 0.0f);
+    const DirLightVisParams p = params;
+    const uint2 px = tid.xy;
+    if (gi == 0u) { gs_tile = 0u; }
+    GroupMemoryBarrierWithGroupSync();
+    const bool inside = all(px < globals.render_size);
+    const float depth = inside ? getTexture(p.depth).Load(int3(px, 0)).r : 0.0f;
+    // < 0: no light reaches
+    float v = -1.0f;
+    uint kind = 0u;
+    // of the pixel's ray
+    float length = 0.0f;
     if (depth > 0.0f)
     {
-        float3 pos = globals.camera_pos.xyz + view_rel(tid.xy, depth);
-        float3 ng = oct_decode(getStorageImage(p.normal)[tid.xy].zw);
-        DirLightMaps dm = dir_light_maps();
-        if (REGIONS)
+        const ShadowPoint s = shadow_point<REGIONS>(p, px, depth);
+        if (dot(s.ng, globals.dir_light_direction.xyz) > 0.0f)
         {
-            const RegionFrame f = region_frame(tid.xy);
-            pos = f.point(pos);
-            ng = f.dir(ng);
-            dm = region_dir_light_maps(f.region);
-        }
-        if (dot(ng, globals.dir_light_direction.xyz) > 0.0f)
-        {
-            float vis;
-            float width;
-            const float2 noise = screen_noise(tid.xy, NOISE_SHADOW);
-            const uint minmax = dm.minmax != TAU_BINDLESS_NONE ? dm.minmax : p.minmax;
-            if (!dir_light_shadow_pcss(dm, pos, ng, noise, minmax, (p.flags & TAU_DIR_LIGHT_VIS_WIDTH) != 0u, vis,
-                                       width))
-            {
-                const uint id = p.vis != TAU_BINDLESS_NONE ? getStorageImageUint(p.vis)[tid.xy] : TAU_VIS_NONE;
-                const float3 origin = offset_ray_origin(pos, ng, drawn_lod(p.clusters, id));
-                vis = trace_visible(origin, globals.dir_light_direction.xyz, 1e5f, TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
-                width = 0.0f;
-            }
-            o = float2(vis, width);
+            const uint minmax = s.maps.minmax != TAU_BINDLESS_NONE ? s.maps.minmax : p.minmax;
+            const bool exact = dir_light_shadow_pcss(s.maps, s.pos, s.ng, px, minmax, v, length);
+            kind = !exact ? TILE_SAMPLED : v > 0.0f ? TILE_LIT : TILE_SHADOWED;
         }
     }
-    getStorageImage(p.raw)[tid.xy] = float4(o, 0.0f, 0.0f);
+    if (inside) { getStorageImage(p.raw)[px] = float4(v, length, 0.0f, 0.0f); }
+    const bool ray = length > 0.0f;
+    const uint rays = WaveActiveCountBits(ray);
+    if (rays > 0u)
+    {
+        uint* lists = (uint*)p.lists;
+        uint at = 0u;
+        if (WaveIsFirstLane()) { at = list_grow(lists, LIST_RAYS, rays, 64u); }
+        at = WaveReadLaneFirst(at) + WavePrefixCountBits(ray);
+        if (ray) { lists[list_base(LIST_RAYS) + at] = pack_px(px); }
+    }
+    kind = WaveActiveBitOr(kind);
+    if (WaveIsFirstLane()) { InterlockedOr(gs_tile, kind); }
+    GroupMemoryBarrierWithGroupSync();
+    const uint tile = gs_tile;
+    if (gi == 0u) { getStorageImageUint(p.tiles)[gid.xy] = tile; }
+    // final where the tiles around are alike (the temporal pass leaves them out); the count is full: any history
+    // clamps to this
+    if (inside && (tile & TILE_SAMPLED) == 0u)
+    {
+        getStorageImage(p.hist_out)[px] = float4(v, v < 0.0f ? 1.0f : p.n_max, 0.0f, 0.0f);
+    }
+}
+
+// the tiles the temporal pass works on: not fully lit, not fully shadowed, or next to one that differs
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_dir_light_tiles(uint3 tid: SV_DispatchThreadID)
+{
+    const DirLightVisParams p = params;
+    const int2 grid = int2(tile_grid());
+    const int2 tile = int2(tid.xy);
+    if (any(tile >= grid)) { return; }
+    RWTexture2D<uint> tiles = getStorageImageUint(p.tiles);
+    const uint own = tiles[tile];
+    uint around = own;
+    for (int y = -1; y <= 1; y++)
+    {
+        for (int x = -1; x <= 1; x++) { around |= tiles[clamp(tile + int2(x, y), 0, grid - 1)]; }
+    }
+    const bool alike = around == TILE_SHADOWED || around == TILE_LIT;
+    if (own != 0u && !alike)
+    {
+        uint* lists = (uint*)p.lists;
+        lists[list_base(LIST_TILES) + list_grow(lists, LIST_TILES, 1u, 1u)] = pack_px(tid.xy);
+    }
+}
+
+// switch: REGIONS the view has regions
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void cs_dir_light_rays<let REGIONS : bool>(uint3 gid: SV_GroupID, uint gi: SV_GroupIndex)
+{
+    const DirLightVisParams p = params;
+    uint* lists = (uint*)p.lists;
+    const uint at = list_group(gid.xy) * 64u + gi;
+    if (at >= list_count(lists, LIST_RAYS)) { return; }
+    const uint2 px = unpack_px(lists[list_base(LIST_RAYS) + at]);
+    const ShadowPoint s = shadow_point<REGIONS>(p, px, getTexture(p.depth).Load(int3(px, 0)).r);
+    const uint id = p.vis != TAU_BINDLESS_NONE ? getStorageImageUint(p.vis)[px] : TAU_VIS_NONE;
+    RWTexture2D<float4> raw = getStorageImage(p.raw);
+    const float2 r = raw[px].xy;
+    const float vis = r.x * dir_light_ray(s.pos, s.ng, screen_noise(px, NOISE_SHADOW), r.y, drawn_lod(p.clusters, id));
+    raw[px] = float4(vis, 0.0f, 0.0f, 0.0f);
 }
 
 // last frame's visibility and frame count; a texel the directional light did not reach (V < 0) is not averaged in
@@ -93,11 +206,15 @@ struct ShadowHistory : IHistoryRead
 // switch: REGIONS the view has regions (regions.h): the range and history of the pixel's region only
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_dir_light_temporal<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
+void cs_dir_light_temporal<let REGIONS : bool>(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID)
 {
-    const DirLightVisParams p = getBufferAs<DirLightVisParams>(pc.object_buffer)[0];
-    if (any(tid.xy >= globals.render_size)) { return; }
-    const int2 px = int2(tid.xy);
+    const DirLightVisParams p = params;
+    uint* lists = (uint*)p.lists;
+    const uint tile = list_group(gid.xy);
+    if (tile >= list_count(lists, LIST_TILES)) { return; }
+    const uint2 pixel = unpack_px(lists[list_base(LIST_TILES) + tile]) * 8u + gtid.xy;
+    if (any(pixel >= globals.render_size)) { return; }
+    const int2 px = int2(pixel);
     const int2 last = int2(globals.render_size) - 1;
     RWTexture2D<float4> raw = getStorageImage(p.raw);
     RWTexture2D<float4> out = getStorageImage(p.hist_out);
@@ -111,7 +228,7 @@ void cs_dir_light_temporal<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
     // this frame's 3x3 range (lit samples only)
     float lo = 1.0f;
     float hi = 0.0f;
-    const uint region = REGIONS ? pixel_region(uint2(px)) : 0u;
+    const uint region = REGIONS ? pixel_region(pixel) : 0u;
     for (int y = -1; y <= 1; y++)
     {
         for (int x = -1; x <= 1; x++)
@@ -126,7 +243,8 @@ void cs_dir_light_temporal<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
             }
         }
     }
-    // flat (fully lit or shadowed around): any history clamps to this frame's value, the count is full
+    // flat (fully lit or shadowed around): any history clamps to this frame's value, the count is full. Rays
+    // around too: a wider range for them lets a moving camera's resampling carry light into the shadow
     if (lo == hi)
     {
         out[px] = float4(v, p.n_max, 0.0f, 0.0f);
@@ -139,95 +257,51 @@ void cs_dir_light_temporal<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
     }
 
     const float2 uv = (float2(px) + 0.5f) * globals.inv_render_size;
-    const float3 pos = globals.camera_pos.xyz + view_rel(tid.xy, depth);
+    const float3 pos = globals.camera_pos.xyz + view_rel(pixel, depth);
     const float3 ng = oct_decode(getStorageImage(p.normal)[px].zw);
     const float2 motion = getStorageImage(p.motion)[px].xy;
     // jitter-free: a still camera reads its own pixel's history
     ShadowHistory r = { getStorageImage(p.hist_in), 0.0f, 0.0f, 0.0f, 0.0f };
+    const GBufferGuide<false> guide = dir_light_history_guide(p.prev_depth, p.prev_normal, pos, ng);
+    const float2 at = history_pixel(uv, motion);
+    // no texel of the surface: the jitter swapped it at an edge (leaves), the texels around have it
     if (REGIONS)
     {
-        history_fetch(region_guide(dir_light_history_guide(p.prev_depth, p.prev_normal, pos, ng), region, 1u,
-                                   uint2(0u)),
-                      r, history_pixel(uv, motion), last + 1);
+        const RegionGuide<GBufferGuide<false> > in_region = region_guide(guide, region, 1u, uint2(0u));
+        history_fetch(in_region, r, at, last + 1);
+        if (r.hw <= 1e-3f) { history_near(in_region, r, at, last + 1); }
     }
     else
     {
-        history_fetch(dir_light_history_guide(p.prev_depth, p.prev_normal, pos, ng), r, history_pixel(uv, motion),
-                      last + 1);
+        history_fetch(guide, r, at, last + 1);
+        if (r.hw <= 1e-3f) { history_near(guide, r, at, last + 1); }
     }
     float2 o = float2(v, 1.0f);
+    if (r.hn < YOUNG * r.hw || r.hw <= 1e-3f)
+    {
+        // new: one ray is lit or dark, the surface's around it too
+        float2 sum = float2(v, 1.0f);
+        for (uint i = 0; i < 9; ++i)
+        {
+            const int2 q = clamp(px + int2(i % 3u, i / 3u) - 1, 0, last);
+            const float s = raw[q].x;
+            if (all(q == px) || s < 0.0f || (REGIONS && pixel_region(uint2(q)) != region)) { continue; }
+            if (abs(getTexture(p.depth).Load(int3(q, 0)).r / depth - 1.0f) < 0.01f) { sum += float2(s, 1.0f); }
+        }
+        o.x = sum.x / sum.y;
+    }
+    const float now = o.x;
     if (r.hw > 1e-3f)
     {
-        const float n = min(r.hn / r.hw + 1.0f, p.n_max);
-        if (r.hvw > 1e-3f) { o.x = lerp(clamp(r.hv / r.hvw, lo, hi), v, 1.0f / n); }
+        // a pixel on a sharp edge is lit or dark by the frame: longer where the picture stands still
+        const float px_moved = length(motion * float2(globals.render_size));
+        const float n = min(r.hn / r.hw + 1.0f, p.n_max * lerp(STILL_HISTORY, 1.0f, saturate(px_moved * 8.0f)));
+        if (r.hvw > 1e-3f) { o.x = lerp(clamp(r.hv / r.hvw, lo, hi), now, 1.0f / n); }
         o.y = n;
     }
     // rounded stochastically: the history's small steps survive the half float
-    o.x = round_half_stochastic(o.x, noise_bytes(store_noise(uint3(uint2(px), 0u), NOISE_ROUND_SHADOW).x).x);
+    o.x = round_half_stochastic(o.x, noise_bytes(store_noise(uint3(pixel, 0u), NOISE_ROUND_SHADOW).x).x);
     out[px] = float4(o, 0.0f, 0.0f);
-}
-
-// switch: REGIONS the view has regions: taps of the pixel's region only
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_dir_light_spatial<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
-{
-    const DirLightVisParams p = getBufferAs<DirLightVisParams>(pc.object_buffer)[0];
-    if (any(tid.xy >= globals.render_size)) { return; }
-    const int2 px = int2(tid.xy);
-    const int2 last = int2(globals.render_size) - 1;
-    RWTexture2D<float4> hist = getStorageImage(p.hist_out);
-    RWTexture2D<float4> out = getStorageImage(p.out);
-    const float h = hist[px].x;
-    Texture2D depths = getTexture(p.depth);
-    const float depth = depths.Load(int3(px, 0)).r;
-    if (depth <= 0.0f || h < 0.0f)
-    {
-        out[px] = float4(h, 0.0f, 0.0f, 0.0f);
-        return;
-    }
-    RWTexture2D<float4> normals = getStorageImage(p.normal);
-    const float3 ng = oct_decode(normals[px].zw);
-    // metres per pixel here
-    const float px_size = length(view_rel(tid.xy, depth)) * globals.pixel_spread;
-
-    // the largest penumbra width around (the centre + a sparse ring at 8 px): occluded samples carry one; where this
-    // frame's samples there agree with the history (fully lit or shadowed) there is nothing to filter
-    RWTexture2D<float4> raw = getStorageImage(p.raw);
-    float w = raw[px].y;
-    bool agree = h == 0.0f || h == 1.0f;
-    for (uint i = 0; i < 8; i++)
-    {
-        const float2 rq = raw[clamp(px + int2(POISSON16[i * 2] * 8.0f), 0, last)].xy;
-        w = max(w, rq.y);
-        agree = agree && (rq.x < 0.0f || rq.x == h);
-    }
-    const float radius = agree ? 0.0f : min(w * 0.5f / max(px_size, 1e-5f), MAX_RADIUS_PX);
-    float o = h;
-    if (radius >= 0.5f)
-    {
-        const float a = screen_noise(tid.xy, NOISE_SHADOW_SPATIAL).x * (2.0f * PI);
-        const float2x2 rot = float2x2(cos(a), -sin(a), sin(a), cos(a));
-        float sum = h;
-        float wsum = 1.0f;
-        const uint region = REGIONS ? pixel_region(uint2(px)) : 0u;
-        for (uint i = 0; i < 16; i++)
-        {
-            const int2 q = px + int2(round(mul(rot, POISSON16[i]) * radius));
-            if (any(q < 0) || any(q > last)) { continue; }
-            if (REGIONS && pixel_region(uint2(q)) != region) { continue; }
-            const float d = depths.Load(int3(q, 0)).r;
-            if (d <= 0.0f) { continue; }
-            const float vq = hist[q].x;
-            if (vq < 0.0f) { continue; }
-            const float3 nq = oct_decode(normals[q].zw);
-            const float wq = saturate(1.0f - abs(depth / d - 1.0f) * 50.0f) * pow(saturate(dot(ng, nq)), 8.0f);
-            sum += vq * wq;
-            wsum += wq;
-        }
-        o = sum / wsum;
-    }
-    out[px] = float4(o, 0.0f, 0.0f, 0.0f);
 }
 
 // the directional light's visibility as the lighting sees it, grey (the filter's mask, else the inline PCF or the ray),
@@ -262,9 +336,10 @@ void cs_dir_light_vis_view(uint3 tid: SV_DispatchThreadID)
         {
             const float border =
                 (p.albedo != TAU_BINDLESS_NONE ? TAU_DIR_LIGHT_SHADOW_REACH : 4.0f) / float(globals.dir_light_shadow_res);
+            DirLightCascade sc;
             float4 q;
             const bool mapped = (globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) != 0u &&
-                                dir_light_cascade_at(dm, pos, ng, border, q) >= 0;
+                                dir_light_cascade_at(dm, pos, ng, border, sc, q) >= 0;
             c = mapped ? float3(v) : float3(0.6f, 0.7f, 1.0f) * v;
         }
     }

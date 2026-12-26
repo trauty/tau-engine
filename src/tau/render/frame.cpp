@@ -942,6 +942,8 @@ namespace tau::renderer::frame
             globals.dir_light_direction = vec4(l.dir_light_direction, 0.0f);
             globals.dir_light_illuminance = vec4(l.dir_light_color, 0.0f);
             globals.dir_light_cos = l.dir_light_cos;
+            globals.dir_light_tan =
+                std::sqrt(std::max(1.0f - l.dir_light_cos * l.dir_light_cos, 0.0f)) / std::max(l.dir_light_cos, 1e-4f);
         }
 
         // nothing drew the depth: far everywhere

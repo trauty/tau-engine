@@ -35,6 +35,7 @@
 #include "tau/world_internal.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <unordered_set>
@@ -71,17 +72,33 @@ namespace tau::renderer::scene
             }
         }
 
-        // what probe rays see of an instance's TLAS row (0: nothing); not the BLAS address (a compaction moves it)
-        u64 gi_key(const gpu::Instance& inst, const VkAccelerationStructureInstanceKHR& row)
+        // never 0
+        u64 hash_key(std::initializer_list<u64> values)
         {
-            if ((row.mask & TAU_RAY_MASK_GI) == 0 || row.accelerationStructureReference == 0) { return 0; }
             u64 h = 0x9E3779B97F4A7C15ull;
-            for (const u64 v : {u64(inst.part), u64(inst.material), u64(row.flags)})
+            for (const u64 v : values)
             {
                 h = (h ^ v) * 0xBF58476D1CE4E5B9ull;
                 h ^= h >> 31;
             }
             return h | 1u;
+        }
+
+        // what probe rays see of an instance's TLAS row (0: nothing); not the BLAS address (a compaction moves it)
+        u64 gi_key(const gpu::Instance& inst, const VkAccelerationStructureInstanceKHR& row)
+        {
+            if ((row.mask & TAU_RAY_MASK_GI) == 0 || row.accelerationStructureReference == 0) { return 0; }
+            return hash_key({inst.part, inst.material, row.flags});
+        }
+
+        // a masked instance's alpha test (0: none)
+        u64 cutout_key(const materials::rows_lock_t& material_rows, const gpu::Instance& inst)
+        {
+            if ((inst.flags & TAU_INSTANCE_REMOVED) != 0) { return 0; }
+            const gpu::MaterialRow row = material_rows.row(inst.material);
+            if ((row.flags & TAU_MATERIAL_DOMAIN_MASK) != TAU_MATERIAL_DOMAIN_MASKED) { return 0; }
+            return hash_key({row.alpha_tex, row.alpha_sampler, std::bit_cast<u32>(row.alpha_scale),
+                             std::bit_cast<u32>(row.alpha_cutoff)});
         }
 
         u32 find_index(const render_scene_t& s, ecs::entity_t e)
@@ -576,6 +593,7 @@ namespace tau::renderer::scene
             s.transparent_at.clear();
             s.clipped.clear();
             s.clip_derived.clear();
+            s.cutouts.clear();
             s.links.clear();
             s.by_part.clear();
             s.by_material.clear();
@@ -1274,6 +1292,29 @@ namespace tau::renderer::scene
             return out;
         }
 
+        // what the cached cascades redraw of a caster that changed: where it was and where it is, one box while they
+        // touch
+        void add_caster_boxes(render_scene_t& s, const gpu::CullRecord& was, const gpu::CullRecord& is)
+        {
+            const bool had = was.bucket != TAU_CULL_BUCKET_NONE;
+            const bool has = is.bucket != TAU_CULL_BUCKET_NONE;
+            render_scene_t::caster_box_t both;
+            bool touch = had && has;
+            for (i32 k = 0; k < 3; k++)
+            {
+                both.lo[k] = std::min(was.aabb_min[k], is.aabb_min[k]);
+                both.hi[k] = std::max(was.aabb_max[k], is.aabb_max[k]);
+                touch = touch && was.aabb_min[k] <= is.aabb_max[k] && is.aabb_min[k] <= was.aabb_max[k];
+            }
+            if (touch)
+            {
+                s.caster_boxes.push_back(both);
+                return;
+            }
+            if (had) { s.caster_boxes.push_back({was.aabb_min, was.aabb_max}); }
+            if (has) { s.caster_boxes.push_back({is.aabb_min, is.aabb_max}); }
+        }
+
         // the culling side of an instance row: world box, bucket, scale
         gpu::CullRecord cull_record(const geometry::parts_lock_t& parts, const materials::rows_lock_t& material_rows,
                                     const gpu::Instance& inst)
@@ -1397,6 +1438,8 @@ namespace tau::renderer::scene
             bool material_complete = false;
             s.derive_ids.clear();
             s.caster_changes.clear();
+            s.caster_boxes.clear();
+            s.derives++;
             s.tlas_blas_cursor = geometry::trace_changed_since(s.tlas_blas_cursor, s.derive_ids, blas_complete);
             const size_t blas_ids = s.derive_ids.size();
             s.tlas_material_cursor = materials::changed_since(s.tlas_material_cursor, s.derive_ids, material_complete);
@@ -1410,6 +1453,7 @@ namespace tau::renderer::scene
             if (s.move_anchors.size() < t.slots) { s.move_anchors.resize(t.slots); }
             if (!ctx.caps.ray_query && s.trace_boxes.size() < t.slots) { s.trace_boxes.resize(t.slots); }
             if (s.clip_derived.size() < t.slots) { s.clip_derived.resize(t.slots, vec4{}); }
+            if (s.cutouts.size() < t.slots) { s.cutouts.resize(t.slots, 0); }
             const u64 window = std::max(boost_frames, 1u);
             // edited: its material row changed in place
             auto derive = [&](u32 slot, bool edited)
@@ -1454,9 +1498,21 @@ namespace tau::renderer::scene
                     s.clip_derived[slot] = plane;
                     s.casters_version++;
                 }
-                const bool moved = box_changed || reclipped || (inst.flags & REPOSED) == REPOSED ||
-                                   std::memcmp(&prev.transform, &next.transform, sizeof(next.transform)) != 0;
-                if (moved || cull_changed || prev.mask != next.mask) { s.caster_changes.push_back({slot, moved}); }
+                const bool transformed = (inst.flags & REPOSED) == REPOSED ||
+                                         std::memcmp(&prev.transform, &next.transform, sizeof(next.transform)) != 0;
+                const bool moved = box_changed || reclipped || transformed;
+                // an edit, or the texture that came for the fallback, changes no row above
+                const u64 cutout = cutout_key(material_rows, inst);
+                const bool recut = std::exchange(s.cutouts[slot], cutout) != cutout;
+                if (moved || cull_changed || recut || prev.mask != next.mask)
+                {
+                    s.caster_changes.push_back({slot, moved});
+                }
+                const bool unseen = (inst.flags & TAU_INSTANCE_NO_SHADOW) != 0u && prev.mask == next.mask;
+                if (!unseen && (moved || cull_changed || recut || std::memcmp(&prev, &next, sizeof(next)) != 0))
+                {
+                    add_caster_boxes(s, old_cull, cull);
+                }
 
                 // the GI: what probe rays see changed (moves leave a box once they settle, age_moving)
                 const u64 key = cull.bucket != TAU_CULL_BUCKET_NONE ? gi_key(inst, next) : 0;
@@ -1473,8 +1529,6 @@ namespace tau::renderer::scene
                 const bool traced = prev.accelerationStructureReference != 0 &&
                                     old_cull.bucket != TAU_CULL_BUCKET_NONE &&
                                     next.accelerationStructureReference != 0 && cull.bucket != TAU_CULL_BUCKET_NONE;
-                const bool transformed = (inst.flags & REPOSED) == REPOSED ||
-                                         std::memcmp(&prev.transform, &next.transform, sizeof(next.transform)) != 0;
                 if (traced && transformed)
                 {
                     render_scene_t::move_anchor_t& a = s.move_anchors[slot];

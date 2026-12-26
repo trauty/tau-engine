@@ -10,8 +10,7 @@ import tau_globals;
 
 // every stream id
 public static const uint NOISE_GATHER = 0;         // the GI gather's ray (at the gather texel)
-public static const uint NOISE_SHADOW = 1;         // the directional light's PCSS rotation
-public static const uint NOISE_SHADOW_SPATIAL = 4; // the shadow filter's rotation (x only)
+public static const uint NOISE_SHADOW = 1;         // the directional light's PCSS rotation, its ray's point on the disc
 public static const uint NOISE_REFLECT = 5;        // the traced reflections' GGX sample (at the ray texel)
 public static const uint NOISE_DO = 7;             // directional occlusion: slice turn and step jitter (at its texel)
 public static const uint NOISE_FOG_LIGHTS = 9;     // the per-pixel fog lights' march offset (x only)

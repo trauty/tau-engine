@@ -129,6 +129,17 @@ float3 standard_radiance<let AREA : int, let MEDIUM : int, let DENSE : bool, let
     return radiance + kd * diffuse + lerp(env, refl.rgb, refl.a) * env_brdf(n, v, albedo, roughness, metallic);
 }
 
+// the filter passes' visibility at the pixel (their -1, no light reaches the surface: 0)
+float filtered_visibility(DirectLightParams p, uint2 px) { return max(getStorageImage(p.dir_light_vis)[px].x, 0.0f); }
+
+float3 filtered_dir_light<let DENSE : bool>(DirectLightParams p, uint2 px, float3 pos, float3 ng, float3 n, float3 v,
+                                            SurfaceBrdf b)
+{
+    const float vis = filtered_visibility(p, px);
+    // the fog's chords only where the directional light arrives
+    return vis > 0.0f ? eval_dir_light_unshadowed(ng, n, v, b) * vis * dir_light_medium_t<DENSE>(pos) : 0.0f;
+}
+
 // the engine's model: the direct light's radiance and the ambient: the screen GI (the diffuse's light x the directional
 // occlusion's factor, x the spec ratio the specular's under the specular occlusion), the raw gather under its view (its
 // light for both), else the probes; raw radiance

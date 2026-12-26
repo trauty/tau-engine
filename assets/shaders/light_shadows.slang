@@ -1,6 +1,6 @@
 // the local lights' shadow atlas (light_shadows.cpp): this frame's faces and the casters geometry_cull.slang's
 // light-face mode found for them, one draw per bucket and layer for every face. A cluster's face names the light and
-// the tile: projected into the tile within an atlas-wide viewport and clipped to it by four clip distances
+// the tile: projected into the tile within an atlas-wide viewport and clipped to it by clip distances
 //   ms_light_shadow (opaque), ms_light_shadow_masked + fs_light_shadow_masked (the class's alpha test); D16, no bias
 //   cs_local_shadow_view: TAU_DEBUG_VIEW_LOCAL_SHADOWS, the atlas over the view, its tiles tinted by state
 // tau_shadow.slang samples it
@@ -16,13 +16,13 @@ import tau_tier;
 struct FaceVertex
 {
     float4 position : SV_Position;
-    float clip[4] : SV_ClipDistance;
+    float clip[5] : SV_ClipDistance;
 };
 
 struct FaceMaskedVertex
 {
     float4 position : SV_Position;
-    float clip[4] : SV_ClipDistance;
+    float clip[5] : SV_ClipDistance;
     float2 uv : TEXCOORD0;
 };
 
@@ -31,7 +31,7 @@ struct FaceMaskedVertex
 struct FaceMaskedInput
 {
     float4 position : SV_Position;
-    float clip[4] : SV_ClipDistance;
+    float clip[5] : SV_ClipDistance;
     float2 uv : TEXCOORD0;
     nointerpolation uint cluster : TEXCOORD1;
 };
@@ -66,7 +66,7 @@ bool face_cluster(LightShadowDrawParams* p, uint3 gid, out uint cluster, out Ins
 // inside a surface still shines)
 static const float LIGHT_SKIN = 0.01f;
 
-// the face's tile-local clip position scaled into the atlas; the tile's edges as clip distances
+// the face's tile-local clip position scaled into the atlas; the tile's edges and the skin as clip distances
 FaceVertex face_vertex(LightShadowDrawParams* p, Instance* inst, MeshPart part, LightFace face, uint v)
 {
     const float3 position = part_position(part, v);
@@ -81,6 +81,7 @@ FaceVertex face_vertex(LightShadowDrawParams* p, Instance* inst, MeshPart part, 
     o.clip[1] = q.w + q.x;
     o.clip[2] = q.w - q.y;
     o.clip[3] = q.w + q.y;
+    o.clip[4] = q.w - LIGHT_SKIN;
     return o;
 }
 
@@ -89,7 +90,7 @@ FaceVertex face_vertex(LightShadowDrawParams* p, Instance* inst, MeshPart part, 
 [numthreads(TAU_MESHLET_MAX_VERTICES, 1, 1)]
 [outputtopology("triangle")]
 [Raster("ms_light_shadow", "Opaque", 1, 1, "None")]
-[DepthState("LessEqual", 0)]
+[DepthState("LessEqual", 1)]
 [DepthFormat("D16")]
 [VertexFallback("vs_light_shadow")]
 void ms_light_shadow(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
@@ -175,7 +176,7 @@ FaceVertex empty_face_vertex()
 {
     FaceVertex o;
     o.position = SLOT_CULLED;
-    o.clip = { -1.0f, -1.0f, -1.0f, -1.0f };
+    o.clip = { -1.0f, -1.0f, -1.0f, -1.0f, -1.0f };
     return o;
 }
 
@@ -214,7 +215,7 @@ FaceMaskedInput vs_light_shadow_masked(uint vid: SV_VulkanVertexID)
 // the class's alpha test at mip 0, like the traced one (a coarse mip's averaged alpha thins foliage)
 [shader("fragment")]
 [Raster("ms_light_shadow_masked", "Opaque", 1, 1, "None")]
-[DepthState("LessEqual", 0)]
+[DepthState("LessEqual", 1)]
 [DepthFormat("D16")]
 void fs_light_shadow_masked<C : IMaterialClass>(FaceMaskedInput v, uint cluster: SV_PrimitiveID)
 {
@@ -225,19 +226,19 @@ void fs_light_shadow_masked<C : IMaterialClass>(FaceMaskedInput v, uint cluster:
     if (load_material<C>(row.data).alpha(v.uv, FixedLod(0.0f)) < row.alpha_cutoff) { discard; }
 }
 
-// TAU_INSTANCE_CLIPPED casters (any material): their plane (pc.material_buffer: float4 per slot) a fifth clip
+// TAU_INSTANCE_CLIPPED casters (any material): their plane (pc.material_buffer: float4 per slot) a sixth clip
 // distance, the masked domain by the rays' alpha test (the class is not known here)
 struct FaceClippedVertex
 {
     float4 position : SV_Position;
-    float clip[5] : SV_ClipDistance;
+    float clip[6] : SV_ClipDistance;
     float2 uv : TEXCOORD0;
 };
 
 struct FaceClippedInput
 {
     float4 position : SV_Position;
-    float clip[5] : SV_ClipDistance;
+    float clip[6] : SV_ClipDistance;
     float2 uv : TEXCOORD0;
     nointerpolation uint cluster : TEXCOORD1;
 };
@@ -250,8 +251,8 @@ FaceClippedVertex face_clipped_vertex(LightShadowDrawParams* p, uint instance, I
     const float4 plane = ((float4*)pc.material_buffer)[instance];
     FaceClippedVertex o;
     o.position = f.position;
-    for (uint k = 0; k < 4; k++) { o.clip[k] = f.clip[k]; }
-    o.clip[4] = dot(plane.xyz, w) + plane.w;
+    for (uint k = 0; k < 5; k++) { o.clip[k] = f.clip[k]; }
+    o.clip[5] = dot(plane.xyz, w) + plane.w;
     o.uv = getBufferAs<float2>(part.uvs)[v];
     return o;
 }
@@ -302,7 +303,7 @@ FaceClippedInput vs_light_shadow_clipped(uint vid: SV_VulkanVertexID)
     uint v;
     FaceClippedInput o;
     o.position = SLOT_CULLED;
-    o.clip = { -1.0f, -1.0f, -1.0f, -1.0f, -1.0f };
+    o.clip = { -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f };
     o.uv = float2(0.0f);
     if (face_corner(p, vid, s, inst, part, face, v))
     {
@@ -318,7 +319,7 @@ FaceClippedInput vs_light_shadow_clipped(uint vid: SV_VulkanVertexID)
 
 [shader("fragment")]
 [Raster("ms_light_shadow_clipped", "Opaque", 1, 1, "None")]
-[DepthState("LessEqual", 0)]
+[DepthState("LessEqual", 1)]
 [DepthFormat("D16")]
 void fs_light_shadow_clipped(FaceClippedInput v, uint cluster: SV_PrimitiveID)
 {

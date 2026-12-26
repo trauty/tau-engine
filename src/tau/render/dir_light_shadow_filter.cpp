@@ -22,15 +22,17 @@ namespace tau::renderer::dir_light_shadow_filter
 
         // switch: the view's regions
         pipelines::family_h g_vis;
+        pipelines::family_h g_rays;
         pipelines::family_h g_temporal;
-        pipelines::family_h g_spatial;
+        pipelines::pipeline_h g_tiles;
         pipelines::pipeline_h g_view;
 
         enum class kind_e : u8
         {
             VIS,
+            TILES,
+            RAYS,
             TEMPORAL,
-            SPATIAL,
         };
 
         struct filter_pass_t
@@ -43,8 +45,9 @@ namespace tau::renderer::dir_light_shadow_filter
             graph::image_h raw;
             graph::image_h hist_in;
             graph::image_h hist_out;
-            graph::image_h out;
             graph::image_h minmax;
+            graph::image_h tiles;
+            graph::buffer_h lists;
             // the drawn level's ray offset
             visbuffer::drawn_lod_t lod;
             u32 flags = 0;
@@ -78,20 +81,36 @@ namespace tau::renderer::dir_light_shadow_filter
                 .raw = graph::storage_id(g, f.raw),
                 .hist_in = graph::storage_id(g, f.hist_in),
                 .hist_out = graph::storage_id(g, f.hist_out),
-                .out = graph::storage_id(g, f.out),
                 .minmax = graph::sampled_id(g, f.minmax),
                 .flags = f.flags,
                 .n_max = f.n_max,
                 .vis = visbuffer::drawn_lod_vis(g, f.lod),
+                .tiles = graph::storage_id(g, f.tiles),
                 .clusters = visbuffer::drawn_lod_clusters(g, f.lod),
+                .lists = graph::address(g, f.lists),
             };
-            pipelines::pipeline_h pipeline = pipelines::kernel(g_vis, f.regions ? 1u : 0u);
-            if (f.kind == kind_e::TEMPORAL) { pipeline = pipelines::kernel(g_temporal, f.regions ? 1u : 0u); }
-            else if (f.kind == kind_e::SPATIAL) { pipeline = pipelines::kernel(g_spatial, f.regions ? 1u : 0u); }
-            if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(f.view_hash))) { return; }
-            pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
-            vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
+            const u32 variant = f.regions ? 1u : 0u;
+            pipelines::pipeline_h pipeline = g_tiles;
+            switch (f.kind)
+            {
+            case kind_e::VIS: pipeline = pipelines::kernel(g_vis, variant); break;
+            case kind_e::TILES: break;
+            case kind_e::RAYS: pipeline = pipelines::kernel(g_rays, variant); break;
+            case kind_e::TEMPORAL: pipeline = pipelines::kernel(g_temporal, variant); break;
+            }
+            if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(f.view_hash), upload_params(p))) { return; }
+            if (f.kind == kind_e::RAYS || f.kind == kind_e::TEMPORAL)
+            {
+                vkCmdDispatchIndirect(rc.cmd, graph::buffer(g, f.lists), f.kind == kind_e::RAYS ? 0 : 16);
+                return;
+            }
+            // a thread per tile or per pixel
+            const u32 side = f.kind == kind_e::TILES ? 64 : 8;
+            vkCmdDispatch(rc.cmd, (extent.width + side - 1) / side, (extent.height + side - 1) / side, 1);
         }
+
+        void record_lists_clear(const graph::record_ctx_t& rc, const void* data)
+        { graph::clear_lists(rc, *static_cast<const graph::buffer_h*>(data), 2); }
 
         void record_view(const graph::record_ctx_t& rc, const void* data)
         {
@@ -111,7 +130,7 @@ namespace tau::renderer::dir_light_shadow_filter
             vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
         }
 
-        // PCSS per pixel, the temporal history, the optional spatial pass: sets t.dir_light.vis
+        // the visibility per pixel, its temporal history: sets t.dir_light.vis
         void add_filter(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t,
                         const frame::render_view_t& view, const shadow_settings_t& s)
         {
@@ -130,9 +149,12 @@ namespace tau::renderer::dir_light_shadow_filter
             f.raw = graph::create_image(
                 g, "DirLightVisRaw",
                 {.format = VK_FORMAT_R16G16_SFLOAT, .width = extent.width, .height = extent.height});
+            const VkExtent2D grid = {(extent.width + 7) / 8, (extent.height + 7) / 8};
+            f.tiles = graph::create_image(g, "DirLightVisTiles",
+                                          {.format = VK_FORMAT_R8_UINT, .width = grid.width, .height = grid.height});
+            f.lists = graph::create_buffer(g, "DirLightVisLists", {32 + (64 + 1) * 4 * u64(grid.width) * grid.height});
             f.hist_out = hist.current;
             f.minmax = t.dir_light.minmax;
-            f.flags = s.pcss_spatial ? TAU_DIR_LIGHT_VIS_WIDTH : 0u;
             f.n_max = std::clamp(s.pcss_history / frame::history_dt(), 1.0f, 64.0f);
             f.view_hash = view.name_hash;
             f.lod = visbuffer::drawn_lod(t);
@@ -145,25 +167,47 @@ namespace tau::renderer::dir_light_shadow_filter
                 f.flags |= TAU_DIR_LIGHT_VIS_HISTORY;
             }
 
+            graph::pass_h pass = graph::add_pass(g, "DirLightVisListsClear", &record_lists_clear, f.lists);
+            graph::use(g, pass, f.lists, access_e::TRANSFER_DST);
+
             f.kind = kind_e::VIS;
-            graph::pass_h pass = graph::add_pass(g, "DirLightVisibility", &record_filter, f);
+            pass = graph::add_pass(g, "DirLightVisibility", &record_filter, f);
             regions::use(g, pass, t);
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
             graph::use(g, pass, t.gbuffer.normal, access_e::STORAGE_READ);
             graph::use(g, pass, f.raw, access_e::STORAGE_WRITE);
+            graph::use(g, pass, f.tiles, access_e::STORAGE_WRITE);
+            graph::use(g, pass, f.lists, access_e::STORAGE_READ_WRITE);
+            graph::use(g, pass, hist.current, access_e::STORAGE_WRITE);
             dir_light_shadows::use(g, pass, t.dir_light);
+
+            f.kind = kind_e::TILES;
+            pass = graph::add_pass(g, "DirLightVisTiles", &record_filter, f);
+            graph::use(g, pass, f.tiles, access_e::STORAGE_READ);
+            graph::use(g, pass, f.lists, access_e::STORAGE_READ_WRITE);
+
+            f.kind = kind_e::RAYS;
+            pass = graph::add_pass(g, "DirLightVisRays", &record_filter, f);
+            regions::use(g, pass, t);
+            graph::use(g, pass, f.lists, access_e::INDIRECT);
+            graph::use(g, pass, f.lists, access_e::STORAGE_READ);
+            graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
+            graph::use(g, pass, t.gbuffer.normal, access_e::STORAGE_READ);
+            graph::use(g, pass, f.raw, access_e::STORAGE_READ_WRITE);
             visbuffer::use_drawn_lod(g, pass, w, t);
-            // the shadow rays' alpha test
+            // the alpha test
             frame::use_tables(g, pass, w);
 
             f.kind = kind_e::TEMPORAL;
             pass = graph::add_pass(g, "DirLightVisTemporal", &record_filter, f);
             regions::use(g, pass, t);
+            graph::use(g, pass, f.lists, access_e::INDIRECT);
+            graph::use(g, pass, f.lists, access_e::STORAGE_READ);
             graph::use(g, pass, f.raw, access_e::STORAGE_READ);
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
             graph::use(g, pass, t.gbuffer.normal, access_e::STORAGE_READ);
             graph::use(g, pass, t.gbuffer.motion, access_e::STORAGE_READ);
-            graph::use(g, pass, hist.current, access_e::STORAGE_WRITE);
+            graph::use(g, pass, hist.current, access_e::STORAGE_READ_WRITE);
             if (hist.valid)
             {
                 graph::use(g, pass, t.prev.depth, access_e::SAMPLED);
@@ -171,38 +215,24 @@ namespace tau::renderer::dir_light_shadow_filter
                 graph::use(g, pass, hist.previous, access_e::STORAGE_READ);
             }
             t.dir_light.vis = hist.current;
-
-            if (s.pcss_spatial)
-            {
-                f.kind = kind_e::SPATIAL;
-                f.out = graph::create_image(
-                    g, "DirLightVisFiltered",
-                    {.format = VK_FORMAT_R16_SFLOAT, .width = extent.width, .height = extent.height});
-                pass = graph::add_pass(g, "DirLightVisSpatial", &record_filter, f);
-                regions::use(g, pass, t);
-                graph::use(g, pass, f.raw, access_e::STORAGE_READ);
-                graph::use(g, pass, hist.current, access_e::STORAGE_READ);
-                graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
-                graph::use(g, pass, t.gbuffer.normal, access_e::STORAGE_READ);
-                graph::use(g, pass, f.out, access_e::STORAGE_WRITE);
-                t.dir_light.vis = f.out;
-            }
         }
     } // namespace
 
     void init()
     {
         g_vis = pipelines::find_family(FILTER_PATH, "cs_dir_light_vis", {"regions"});
+        g_rays = pipelines::find_family(FILTER_PATH, "cs_dir_light_rays", {"regions"});
+        g_tiles = pipelines::find(FILTER_PATH, "cs_dir_light_tiles");
         g_temporal = pipelines::find_family(FILTER_PATH, "cs_dir_light_temporal", {"regions"});
-        g_spatial = pipelines::find_family(FILTER_PATH, "cs_dir_light_spatial", {"regions"});
         g_view = pipelines::find(FILTER_PATH, "cs_dir_light_vis_view");
     }
 
     void shutdown()
     {
         g_vis = {};
+        g_rays = {};
+        g_tiles = {};
         g_temporal = {};
-        g_spatial = {};
         g_view = {};
     }
 

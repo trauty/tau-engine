@@ -32,12 +32,11 @@ namespace tau::renderer
         f32 split_lambda = 0.8f;
         f32 lod_error_texels = 1.0f;
         f32 contact_length = 0.0f;
-        dir_light_filter_e dir_light_filter = dir_light_filter_e::PCF;
+        dir_light_filter_e dir_light_filter = dir_light_filter_e::PCSS;
         // view regions (regions.h) read cascades of their own, fitted to their pixels through their cameras (an atlas
         // per region on screen); off: the view's, a ray outside them
         bool region_cascades = true;
         f32 pcss_history = 0.1f;
-        bool pcss_spatial = false;
         bool local_maps = true;
         u32 local_resolution = 4096;
         u32 local_tile = 256;

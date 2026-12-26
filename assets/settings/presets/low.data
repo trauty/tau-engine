@@ -13,6 +13,11 @@
                     "ty": 1,
                     "v": 1024
                 },
+                "dir_light_filter": {
+                    "ty": 0,
+                    "v": 0,
+                    "n": "PCF"
+                },
                 "local_resolution": {
                     "ty": 1,
                     "v": 2048

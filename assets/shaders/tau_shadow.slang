@@ -1,9 +1,10 @@
 // directional light visibility from the cascades (dir_light_shadows.slang renders them), false outside every cascade
 // (the caller traces):
 //   dir_light_shadow_pcf: 5x5 texels in 9 bilinear compare taps
-//   dir_light_shadow_pcss: a blocker search gives the mean blocker distance, the penumbra's half width is that distance
-//     x tan(the directional light's angular radius); both steps take rotated Poisson taps, each a 2x2 gather; the
-//     atlas's min / max pyramid decides fully lit and fully shadowed lookups without taps (exact)
+//   dir_light_shadow_pcss: the casters around by the half width of the penumbra each one throws (its distance x tan(the
+//     directional light's angular radius)): two groups filtered at their mean widths, the finest left to a ray;
+//     sunflower taps rotated per pixel, each a 2x2 gather; the atlas's min / max pyramid decides fully lit and fully
+//     shadowed lookups without taps (exact)
 // both with a normal offset, half a texel of depth bias and a receiver plane bias (taps clamped to the depth range)
 // local lights' visibility from their atlas faces (light_shadows.slang renders them):
 //   local_shadow_map: PCSS with the light's radius (4 blocker gathers, 8 filter gathers), the atlas's min / max
@@ -13,6 +14,7 @@ module tau_shadow;
 import tau_globals;
 import tau_history;
 import tau_lights;
+import tau_noise;
 import tau_regions;
 
 #include "tau/rhi/shader_shared.h"
@@ -65,6 +67,14 @@ public static const float2 POISSON16[16] = {
     float2(0.14383161f, -0.14100790f)
 };
 
+// 8 points spread evenly over the unit disc (a sunflower's), growing outwards
+static const float2 DISC8[8] = {
+    float2(0.25000000f, 0.00000000f), float2(-0.31929009f, 0.29249588f),
+    float2(0.04887247f, -0.55687654f), float2(0.40244448f, 0.52491756f),
+    float2(-0.73853511f, -0.13063646f), float2(0.69960493f, -0.44503139f),
+    float2(-0.23400416f, 0.87048380f), float2(-0.44627131f, -0.85926825f)
+};
+
 // the receiver plane's depth slope in cascade clip space, dz = dot(grad, d_clip.xy): each tap compares against the
 // plane at its own offset (a wide kernel on a sloped receiver otherwise finds the receiver itself)
 float2 receiver_plane_grad(float4x4 m, float3 ng, float max_grad)
@@ -95,6 +105,25 @@ public int dir_light_cascade_at(DirLightMaps m, float3 pos, float3 ng, float bor
     return -1;
 }
 
+// the first cascade (sc) whose drawn rect (inset by border uv) holds pos, -1: none; q: the offset position in its clip
+// space
+public int dir_light_cascade_at(DirLightMaps m, float3 pos, float3 ng, float border, out DirLightCascade sc,
+                                out float4 q)
+{
+    q = 0.0f;
+    sc = {};
+    if (m.cascades() == 0u) { return -1; }
+    for (uint c = 0; c < TAU_DIR_LIGHT_CASCADES; c++)
+    {
+        sc = ((DirLightCascades*)m.cascades()).cascades[c];
+        q = mul(sc.view_proj, float4(pos + ng * sc.info.x, 1.0f));
+        const float2 uv = q.xy * 0.5f + 0.5f;
+        if (any(uv < sc.rect.xy + border) || any(uv > sc.rect.zw - border) || q.z <= 0.0f || q.z >= 1.0f) { continue; }
+        return int(c);
+    }
+    return -1;
+}
+
 // optimized PCF (Castano 2013): 5x5 texels in 9 bilinear taps, each one gather compared and weighted by hand; fixed
 // taps (nothing here leans on a temporal AA)
 public bool dir_light_shadow_pcf(DirLightMaps m, float3 pos, float3 ng, out float vis)
@@ -102,11 +131,11 @@ public bool dir_light_shadow_pcf(DirLightMaps m, float3 pos, float3 ng, out floa
     vis = 1.0f;
     const float res = float(globals.dir_light_shadow_res);
     const float texel_ndc = 2.0f / res;
+    DirLightCascade sc;
     float4 q;
-    const int ci = dir_light_cascade_at(m, pos, ng, 4.0f / res, q);
+    const int ci = dir_light_cascade_at(m, pos, ng, 4.0f / res, sc, q);
     if (ci < 0) { return false; }
     const uint c = uint(ci);
-    const DirLightCascade sc = dir_light_cascade(m, c);
     const float2 uv = q.xy * 0.5f + 0.5f;
     const float z = q.z - 0.5f * sc.info.x / sc.info.y;
     const float2 grad = receiver_plane_grad(sc.view_proj, ng, 5.0f * (0.5f * res * sc.info.x) / sc.info.y) * texel_ndc;
@@ -165,8 +194,28 @@ public bool dir_light_shadow_coarse(DirLightMaps m, float3 pos, float3 ng, out f
     return true;
 }
 
-// the depth range of every atlas texel within reach texels of tc (atlas texels): the 2x2 cells of the finest pyramid
-// level (cell << level texels each) whose cell spans the reach's diameter; false: wider than the coarsest cell
+// one 2x2 gather at the centre, where the samples average over many rays, cells and frames: the GI's secondary shading
+// (the filters' normal offset and depth bias) and the medium (ng 0, a bias of 1). border, bias: texels; false outside
+// every cascade, vis 1
+public bool dir_light_shadow_coarse(DirLightMaps m, float3 pos, float3 ng, float border, float bias, out float vis)
+{
+    vis = 1.0f;
+    DirLightCascade sc;
+    float4 q;
+    const int ci = dir_light_cascade_at(m, pos, ng, border / float(globals.dir_light_shadow_res), sc, q);
+    if (ci < 0) { return false; }
+    const uint c = uint(ci);
+    const float2 uv = q.xy * 0.5f + 0.5f;
+    const float4 d = getTexture(m.atlas())
+                         .GatherRed(getSampler(SAMPLER_LINEAR_CLAMP),
+                                    (uv + float2(float(c & 1u), float(c >> 1u))) * 0.5f);
+    vis = dot(float4(d >= q.z - bias * sc.info.x / sc.info.y), 0.25f);
+    return true;
+}
+
+// the depth range of every atlas texel within reach texels of tc (atlas texels): the 1 or 2 cells an axis it touches in
+// the finest pyramid level (cell << level texels each) whose cell spans the reach's diameter; false: wider than the
+// coarsest cell
 bool shadow_minmax(uint minmax, uint cell, uint levels, float2 tc, float reach, out float lo, out float hi)
 {
     lo = 0.0f;
@@ -182,7 +231,7 @@ bool shadow_minmax(uint minmax, uint cell, uint levels, float2 tc, float reach, 
     mm.GetDimensions(level, size.x, size.y, mips);
     const int2 last = int2(size) - 1;
     const int2 c0 = clamp(int2(floor((tc - reach) / float(cell << level))), 0, last);
-    const int2 c1 = min(c0 + 1, last);
+    const int2 c1 = clamp(int2(floor((tc + reach) / float(cell << level))), 0, last);
     const float2 m00 = mm.Load(int3(c0, int(level))).rg;
     const float2 m10 = mm.Load(int3(c1.x, c0.y, int(level))).rg;
     const float2 m01 = mm.Load(int3(c0.x, c1.y, int(level))).rg;
@@ -192,88 +241,167 @@ bool shadow_minmax(uint minmax, uint cell, uint levels, float2 tc, float reach, 
     return true;
 }
 
-// noise.x rotates the taps per pixel and frame (the filter pass's history averages them); width: the penumbra's full
-// width in metres, 0 where no blocker was found; minmax: the pyramid's sampled id, 0: no early-out; need_width: a
-// fully shadowed lookup still searches its blockers for the width
-public bool dir_light_shadow_pcss(DirLightMaps m, float3 pos, float3 ng, float2 noise, uint minmax, bool need_width,
-                                  out float vis, out float width)
+// a caster whose penumbra has a half width of fewer cascade texels is a ray's
+static const float RAY_TEXELS = 1.0f;
+
+// past every caster (m), a 16-bit float
+static const float DIR_LIGHT_RAY_LENGTH = 6e4f;
+
+// four texels of the atlas around uv: the half width (texels) of the penumbra each one's caster throws at the receiver,
+// whose depth there is zt; 0: nothing in front of it. spread: half a penumbra's texels per unit of depth
+float4 dir_light_blockers(Texture2D atlas, SamplerState smp, float2 uv, float zt, float spread)
+{ return max(min(zt, 1.0f) - atlas.GatherRed(smp, uv), 0.0f) * spread; }
+
+float count(bool4 b) { return dot(float4(b), 1.0f); }
+
+// penumbrae from the casters' distance. One mean distance for all of them is wrong where a near caster meets a far one
+// (its sharp edge gets the far one's width, light runs around the corner), so they are told apart by the width of their
+// own penumbra: up to RAY_TEXELS a ray's, the others filtered, in two groups where their widths differ. The taps rotate
+// per pixel (px) and frame, the filter pass's history averages them; minmax: the pyramid's sampled id. ray: the length
+// (m) of the ray vis still lacks, 0: none; true: fully lit or fully shadowed, exact
+public bool dir_light_shadow_pcss(DirLightMaps m, float3 pos, float3 ng, uint2 px, uint minmax, out float vis,
+                                  out float ray)
 {
     vis = 1.0f;
-    width = 0.0f;
+    ray = 0.0f;
     const float res = float(globals.dir_light_shadow_res);
-    const float cos_radius = globals.dir_light_cos;
-    const float tan_radius = sqrt(max(1.0f - cos_radius * cos_radius, 0.0f)) / max(cos_radius, 1e-4f);
+    const float tan_radius = globals.dir_light_tan;
     const float texel_uv = 0.5f / res;
     const float texel_ndc = 2.0f / res;
+    DirLightCascade sc;
     float4 q;
-    const int ci = dir_light_cascade_at(m, pos, ng, TAU_DIR_LIGHT_SHADOW_REACH / res, q);
-    if (ci < 0) { return false; }
+    const int ci = dir_light_cascade_at(m, pos, ng, TAU_DIR_LIGHT_SHADOW_REACH / res, sc, q);
+    if (ci < 0)
+    {
+        ray = DIR_LIGHT_RAY_LENGTH;
+        return false;
+    }
     const uint c = uint(ci);
-    const DirLightCascade sc = dir_light_cascade(m, c);
-    const float a = noise.x * (2.0f * PI);
-    const float2x2 rot = float2x2(cos(a), -sin(a), sin(a), cos(a));
-    Texture2D atlas = getTexture(m.atlas());
-    SamplerState smp = getSampler(SAMPLER_LINEAR_CLAMP);
     const float2 base = (q.xy * 0.5f + 0.5f + float2(float(c & 1u), float(c >> 1u))) * 0.5f;
     const float z = q.z - 0.5f * sc.info.x / sc.info.y;
     // world slope capped at 5 (~79 degrees): clip z spans info.y metres, clip xy res x texel / 2 per unit
     const float2 grad = receiver_plane_grad(sc.view_proj, ng, 5.0f * (0.5f * res * sc.info.x) / sc.info.y) * texel_ndc;
-    // the blocker search over the largest penumbra considered (casters up to TAU_DIR_LIGHT_SHADOW_MAX_BLOCKER above)
-    const float search =
-        clamp(tan_radius * TAU_DIR_LIGHT_SHADOW_MAX_BLOCKER / sc.info.x, 1.5f, TAU_DIR_LIGHT_SHADOW_MAX_RADIUS);
+    // half a penumbra's texels per unit of depth between a caster and here; not 0 for a light without a size: a width
+    // of 0 means no caster
+    const float spread = max(tan_radius, 1e-5f) * sc.info.y / sc.info.x;
 
-    // every texel in reach in front of the receiver (each tap's plane depth included): no blocker; every texel up to
-    // the widest filter behind it: every tap blocked
-    bool shadowed = false;
-    if (minmax != TAU_BINDLESS_NONE)
+    const float2 tc = base * (2.0f * res);
+    const float g = abs(grad.x) + abs(grad.y);
+    float lo, hi;
+    shadow_minmax(minmax, TAU_DIR_LIGHT_MINMAX_CELL, TAU_DIR_LIGHT_MINMAX_LEVELS, tc, TAU_DIR_LIGHT_SHADOW_REACH, lo,
+                  hi);
+    // every texel in reach in front of the receiver (each tap's plane depth included): no blocker; every one behind
+    // it: every tap blocked
+    if (lo >= z + g * TAU_DIR_LIGHT_SHADOW_REACH) { return true; }
+    if (hi < z - g * TAU_DIR_LIGHT_SHADOW_REACH)
     {
-        const float2 tc = base * (2.0f * res);
-        const float g = abs(grad.x) + abs(grad.y);
-        // a disc of POISSON16 x r gathers r x the longest tap + a gather's 1.5 texels around its centre
-        const float reach_s = search * TAU_POISSON16_REACH + 1.5f;
-        float lo, hi;
-        if (shadow_minmax(minmax, TAU_DIR_LIGHT_MINMAX_CELL, TAU_DIR_LIGHT_MINMAX_LEVELS, tc, reach_s, lo, hi) &&
-            lo >= z + g * reach_s)
-        {
-            return true;
-        }
-        if (shadow_minmax(minmax, TAU_DIR_LIGHT_MINMAX_CELL, TAU_DIR_LIGHT_MINMAX_LEVELS, tc, TAU_DIR_LIGHT_SHADOW_REACH,
-                          lo, hi) &&
-            hi < z - g * TAU_DIR_LIGHT_SHADOW_REACH)
+        vis = 0.0f;
+        return true;
+    }
+    // the highest caster around bounds the penumbra: the search needs no more; + a gather's 1.5 texels
+    float search = clamp((z - lo) * spread, 1.5f, TAU_DIR_LIGHT_SHADOW_MAX_RADIUS);
+    const float reach = search + 1.5f;
+    if (reach < 0.5f * TAU_DIR_LIGHT_SHADOW_REACH)
+    {
+        shadow_minmax(minmax, TAU_DIR_LIGHT_MINMAX_CELL, TAU_DIR_LIGHT_MINMAX_LEVELS, tc, reach, lo, hi);
+        if (lo >= z + g * reach) { return true; }
+        if (hi < z - g * reach)
         {
             vis = 0.0f;
-            if (!need_width) { return true; }
-            shadowed = true;
+            return true;
         }
+        search = clamp((z - lo) * spread, 1.5f, search);
+    }
+    // the highest caster's depth around; 0: casters in front of the cascade are clamped to it
+    const float top = lo;
+
+    const float a = screen_noise(px, NOISE_SHADOW).x * (2.0f * PI);
+    const float2x2 rot = float2x2(cos(a), -sin(a), sin(a), cos(a));
+    Texture2D atlas = getTexture(m.atlas());
+    SamplerState smp = getSampler(SAMPLER_LINEAR_CLAMP);
+    // the casters a ray does not decide, in two groups: far (x) are those nearly as high as the highest around, mid (y)
+    // the rest; the mean width of each over the pixel's own texels and every other point of the disc
+    const float split = max(search * (1.0f / 1.5f), RAY_TEXELS);
+    float2 sum = 0.0f;
+    float2 n = 0.0f;
+    bool near_here = false;
+    bool near_seen = false;
+    bool covered = false;
+    bool all_blocked = true;
+    for (uint i = 0; i < 5u; i++)
+    {
+        const float2 o = i == 0u ? float2(0.0f) : mul(rot, DISC8[i * 2u - 1u]) * search;
+        const float4 w = dir_light_blockers(atlas, smp, base + o * texel_uv, z + dot(grad, o), spread);
+        all_blocked = all_blocked && all(w > 0.0f);
+        near_seen = near_seen || any(w > 0.0f && w <= RAY_TEXELS);
+        // beside the pixel's own texels too, as far as such a caster's penumbra and the gather reach
+        if (i == 0u || search <= RAY_TEXELS + 1.5f) { near_here = near_seen; }
+        if (i == 0u) { covered = any(w > RAY_TEXELS); }
+        // further aside than its own penumbra reaches (+ the gather): the caster is not in front of the light
+        const float4 far = float4(w > split && w + 1.5f >= length(o));
+        const float4 mid = float4(w > RAY_TEXELS && w <= split && w + 1.5f >= length(o));
+        sum += float2(dot(w, far), dot(w, mid));
+        n += float2(dot(far, 1.0f), dot(mid, 1.0f));
+    }
+    if (n.x + n.y == 0.0f)
+    {
+        if (!near_here) { return false; }
+        // all of it blocked: inside a shadow, not at its edge
+        if (all_blocked)
+        {
+            vis = 0.0f;
+            return false;
+        }
+        ray = top > 0.0f ? max(z - top, 0.0f) * sc.info.y * 1.05f + 4.0f * sc.info.x + 0.1f : DIR_LIGHT_RAY_LENGTH;
+        return false;
     }
 
-    // 8 of the 16 taps (every other one, so the disc stays covered): the search only needs the mean blocker depth
-    float bsum = 0.0f;
-    float bcnt = 0.0f;
-    for (uint i = 0; i < 16; i += 2)
+    // each group filtered at its mean width
+    const bool has_far = n.x > 0.0f;
+    float far_blocked = 0.0f;
+    float mid_around = 0.0f;
+    if (has_far)
     {
-        const float2 o = mul(rot, POISSON16[i]) * search;
-        const float zt = min(z + dot(grad, o), 1.0f);
-        const float4 d = atlas.GatherRed(smp, base + o * texel_uv);
-        const float4 b = float4(d < zt);
-        bsum += dot(zt - d, b);
-        bcnt += b.x + b.y + b.z + b.w;
+        const float radius = clamp(sum.x / n.x, 1.0f, TAU_DIR_LIGHT_SHADOW_MAX_RADIUS);
+        for (uint i = 0; i < 8u; i++)
+        {
+            const float2 o = mul(rot, DISC8[i]) * radius;
+            const float4 w = dir_light_blockers(atlas, smp, base + o * texel_uv, z + dot(grad, o), spread);
+            near_seen = near_seen || any(w > 0.0f && w <= RAY_TEXELS);
+            far_blocked += count(w > split);
+            const float4 mid = float4(w > RAY_TEXELS && w <= split);
+            sum.y += dot(w, mid);
+            mid_around += dot(mid, 1.0f);
+        }
+        n.y += mid_around;
     }
-    if (bcnt == 0.0f) { return true; }
-    // the penumbra's half width = the distance to the mean blocker x tan(the directional light's angular radius)
-    const float d_blk = bsum / bcnt * sc.info.y;
-    const float radius = clamp(tan_radius * d_blk / sc.info.x, 1.0f, TAU_DIR_LIGHT_SHADOW_MAX_RADIUS);
-    width = 2.0f * radius * sc.info.x;
-    if (shadowed) { return true; }
-    float lit = 0.0f;
-    for (uint i = 0; i < 16; i++)
+    vis = 1.0f - far_blocked / 32.0f;
+    if (n.y > 0.0f && vis > 0.0f)
     {
-        const float2 o = mul(rot, POISSON16[i]) * radius;
-        const float4 d = atlas.GatherRed(smp, base + o * texel_uv);
-        lit += dot(float4(d >= min(z + dot(grad, o), 1.0f)), 0.25f);
+        // where the far group covers the map nothing is known of the lower one: its share of the texels that show it,
+        // and where hardly any do, of the wider disc's
+        const float radius = clamp(sum.y / n.y, 1.0f, TAU_DIR_LIGHT_SHADOW_MAX_RADIUS);
+        float mid_blocked = 0.0f;
+        float known = 0.0f;
+        for (uint i = 0; i < 8u; i++)
+        {
+            const float2 o = mul(rot, DISC8[i]) * radius;
+            const float4 w = dir_light_blockers(atlas, smp, base + o * texel_uv, z + dot(grad, o), spread);
+            near_seen = near_seen || any(w > 0.0f && w <= RAY_TEXELS);
+            const bool4 shows = !has_far || w <= split;
+            known += count(shows);
+            mid_blocked += count(shows && w > RAY_TEXELS);
+        }
+        const float little = has_far ? 1.0f / 16.0f : 0.0f;
+        // all of it blocked: the division may round past 1, and below 0 means no light reaches the surface
+        vis *= max(1.0f - (mid_blocked + mid_around * little) / (known + (32.0f - far_blocked) * little), 0.0f);
     }
-    vis = lit / 16.0f;
-    return true;
+    // near casters here, or maybe hidden under the others: a ray as far as they reach, + a texel for the normal offset
+    if (vis > 0.0f && (near_here || (covered && near_seen)))
+    {
+        ray = RAY_TEXELS * sc.info.x / max(tan_radius, 1e-6f) + sc.info.x;
+    }
+    return false;
 }
 
 // a light's faces: the cube faces of a point / tube / rect light (+x, -x, +y, -y, +z, -z), one face along a spot's
@@ -315,7 +443,12 @@ public uint light_face_towards(Light light, float3 d0)
     return face;
 }
 
-// a world point's clip position in a face (tile-local)
+// a face's near plane, receivers nearer are lit untested. 16 bits of 1 / z: a step at the range is 1 / 4 of the
+// filter's bias (a texel) up to a range of 32 m, grows to the whole of it at 128 m
+public float light_shadow_near(float range)
+{ return clamp(range * (1.0f / 128.0f), TAU_LIGHT_SHADOW_NEAR, max(0.25f, range * (1.0f / 512.0f))); }
+
+// a world point's clip position in a face (tile-local); a caster nearer than the near plane lands on it (depth clamp)
 public float4 light_face_clip(Light light, uint face, float3 world)
 {
     float3 fwd, right, up;
@@ -323,21 +456,21 @@ public float4 light_face_clip(Light light, uint face, float3 world)
     const float s = light_face_scale(light);
     const float3 d = world - light.position;
     const float z = dot(d, fwd);
-    const float n = TAU_LIGHT_SHADOW_NEAR;
+    const float n = light_shadow_near(light.range);
     const float r = light.range;
     return float4(dot(d, right) / s, dot(d, up) / s, r * (z - n) / (r - n), z);
 }
 
 public float light_linear_depth(float d, float range)
 {
-    const float n = TAU_LIGHT_SHADOW_NEAR;
+    const float n = light_shadow_near(range);
     return n * range / max(range - d * (range - n), 1e-6f);
 }
 
 // its inverse: stored depth is monotonic in z, so a filter compares the raw texels against this once
 float light_stored_depth(float z, float range)
 {
-    const float n = TAU_LIGHT_SHADOW_NEAR;
+    const float n = light_shadow_near(range);
     return (range - n * range / max(z, 1e-6f)) / (range - n);
 }
 
@@ -353,10 +486,11 @@ public bool local_shadow_map(Light light, float3 pos, float3 ng, out float vis)
     const float s = light_face_scale(light);
     const float t = float(globals.light_shadow_tile);
     const float z0 = dot(d0, fwd);
-    if (z0 <= TAU_LIGHT_SHADOW_NEAR) { return true; }
+    const float n_s = light_shadow_near(light.range);
+    if (z0 <= n_s) { return true; }
     // a texel's world size at the receiver
     const float texel_w = 2.0f * s * z0 / t;
-    const float3 d = d0 + ng * (1.5f * texel_w);
+    const float3 d = d0 + ng * texel_w;
     const float z = dot(d, fwd);
     const float2 c = float2(dot(d, right), dot(d, up)) / (z * s);
     // outside a spot's cone (its light is ~0 there anyway)
@@ -366,14 +500,13 @@ public bool local_shadow_map(Light light, float3 pos, float3 ng, out float vis)
     const float tx = float(tiles_x);
     const float2 base = (float2(float(tile % tiles_x), float(tile / tiles_x)) + c * 0.5f + 0.5f) / tx;
     const float texel_uv = 1.0f / (t * tx);
-    const float z_r = z - 0.5f * texel_w;
+    const float z_r = z - texel_w;
     // the receiver plane's stored depth per tap: across a flat receiver 1 / z is linear in the face's coordinates and
     // the stored depth linear in 1 / z, so at a tap offset o (texels) it is d_r + dot(grad, o); slope capped at ~78
     // degrees like the directional light's
     const float3 ng_f = float3(dot(ng, right), dot(ng, up), dot(ng, fwd));
     const float k_p = dot(ng, d);
     const float k_c = (k_p < 0.0f ? -1.0f : 1.0f) * max(abs(k_p), 0.2f * length(d));
-    const float n_s = TAU_LIGHT_SHADOW_NEAR;
     const float2 grad = (-n_s * light.range / (light.range - n_s)) * (ng_f.xy * s / k_c) * (2.0f / t);
     Texture2D atlas = getTexture(globals.light_shadow_atlas);
     SamplerState smp = getSampler(SAMPLER_LINEAR_CLAMP);
@@ -450,6 +583,34 @@ public bool local_shadow_coarse(Light light, float3 pos, float3 ng, out float vi
     float lit = 0.0f;
     for (uint k = 0; k < 4; ++k) { lit += light_linear_depth(dd[k], light.range) >= z_r ? 0.25f : 0.0f; }
     vis = lit;
+    return true;
+}
+
+// one 2x2 gather (see dir_light_shadow_coarse). SURFACE: 1.5 texels along the normal and half a texel of bias, else a
+// point in the medium, a texel; false when the light has no faces, vis 1
+public bool local_shadow_coarse<let SURFACE : bool>(Light light, float3 pos, float3 ng, out float vis)
+{
+    vis = 1.0f;
+    if (light.shadow_tile == TAU_LIGHT_SHADOW_NONE || globals.light_shadow_atlas == TAU_BINDLESS_NONE) { return false; }
+    const float3 d0 = pos - light.position;
+    const uint face = light_face_towards(light, d0);
+    float3 fwd, right, up;
+    light_face_basis(light, face, fwd, right, up);
+    const float s = light_face_scale(light);
+    const float t = float(globals.light_shadow_tile);
+    const float z0 = dot(d0, fwd);
+    if (z0 <= light_shadow_near(light.range)) { return true; }
+    const float texel_w = 2.0f * s * z0 / t;
+    const float3 d = SURFACE ? d0 + ng * (1.5f * texel_w) : d0;
+    const float z = SURFACE ? dot(d, fwd) : z0;
+    const float2 c = float2(dot(d, right), dot(d, up)) / (z * s);
+    if (any(abs(c) > 1.0f)) { return true; }
+    const uint tiles_x = globals.light_shadow_tiles_x;
+    const uint tile = light.shadow_tile + face;
+    const float2 base =
+        (float2(float(tile % tiles_x), float(tile / tiles_x)) + c * 0.5f + 0.5f) / float(tiles_x);
+    const float4 dd = getTexture(globals.light_shadow_atlas).GatherRed(getSampler(SAMPLER_LINEAR_CLAMP), base);
+    vis = dot(float4(dd >= light_stored_depth(z - (SURFACE ? 0.5f : 1.0f) * texel_w, light.range)), 0.25f);
     return true;
 }
 

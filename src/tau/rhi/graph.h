@@ -393,6 +393,8 @@ namespace tau::renderer::graph
     TAU_ENGINE_API u32 storage_id(const graph_t& g, image_h h, u32 mip);
     TAU_ENGINE_API VkBuffer buffer(const graph_t& g, buffer_h h);
     TAU_ENGINE_API VkDeviceAddress address(const graph_t& g, buffer_h h);
+    // the first `lists` lists of a buffer empty (tau_lists.slang), in a pass of its own (TRANSFER_DST)
+    TAU_ENGINE_API void clear_lists(const record_ctx_t& ctx, buffer_h h, u32 lists);
     // after compile: imported, or a needed pass uses it, so it exists this frame. The id or address of one that does
     // not is invalid (Debug builds log a lookup once): a publisher checks before handing it to shaders
     TAU_ENGINE_API bool realized(const graph_t& g, image_h h);
