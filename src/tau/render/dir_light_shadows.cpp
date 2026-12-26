@@ -594,14 +594,12 @@ namespace tau::renderer::dir_light_shadows
         globals.dir_light_cascades = 0;
         globals.dir_light_atlas = 0;
         globals.dir_light_shadow_res = 0;
-        globals.dir_light_contact_len = 0.0f;
         globals.dir_light_flags &= ~(TAU_DIR_LIGHT_MAPS | TAU_DIR_LIGHT_REGION_MAPS);
         globals.region_dir_lights = 0;
         if (!t.dir_light.atlas.valid()) { return; }
         globals.dir_light_cascades = graph::address(g, t.dir_light.cascades);
         globals.dir_light_atlas = graph::sampled_id(g, t.dir_light.atlas);
         globals.dir_light_shadow_res = graph::extent(g, t.dir_light.atlas).width / 2;
-        globals.dir_light_contact_len = t.settings->graphics.shadows.contact_length;
         globals.dir_light_flags |= TAU_DIR_LIGHT_MAPS;
         if (t.dir_light.region_count > 0)
         {

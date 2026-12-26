@@ -15,12 +15,13 @@ import tau_world_grid;
 #include "tau/rhi/shader_shared.h"
 
 // the ground-truth path tracer for the raster passes: primary rays traced too, every class through its
-// surface() (decals applied, mip 0, normal maps), physical lights (each traced, every opaque surface blocks), the sky
-// on a miss and nowhere else, no clamp. Full mode: one sample of a mixture of GGX visible normals and the cosine lobe;
-// direct: full's first event only; the others Lambert only. The fog by delta tracking (a real collision scatters by
-// the phase and counts as a bounce), every shadow ray through it by ratio tracking. Thin glass stochastically:
-// uncovered or transmitted the ray goes straight on (free of the bounce limit), else the opaque response; shadow rays
-// through it by its transmittance (TAU_PT_GLASS_SHADOWS). One sample per pixel and dispatch, summed until the cap.
+// surface() (decals applied, mip 0, normal maps), physical lights (each traced, every opaque surface blocks; one
+// without shadows passes), the sky on a miss and nowhere else, no clamp. Full mode: one sample of a mixture of GGX
+// visible normals and the cosine lobe; direct: full's first event only; the others Lambert only. The fog by delta
+// tracking (a real collision scatters by the phase and counts as a bounce), every shadow ray through it by ratio
+// tracking. Thin glass stochastically: uncovered or transmitted the ray goes straight on (free of the bounce limit),
+// else the opaque response; shadow rays through it by its transmittance (TAU_PT_GLASS_SHADOWS). One sample per pixel
+// and dispatch, summed until the cap.
 //   cs_path_trace: scenes without fog or glass, cs_path_trace_media: with them, cs_path_trace_glass_shadows: shadow
 //   rays through the glass too (a kernel of its own: a glass layer's material in the light loop costs registers
 //   everywhere)
@@ -87,13 +88,16 @@ float3 transparent_shadow_transmittance(float3 o, float3 d, float tmax, bool dif
 }
 
 // what arrives at o from along d within tmax: 0 behind an opaque surface, else through the glass in between
-// (KERNEL_GLASS_SHADOWS) and the fog
-float3 pt_shadow<let MEDIA : int>(PathTraceParams p, FogData* fog, float3 o, float3 d, float tmax, bool diffuse_only,
-                                  inout uint rng)
+// (KERNEL_GLASS_SHADOWS) and the fog; blocked false (a light without shadows): the fog alone
+float3 pt_shadow<let MEDIA : int>(PathTraceParams p, FogData* fog, float3 o, float3 d, float tmax, bool blocked,
+                                  bool diffuse_only, inout uint rng)
 {
-    if (!trace_visible(o, d, tmax, TAU_RAY_MASK_OPAQUE)) { return 0.0f; }
+    if (blocked && !trace_visible(o, d, tmax, TAU_RAY_MASK_OPAQUE)) { return 0.0f; }
     float3 T = 1.0f;
-    if ((MEDIA & KERNEL_GLASS_SHADOWS) != 0) { T = transparent_shadow_transmittance(o, d, tmax, diffuse_only); }
+    if ((MEDIA & KERNEL_GLASS_SHADOWS) != 0 && blocked)
+    {
+        T = transparent_shadow_transmittance(o, d, tmax, diffuse_only);
+    }
     if (MEDIA != 0 && fog != nullptr && any(T > 0.0f)) { T *= fog_transmittance(fog, o, d, tmax, rng); }
     return T;
 }
@@ -143,6 +147,7 @@ float3 vertex_light<let MEDIA : int>(PathTraceParams p, FogData* fog, Vertex x, 
         float3 l;
         float dist;
         float3 c;
+        bool blocked = true;
         if (k == 0u)
         {
             if (!dir_light) { continue; }
@@ -174,10 +179,11 @@ float3 vertex_light<let MEDIA : int>(PathTraceParams p, FogData* fog, Vertex x, 
                 c = w * scatter(x, l);
             }
             dist = max(dist - 0.01f, 0.0f);
+            blocked = (light.flags & TAU_LIGHT_NO_SHADOW) == 0u;
             if (medium) { c *= shapes[id].volumetric; }
         }
         if (all(c <= 0.0f)) { continue; }
-        sum += c * pt_shadow<MEDIA>(p, fog, origin, l, dist, diffuse_only, rng);
+        sum += c * pt_shadow<MEDIA>(p, fog, origin, l, dist, blocked, diffuse_only, rng);
     }
     return sum;
 }

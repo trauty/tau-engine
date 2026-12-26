@@ -13,6 +13,7 @@
 #include "tau/rhi/shader_shared.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <span>
 #include <utility>
@@ -183,6 +184,8 @@ namespace tau::renderer::light_shadows
             // shadowed lights with an untested share (Light.shadow_fade < 1) as published: anywhere, around the view
             u32 untested = 0;
             u32 untested_view = 0;
+            // lights that cast, published without the atlas
+            u32 unmapped = 0;
 
             stats_t stats;
         };
@@ -460,12 +463,9 @@ namespace tau::renderer::light_shadows
             state_t& st = g_state;
             const auto light = [&](u32 slot) -> const gpu::Light& { return *lights.row<gpu::Light>(0, slot); };
 
-            // the view's side and near planes (reverse z): a light's sphere must touch them, or a region's far side
-            // through its surface (its camera the view's carried across)
-            const mat4& m = view.view_proj;
-            const auto row = [&](i32 r) { return vec4{m[0][r], m[1][r], m[2][r], m[3][r]}; };
-            vec4 planes[5] = {row(3) + row(0), row(3) - row(0), row(3) + row(1), row(3) - row(1), row(3) - row(2)};
-            for (vec4& p : planes) { p = p * (1.0f / std::max(length(p.xyz()), 1e-12f)); }
+            // a light's sphere must touch the view's frustum, or a region's far side through its surface (its camera
+            // the view's carried across)
+            const std::array<vec4, 5> planes = open_frustum_planes(view.view_proj);
             const std::span<const regions::region_t> far_sides = regions::list();
 
             st.order.clear();
@@ -476,19 +476,15 @@ namespace tau::renderer::light_shadows
                 ls.candidate = false;
                 const gpu::Light& l = light(slot);
                 if (l.range <= 0.0f || (l.flags & TAU_LIGHT_NO_SHADOW) != 0u) { continue; }
-                const auto touches = [&](std::span<const vec4> ps)
-                {
-                    for (const vec4& p : ps)
-                    {
-                        if (dot(p.xyz(), l.position) + p.w < -l.range) { return false; }
-                    }
-                    return true;
-                };
                 // the nearest camera whose view the sphere touches
-                f32 dist = touches(planes) ? length(l.position - view.position) : INFINITY;
+                f32 dist =
+                    sphere_in_planes(planes, l.position, l.range) ? length(l.position - view.position) : INFINITY;
                 for (const regions::region_t& r : far_sides)
                 {
-                    if (touches(r.planes)) { dist = std::min(dist, length(l.position - r.view.position)); }
+                    if (sphere_in_planes(r.planes, l.position, l.range))
+                    {
+                        dist = std::min(dist, length(l.position - r.view.position));
+                    }
                 }
                 if (dist == INFINITY) { continue; }
                 // brightness x (range / distance to the camera)^2: the lights whose sphere holds a camera light what
@@ -654,6 +650,7 @@ namespace tau::renderer::light_shadows
             state_t& st = g_state;
             st.untested = 0;
             st.untested_view = 0;
+            st.unmapped = 0;
             const rows_t lights = table::lock(s.lights);
             for (u32 slot = 0; slot < lights.slots(); slot++)
             {
@@ -676,6 +673,10 @@ namespace tau::renderer::light_shadows
                         st.untested++;
                         if (ls.candidate) { st.untested_view++; }
                     }
+                }
+                else
+                {
+                    st.unmapped++;
                 }
                 if (l->shadow_tile == tile && l->shadow_fade == fade) { continue; }
                 l->shadow_tile = tile;
@@ -1246,10 +1247,21 @@ namespace tau::renderer::light_shadows
 
     bool untested() { return g_state.untested > 0; }
 
-    bool untested_in_view(const frame::world_targets_t& w, u32 view_hash)
+    bool untested_around(const frame::world_targets_t& w, u32 view_hash)
     {
-        if ((w.lights.flags & TAU_LIGHT_REFS_UNTESTED) == 0u) { return false; }
-        return !w.main || view_hash != w.main_view || g_state.untested_view > 0;
+        if (!w.main) { return true; }
+        return view_hash != w.main_view ? untested() : g_state.untested_view > 0;
+    }
+
+    bool untested_in_view(const frame::world_targets_t& w, u32 view_hash)
+    { return (w.lights.flags & TAU_LIGHT_REFS_UNTESTED) != 0u && untested_around(w, view_hash); }
+
+    bool rays_in_view(const frame::world_targets_t& w, u32 view_hash)
+    {
+        if (w.lights.count == 0) { return false; }
+        // another world's lights: all without faces
+        if (!w.main || g_state.unmapped > 0) { return true; }
+        return untested_in_view(w, view_hash);
     }
 
     void write_stats(u32, stats::sink_t& out)

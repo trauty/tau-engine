@@ -114,62 +114,6 @@ public float ltc_quad(float3 l0, float3 l1, float3 l2, float3 l3)
     return abs(sum);
 }
 
-// BRDF x cos integrated over the light (roughness < 0: Lambert only), times its radiance and range
-// window; ng: a light entirely below the geometric surface gives nothing
-public float3 area_light_shade(Light light, LightShape shape, float3 pos, float3 ng, float3 n, float3 v, float3 albedo,
-                               float roughness, float metallic)
-{
-    const float3 to = light.position - pos;
-    const float d2 = dot(to, to);
-    if (d2 >= light.range * light.range) { return 0.0; }
-    float3 a, b, nq;
-    float area;
-    if (!area_light_quad(light, shape, pos, a, b, nq, area)) { return 0.0; }
-    const float3 q0 = to - a - b, q1 = to + a - b, q2 = to + a + b, q3 = to - a + b;
-    if (max(max(dot(ng, q0), dot(ng, q1)), max(dot(ng, q2), dot(ng, q3))) <= 0.0) { return 0.0; }
-    const float3 radiance = light.color * (range_window(d2, light.range) / max(area, 1e-8));
-
-    // the frame (t1, t2, n) with v in the t1-n plane, as the fit's
-    const float nv = dot(n, v);
-    float3 t1 = v - n * nv;
-    const float lt = length(t1);
-    float3 tb;
-    if (lt > 1e-4) { t1 /= lt; }
-    else
-    {
-        make_basis(n, t1, tb);
-    }
-    const float3 t2 = cross(n, t1);
-    const float3 p0 = float3(dot(q0, t1), dot(q0, t2), dot(q0, n));
-    const float3 p1 = float3(dot(q1, t1), dot(q1, t2), dot(q1, n));
-    const float3 p2 = float3(dot(q2, t1), dot(q2, t2), dot(q2, n));
-    const float3 p3 = float3(dot(q3, t1), dot(q3, t2), dot(q3, n));
-    const float diff = ltc_quad(p0, p1, p2, p3);
-    if (roughness < 0.0) { return albedo * diff * radiance; }
-
-    const float2 uv = ltc_uv(roughness, nv);
-    const Texture2D lut = getTexture(globals.ltc_lut);
-    const SamplerState clamp = getSampler(SAMPLER_LINEAR_CLAMP);
-    const float4 m = lut.SampleLevel(clamp, uv, 0.0);
-    const float2 amp = lut.SampleLevel(clamp, uv + float2(0.5, 0.0), 0.0).xy;
-    const float3x3 minv = float3x3(m.x, 0.0, m.y, 0.0, 1.0, 0.0, m.z, 0.0, m.w);
-    float spec = ltc_quad(mul(minv, p0), mul(minv, p1), mul(minv, p2), mul(minv, p3));
-
-    const float3 f0 = specular_f0(albedo, metallic);
-    // the diffuse term's (1 - F) at the half vector towards the centre, as a point light's
-    const float3 l = to * rsqrt(max(d2, 1e-12));
-    const float vh = saturate(dot(v, normalize(v + l)));
-    const float3 f = fresnel_schlick(f0, vh);
-    // an emissive decal's light: no highlight where traced reflections show its glow (a sharp rectangle in a glossy
-    // floor); rougher surfaces keep it, the only highlight they get
-    if ((light.flags & TAU_LIGHT_DIFFUSE_ONLY) != 0u && globals.refl_rough_max > 0.0)
-    {
-        spec *= 1.0 -
-                saturate((globals.refl_rough_max - roughness) / max(globals.refl_fade * globals.refl_rough_max, 1e-4));
-    }
-    return radiance * (albedo * (1.0 - metallic) * (1.0 - f) * diff + specular_albedo(f0, amp) * spec);
-}
-
 // BRDF x cos integrated over the light (lambert_brdf: Lambert only), times its radiance and range
 // window; ng: a light entirely below the geometric surface gives nothing
 public float3 area_light_shade(Light light, LightShape shape, float3 pos, float3 ng, float3 n, float3 v,

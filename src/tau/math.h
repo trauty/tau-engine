@@ -544,4 +544,21 @@ namespace tau
             out[i] = len > 0.0f ? out[i] * (1.0f / len) : vec4{};
         }
     }
+
+    // without the far one: left, right, bottom, top, near
+    inline std::array<vec4, 5> open_frustum_planes(const mat4& view_proj)
+    {
+        vec4 p[6];
+        frustum_planes(view_proj, p);
+        return {p[0], p[1], p[2], p[3], p[5]};
+    }
+
+    inline bool sphere_in_planes(std::span<const vec4> planes, const vec3& c, f32 r)
+    {
+        for (const vec4& p : planes)
+        {
+            if (dot(p.xyz(), c) + p.w < -r) { return false; }
+        }
+        return true;
+    }
 } // namespace tau

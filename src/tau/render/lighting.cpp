@@ -31,8 +31,7 @@ namespace tau::renderer::lighting
     {
         constexpr const char* DIRECT_PATH = "engine://assets/shaders/direct_light.slang";
 
-        static_assert(TAU_LIGHT_GRID_MAX_PER_CELL <= TAU_DIRECT_RAYS_DIR_LIGHT_BIT,
-                      "a light cell's lights need a ray mask bit each below the directional light's");
+        static_assert(TAU_LIGHT_GRID_MAX_PER_CELL <= 64, "a light cell's lights need a ray mask bit each");
 
         // the switches: area lights (1), the medium (2), dense volumes in the scene (4), untested lights around the
         // view (8), the view's regions (16, regions.h)
@@ -44,51 +43,73 @@ namespace tau::renderer::lighting
         pipelines::family_h g_direct;
         // a shaded class's pixels through its shade()
         pipelines::family_h g_shade;
-        // compat: DirectLight's shadow rays ahead of it: the light slots that may take them, the pixels that may, their
-        // rays
-        pipelines::pipeline_h g_rays_lights;
-        pipelines::family_h g_rays_classify;
+        // the local lights' shadow rays ahead of DirectLight, in the tiles light_grid::build_tiles lists
         pipelines::family_h g_rays;
+        // the directional light's outside its cascades, after it
+        pipelines::family_h g_dir_rays;
 
         static_image::image_t g_ltc;
+
+        enum class stage_e : u8
+        {
+            LIGHT,
+            // the local lights' rays ahead of it
+            RAYS,
+            // the directional light's after it
+            DIR_RAYS,
+        };
 
         struct direct_pass_t
         {
             frame::view_targets_t::gbuffer_t gbuffer;
             frame::world_targets_t::lights_t lights;
             frame::view_targets_t::vis_tiles_t tiles;
-            graph::image_h vis;
-            graph::buffer_h clusters;
             graph::image_h dir_light_vis;
             graph::image_h depth;
             graph::image_h out;
-            // the ray shadows' drawn level
+            // the ray shadows' drawn level, DirectShade's visibility buffer
             visbuffer::drawn_lod_t lod;
             // the screen GI as the ambient's light (the raw gather under its view), invalid: the probes
             frame::view_targets_t::gi_screen_t gather;
             // invalid: none
             graph::image_h refl;
-            // compat: the shadow rays' mask a pixel (8 B), the light slots' words, the traced pixels' list
-            // (direct_light.slang ray_light_words, ray_list); invalid: DirectLight traces its own
             // the ray passes' (gpu::DirectLightParams), invalid: no pixel can need one
             graph::buffer_h ray_tiles;
             graph::buffer_h ray_mask;
             graph::buffer_h dir_rays;
+            // light_grid::build_tiles
+            graph::buffer_h light_tiles;
             u32 view_hash = 0;
             // the switches: some slot holds an area light, some light reaches into the medium, dense volumes
             u32 switches = 0;
             // DirectLight: the shaded classes' pixels are DirectShade's; DirectShade: this pass
             bool shade = false;
-            // compat: 1 DirectRaysLights, 2 DirectRaysClassify, 3 DirectRays (ray_mask's writers)
-            u8 stage = 0;
+            stage_e stage = stage_e::LIGHT;
         };
 
-        void fill_common(const graph::graph_t& g, const direct_pass_t& d, gpu::DirectLightParams& p)
+        // what every stage reads
+        gpu::DirectLightParams params_of(const graph::graph_t& g, const direct_pass_t& d)
         {
-            p.vis = visbuffer::drawn_lod_vis(g, d.lod);
-            p.clusters = visbuffer::drawn_lod_clusters(g, d.lod);
-            p.refl = graph::storage_id(g, d.refl);
-            p.ambient = gi_screen::ambient_refs(g, d.gather);
+            return {
+                .albedo = graph::sampled_id(g, d.gbuffer.albedo),
+                .normal = graph::storage_id(g, d.gbuffer.normal),
+                .material = graph::storage_id(g, d.gbuffer.material),
+                .emissive = graph::storage_id(g, d.gbuffer.emissive),
+                .depth = graph::sampled_id(g, d.depth),
+                .out_hdr = graph::storage_id(g, d.out),
+                .dir_light_vis = graph::storage_id(g, d.dir_light_vis),
+                .skip_shaded = d.shade ? 1u : 0u,
+                .lights = light_grid::refs(g, d.lights),
+                .clusters = visbuffer::drawn_lod_clusters(g, d.lod),
+                .vis = visbuffer::drawn_lod_vis(g, d.lod),
+                .max_dispatch = geometry_cull::max_dispatch(),
+                .ambient = gi_screen::ambient_refs(g, d.gather),
+                .refl = graph::storage_id(g, d.refl),
+                .light_tiles = graph::address(g, d.light_tiles),
+                .ray_tiles = graph::address(g, d.ray_tiles),
+                .ray_mask = graph::address(g, d.ray_mask),
+                .dir_rays = graph::address(g, d.dir_rays),
+            };
         }
 
         // a shaded class with a material in use
@@ -111,40 +132,37 @@ namespace tau::renderer::lighting
         {
             const direct_pass_t& d = *static_cast<const direct_pass_t*>(data);
             const graph::graph_t& g = *rc.graph;
-            gpu::DirectLightParams p = {
-                .albedo = graph::sampled_id(g, d.gbuffer.albedo),
-                .normal = graph::storage_id(g, d.gbuffer.normal),
-                .material = graph::storage_id(g, d.gbuffer.material),
-                .emissive = graph::storage_id(g, d.gbuffer.emissive),
-                .depth = graph::sampled_id(g, d.depth),
-                .out_hdr = graph::storage_id(g, d.out),
-                .dir_light_vis = graph::storage_id(g, d.dir_light_vis),
-                .skip_shaded = d.shade ? 1u : 0u,
-                .lights = light_grid::refs(g, d.lights),
-            };
-            fill_common(g, d, p);
             const u32 globals = frame::view_globals_offset(d.view_hash);
-            const pipelines::pipeline_h kernel =
-                d.stage == 1   ? g_rays_lights
-                : d.stage == 2 ? pipelines::kernel(g_rays_classify, (d.switches & REGIONS) != 0 ? 1u : 0u)
-                               : pipelines::kernel(d.stage == 3 ? g_rays : g_direct, d.switches);
-            if (!pipelines::bind(rc, kernel, globals)) { return; }
-            const u64 mask = d.ray_mask.valid() ? graph::address(g, d.ray_mask) : 0;
             const u32 untested = (d.switches & UNTESTED) != 0 ? 1u : 0u;
-            pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), mask, untested, 0});
+            const u32 regions = (d.switches & REGIONS) != 0 ? 1u : 0u;
+            pipelines::pipeline_h kernel;
+            switch (d.stage)
+            {
+            case stage_e::LIGHT: kernel = pipelines::kernel(g_direct, d.switches); break;
+            case stage_e::RAYS: kernel = pipelines::kernel(g_rays, untested | regions << 1); break;
+            case stage_e::DIR_RAYS:
+                kernel = pipelines::kernel(g_dir_rays, ((d.switches & DENSE) != 0 ? 1u : 0u) | regions << 1);
+                break;
+            }
+            if (!pipelines::bind(rc, kernel, globals, upload_params(params_of(g, d)))) { return; }
             const VkExtent2D extent = graph::extent(g, d.out);
-            if (d.stage == 1) { vkCmdDispatch(rc.cmd, 1, 1, 1); }
-            else if (d.stage == 3)
+            switch (d.stage)
             {
-                // ray_list's dispatch
-                const u64 words = 2 + (u64(d.lights.count) + 31) / 32;
-                vkCmdDispatchIndirect(rc.cmd, graph::buffer(g, d.ray_mask),
-                                      u64(extent.width) * extent.height * 8 + words * 4 + 4);
+            case stage_e::RAYS: vkCmdDispatchIndirect(rc.cmd, graph::buffer(g, d.ray_tiles), 0); break;
+            case stage_e::DIR_RAYS: vkCmdDispatchIndirect(rc.cmd, graph::buffer(g, d.dir_rays), 0); break;
+            case stage_e::LIGHT: vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1); break;
             }
-            else
-            {
-                vkCmdDispatch(rc.cmd, (extent.width + 7) / 8, (extent.height + 7) / 8, 1);
-            }
+        }
+
+        // no tile listed, no groups
+        void record_rays_clear(const graph::record_ctx_t& rc, const void* data)
+        {
+            const direct_pass_t& d = *static_cast<const direct_pass_t*>(data);
+            if (d.ray_tiles.valid()) { graph::clear_lists(rc, d.ray_tiles, 1); }
+            if (!d.dir_rays.valid()) { return; }
+            graph::clear_lists(rc, d.dir_rays, 1);
+            // the tiles' words
+            vkCmdFillBuffer(rc.cmd, graph::buffer(*rc.graph, d.dir_rays), TAU_LIST_HEAD * 4, VK_WHOLE_SIZE, 0);
         }
 
         // per shaded class a dispatch over each of its tile lists (the resolve's indirect arguments)
@@ -152,35 +170,21 @@ namespace tau::renderer::lighting
         {
             const direct_pass_t& d = *static_cast<const direct_pass_t*>(data);
             const graph::graph_t& g = *rc.graph;
-            gpu::DirectLightParams p = {
-                .albedo = graph::sampled_id(g, d.gbuffer.albedo),
-                .normal = graph::storage_id(g, d.gbuffer.normal),
-                .material = graph::storage_id(g, d.gbuffer.material),
-                .emissive = graph::storage_id(g, d.gbuffer.emissive),
-                .depth = graph::sampled_id(g, d.depth),
-                .out_hdr = graph::storage_id(g, d.out),
-                .dir_light_vis = graph::storage_id(g, d.dir_light_vis),
-                .skip_shaded = 1u,
-                .lights = light_grid::refs(g, d.lights),
-                .tiles = graph::address(g, d.tiles.tiles),
-                .clusters = graph::address(g, d.clusters),
-                .vis = graph::storage_id(g, d.vis),
-                .max_tiles = d.tiles.max_tiles,
-                .max_dispatch = geometry_cull::max_dispatch(),
-            };
-            fill_common(g, d, p);
+            gpu::DirectLightParams p = params_of(g, d);
+            p.tiles = graph::address(g, d.tiles.tiles);
+            p.max_tiles = d.tiles.max_tiles;
             const u32 globals = frame::view_globals_offset(d.view_hash);
             const VkBuffer args = graph::buffer(g, d.tiles.tiles);
             const u32 lists = d.tiles.plain_list + 1;
             for (u32 cls = 0; cls < d.tiles.plain_list; cls++)
             {
                 if (!shades(cls)) { continue; }
-                if (!pipelines::bind(rc, pipelines::kernel(g_shade, d.switches, cls), globals)) { continue; }
                 for (u32 half = 0; half < (d.tiles.decal_lists ? 2u : 1u); half++)
                 {
                     p.list = cls;
                     p.tile_list = cls + half * lists;
-                    pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
+                    const pipelines::pipeline_h kernel = pipelines::kernel(g_shade, d.switches, cls);
+                    if (!pipelines::bind(rc, kernel, globals, upload_params(p))) { continue; }
                     vkCmdDispatchIndirect(rc.cmd, args, (TAU_VIS_TILES_ARGS + p.tile_list * 3) * 4);
                 }
             }
@@ -219,14 +223,8 @@ namespace tau::renderer::lighting
             pipelines::find_family(DIRECT_PATH, "cs_direct_light", {"area", "medium", "dense", "untested", "regions"});
         g_shade =
             pipelines::find_family(DIRECT_PATH, "cs_direct_shade", {"area", "medium", "dense", "untested", "regions"});
-        // [SoftwareRaysOnly]: devices with ray queries have none
-        if (!ctx.caps.ray_query)
-        {
-            g_rays = pipelines::find_family(DIRECT_PATH, "cs_direct_rays",
-                                            {"area", "medium", "dense", "untested", "regions"});
-            g_rays_lights = pipelines::find(DIRECT_PATH, "cs_direct_rays_lights");
-            g_rays_classify = pipelines::find_family(DIRECT_PATH, "cs_direct_rays_classify", {"regions"});
-        }
+        g_rays = pipelines::find_family(DIRECT_PATH, "cs_direct_rays", {"untested", "regions"});
+        g_dir_rays = pipelines::find_family(DIRECT_PATH, "cs_direct_dir_rays", {"dense", "regions"});
         create_ltc();
     }
 
@@ -235,8 +233,7 @@ namespace tau::renderer::lighting
         g_direct = {};
         g_shade = {};
         g_rays = {};
-        g_rays_lights = {};
-        g_rays_classify = {};
+        g_dir_rays = {};
         static_image::destroy(g_ltc);
     }
 
@@ -256,8 +253,6 @@ namespace tau::renderer::lighting
             .gbuffer = t.gbuffer,
             .lights = w.lights,
             .tiles = t.vis_tiles,
-            .vis = t.vis,
-            .clusters = t.vis_clusters,
             .dir_light_vis = t.dir_light.vis,
             .depth = t.scene_depth,
             .out = t.scene_color,
@@ -292,39 +287,63 @@ namespace tau::renderer::lighting
             // decoded by the sRGB view
             graph::use(g, pass, t.gbuffer.albedo, graph::access_e::SAMPLED);
             graph::use(g, pass, t.scene_depth, graph::access_e::SAMPLED);
-            graph::use(g, pass, t.scene_color, graph::access_e::STORAGE_WRITE);
         };
-        // compat: the rays first, DirectLight reads their mask
-        if (!ctx.caps.ray_query)
+        // the rays in passes of their own: a ray query costs DirectLight's kernels registers at every pixel
+        const VkExtent2D extent = graph::extent(g, t.scene_color);
+        const u64 light_tiles = u64((extent.width + TAU_LIGHT_TILE - 1) / TAU_LIGHT_TILE) *
+                                ((extent.height + TAU_LIGHT_TILE - 1) / TAU_LIGHT_TILE);
+        if (light_shadows::rays_in_view(w, view_hash))
         {
-            const VkExtent2D extent = graph::extent(g, t.scene_color);
-            const u64 pixels = u64(extent.width) * extent.height;
-            const u64 words = 2 + (u64(w.lights.count) + 31) / 32;
-            data.ray_mask = graph::create_buffer(g, "DirectRayMask", {pixels * 8 + words * 4 + 16 + pixels * 4});
-            direct_pass_t rays = data;
-            rays.stage = 1;
-            graph::pass_h pass = graph::add_pass(g, "DirectRaysLights", &record_direct, rays);
-            light_grid::use(g, pass, w.lights);
-            light_shadows::use(g, pass, w.local_shadows);
+            data.ray_tiles = graph::create_buffer(g, "DirectRayTiles", {(TAU_LIST_HEAD + light_tiles) * 4});
+            data.ray_mask = graph::create_buffer(g, "DirectRayMask", {u64(extent.width) * extent.height * 8});
+        }
+        if (w.lighting != nullptr && w.lighting->dir_light && w.lighting->dir_light_shadows && !t.dir_light.vis.valid())
+        {
+            data.dir_rays = graph::create_buffer(g, "DirectDirRays", {(TAU_LIST_HEAD + light_tiles * 4) * 4});
+        }
+        if (data.ray_tiles.valid() || data.dir_rays.valid())
+        {
+            const graph::pass_h clear = graph::add_pass(g, "DirectRaysClear", &record_rays_clear, data);
+            if (data.ray_tiles.valid()) { graph::use(g, clear, data.ray_tiles, graph::access_e::TRANSFER_DST); }
+            if (data.dir_rays.valid()) { graph::use(g, clear, data.dir_rays, graph::access_e::TRANSFER_DST); }
+        }
+        // a dispatch per tile of list
+        const auto add_rays = [&](const char* name, stage_e stage, graph::buffer_h list)
+        {
+            direct_pass_t d = data;
+            d.stage = stage;
+            const graph::pass_h pass = graph::add_pass(g, name, &record_direct, d);
+            uses(pass);
+            graph::use(g, pass, list, graph::access_e::INDIRECT);
+            graph::use(g, pass, list, graph::access_e::STORAGE_READ);
+            return pass;
+        };
+        data.light_tiles = light_grid::build_tiles(g, w, t, data.ray_tiles, (switches & UNTESTED) != 0);
+        if (data.ray_tiles.valid())
+        {
+            const graph::pass_h pass = add_rays("DirectRays", stage_e::RAYS, data.ray_tiles);
+            graph::use(g, pass, data.light_tiles, graph::access_e::STORAGE_READ);
             graph::use(g, pass, data.ray_mask, graph::access_e::STORAGE_WRITE);
-            for (const u8 stage : {u8(2), u8(3)})
-            {
-                rays.stage = stage;
-                pass = graph::add_pass(g, stage == 2 ? "DirectRaysClassify" : "DirectRays", &record_direct, rays);
-                uses(pass);
-                graph::use(g, pass, data.ray_mask, graph::access_e::STORAGE_READ_WRITE);
-                if (stage == 3) { graph::use(g, pass, data.ray_mask, graph::access_e::INDIRECT); }
-            }
         }
         const graph::pass_h direct = graph::add_pass(g, "DirectLight", &record_direct, data);
         uses(direct);
+        if (data.light_tiles.valid()) { graph::use(g, direct, data.light_tiles, graph::access_e::STORAGE_READ); }
+        graph::use(g, direct, t.scene_color, graph::access_e::STORAGE_WRITE);
         if (data.ray_mask.valid()) { graph::use(g, direct, data.ray_mask, graph::access_e::STORAGE_READ); }
+        if (data.dir_rays.valid())
+        {
+            graph::use(g, direct, data.dir_rays, graph::access_e::STORAGE_READ_WRITE);
+            const graph::pass_h pass = add_rays("DirectDirRays", stage_e::DIR_RAYS, data.dir_rays);
+            graph::use(g, pass, t.scene_color, graph::access_e::STORAGE_READ_WRITE);
+        }
         if (!shade) { return true; }
 
         const graph::pass_h pass = graph::add_pass(g, "DirectShade", &record_shade, data);
         uses(pass);
+        graph::use(g, pass, t.scene_color, graph::access_e::STORAGE_WRITE);
         graph::use(g, pass, t.vis_tiles.tiles, graph::access_e::INDIRECT);
         graph::use(g, pass, t.vis_tiles.tiles, graph::access_e::STORAGE_READ);
+        if (data.light_tiles.valid()) { graph::use(g, pass, data.light_tiles, graph::access_e::STORAGE_READ); }
         return true;
     }
 } // namespace tau::renderer::lighting

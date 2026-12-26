@@ -694,7 +694,6 @@ namespace tau::renderer::settings
         // no history
         if (s.aa.mode != aa_mode_e::OFF) { s.aa.mode = aa_mode_e::SMAA; }
         s.shadows.dir_light_maps = false;
-        s.shadows.contact_length = 0.0f;
         s.gi.enabled = false;
         s.reflections.rough_max = 0.0f;
         s.probes.enabled = false;
@@ -772,9 +771,6 @@ namespace tau::reflection
             .field<&shadows_t::lod_error_texels>(
                 label("LOD Error"), min(0.0), units::TEXELS,
                 tooltip("The coarsest level whose error stays below this many cascade texels. 0: level 0"))
-            .field<&shadows_t::contact_length>(
-                min(0.0), units::METRES,
-                tooltip("A screen-space march towards the directional light after the cascades. 0: off"))
             .field<&shadows_t::dir_light_filter>(label("Directional Light Filter"))
             .field<&shadows_t::region_cascades>(
                 label("View Link Cascades"),

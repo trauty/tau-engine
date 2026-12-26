@@ -19,6 +19,7 @@ import tau_fog;
 import tau_gbuffer;
 import tau_irradiance;
 import tau_lighting;
+import tau_lights;
 import tau_material;
 import tau_meshlet;
 import tau_refl_probes;
@@ -207,14 +208,14 @@ struct TransparentLight<let FULL : int, let UNTESTED : bool> : ILightContext
                 s.visibility = dir_light_visibility(dir_light_maps(), pos, ng, no_drawn_lod());
                 if (s.visibility > 0.0f)
                 {
-                    s.visibility *=
-                        FULL != 0 ? fog_dir_light_transmittance_dense(pos) : fog_dir_light_transmittance(pos);
+                    s.visibility *= dir_light_medium_t<(FULL != 0)>(pos);
                 }
             }
             visitor.light(s);
         }
+        const HitRays rays = { pos, ng };
         visit_local_lights<1, VIS_FILTER, FULL != 0 ? 2 : 0, UNTESTED ? UNTESTED_RAYS : UNTESTED_RATIO>(
-            lights, pos, ng, n, no_drawn_lod(), ~0u, visitor);
+            lights, no_light_tiles(), pos, ng, n, rays, ~0u, visitor);
     }
 
     float3 diffuse_ambient(float3 dir) { return transparent_irradiance(pos, dir, v); }
@@ -240,14 +241,12 @@ struct TransparentLight<let FULL : int, let UNTESTED : bool> : ILightContext
 float3 transparent_standard<let FULL : int, let UNTESTED : bool>(TransparentLight<FULL, UNTESTED> c, MaterialSample m)
 {
     const float3 alb = m.albedo * (1.0f - m.transmission);
+    SurfaceBrdf b = surface_brdf(m.normal, c.v, alb, m.roughness, m.metallic);
     float3 radiance =
-        FULL != 0
-            ? eval_dir_light_in<true>(dir_light_maps(), c.pos, c.ng, m.normal, c.v, alb, m.roughness, m.metallic,
-                                      no_drawn_lod())
-            : eval_dir_light_in<false>(dir_light_maps(), c.pos, c.ng, m.normal, c.v, alb, m.roughness, m.metallic,
-                                       no_drawn_lod());
-    radiance += eval_local_lights<1, FULL != 0 ? 2 : 0, UNTESTED>(c.lights, c.pos, c.ng, m.normal, c.v, alb,
-                                                                  m.roughness, m.metallic, no_drawn_lod());
+        eval_dir_light_in<(FULL != 0)>(dir_light_maps(), c.pos, c.ng, m.normal, c.v, b, no_drawn_lod());
+    const HitRays rays = { c.pos, c.ng };
+    radiance += eval_local_lights<1, FULL != 0 ? 2 : 0, UNTESTED>(c.lights, no_light_tiles(), c.pos, c.ng, m.normal,
+                                                                  c.v, b, rays);
     if ((globals.flags & TAU_GLOBAL_NO_SURFACE_GI) != 0u) { return radiance; }
     float3 gi, li;
     transparent_irradiance2(c.pos, c.v, m.normal, reflect(-c.v, m.normal), gi, li);
@@ -255,7 +254,8 @@ float3 transparent_standard<let FULL : int, let UNTESTED : bool>(TransparentLigh
     const float3 dir = specular_dominant_dir(m.normal, c.v, m.roughness);
     const float3 env =
         refl_probe_environment(globals.refl_probes, li, 1.0f, c.pos, m.normal, dir, m.roughness, gi, globals.gi != 0u);
-    return radiance + kd * gi + env * env_brdf(m.normal, c.v, m.albedo, m.roughness, m.metallic);
+    b.albedo = m.albedo;
+    return radiance + kd * gi + env * env_brdf(b);
 }
 
 // a transparent material's surface and its radiance: a class's surface() with the engine's model or its shade(), or the

@@ -29,6 +29,13 @@ namespace tau::renderer::light_grid
     // region_t::grids) a grid around its camera there (the decal and probe modules add theirs later)
     void build_regions(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t);
 
+    // after the G-buffer: which lights of its cells reach each tile of the view's pixels (cs_light_tiles); invalid: few
+    // lights, or the grid's culling is off (with a list to fill: every light in every tile). rays: a list
+    // (tau_lists.slang) of the tiles where a light may take a shadow ray, invalid: not listed; untested: the lights'
+    // untested shares take rays
+    graph::buffer_h build_tiles(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& t,
+                                graph::buffer_h rays, bool untested);
+
     // at record time
     gpu::LightRefs refs(const graph::graph_t& g, const frame::world_targets_t::lights_t& l);
     // a reader's pass

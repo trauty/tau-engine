@@ -13,8 +13,9 @@ public bool light_is_spot(Light light) { return (light.flags & TAU_LIGHT_SPOT) !
 // an area light's emitting area (m^2), held in spot_scale
 public float light_area(Light light) { return light.spot_scale; }
 
-// no emitting sphere overlapping a surface: a light's radius held below its clearance
-public float capped_light_radius(LightRefs r, uint id, float radius) { return min(radius, 0.9f * ((float*)r.clearance)[id]); }
+// no emitting sphere overlapping a surface: a light's radius held below its clearance (none to read for a point)
+public float capped_light_radius(LightRefs r, uint id, float radius)
+{ return radius > 0.0f ? min(radius, 0.9f * ((float*)r.clearance)[id]) : 0.0f; }
 
 // the falloff's range window without the 1 / d^2
 public float range_window(float d2, float range)
@@ -78,7 +79,7 @@ public uint light_grid_listed(LightRefs r, float3 pos, out bool overflow)
 }
 
 // a point's lights: the grid's list, its point / spot lights at k < count and its area lights up to listed (listed
-// last). every: every slot instead, both kinds mixed (is_area tells them apart)
+// last). every: every slot instead, both kinds mixed (is_area tells them apart; light_cell_walk)
 public struct LightCell
 {
     public uint* grid;
@@ -93,11 +94,7 @@ public struct LightCell
 
 public LightCell light_cell(LightRefs r, float3 pos)
 {
-    LightCell c;
-    c.grid = (uint*)r.grid;
-    c.every = false;
-    c.cell = light_grid_cell(r, pos);
-    c.listed = world_grid_count(c.grid, c.cell);
+    LightCell c = light_cell_all_kinds(r, pos);
     c.count = c.listed - min(world_grid_extra(c.grid, c.cell), c.listed);
     return c;
 }
@@ -114,18 +111,6 @@ public LightCell light_cell_all_kinds(LightRefs r, float3 pos)
     return c;
 }
 
-// light_cell, every slot with TAU_LIGHT_REFS_ALL_SLOTS (never set: register ballast, PLAN Open)
-public LightCell light_cell_or_all_slots(LightRefs r, float3 pos)
-{
-    LightCell c;
-    c.grid = (uint*)r.grid;
-    c.every = (r.flags & TAU_LIGHT_REFS_ALL_SLOTS) != 0u;
-    c.cell = c.every ? ~0u : light_grid_cell(r, pos);
-    c.listed = c.every ? r.count : world_grid_count(c.grid, c.cell);
-    c.count = c.every ? c.listed : c.listed - min(world_grid_extra(c.grid, c.cell), c.listed);
-    return c;
-}
-
 // the path tracer's: none unless on, every slot where the cell overflows (its list keeps only the most important)
 public LightCell light_cell_walk(LightRefs r, float3 pos, bool on)
 {
@@ -136,4 +121,62 @@ public LightCell light_cell_walk(LightRefs r, float3 pos, bool on)
     c.listed = !on ? 0u : c.every ? r.count : world_grid_count(c.grid, c.cell);
     c.count = c.every ? c.listed : c.listed - min(world_grid_extra(c.grid, c.cell), c.listed);
     return c;
+}
+
+// a pixel's lights among its cell's list, a bit each: its light tile's (cs_light_tiles) where the tile names the cell,
+// else all of them
+public struct LightTiles
+{
+    // the pixel's tile, null: without tiles
+    public uint* tile;
+    public uint region;
+
+    public uint2 mask(uint cell)
+    {
+        if (tile == nullptr) { return ~0u; }
+        const uint key = cell | (region << TAU_LIGHT_TILE_REGION_SHIFT);
+        const bool4 at = *(uint4*)tile == key;
+        if (!any(at)) { return ~0u; }
+        return ((uint2*)(tile + TAU_LIGHT_TILE_CELLS))[at.x ? 0u : at.y ? 1u : at.z ? 2u : 3u];
+    }
+};
+
+public LightTiles light_tiles(uint64_t tiles, uint2 px, uint width, uint region)
+{
+    const uint2 t = px / TAU_LIGHT_TILE;
+    const uint i = t.y * ((width + TAU_LIGHT_TILE - 1u) / TAU_LIGHT_TILE) + t.x;
+    LightTiles l;
+    l.tile = nullptr;
+    if (tiles != 0u) { l.tile = (uint*)tiles + i * TAU_LIGHT_TILE_WORDS; }
+    l.region = region;
+    return l;
+}
+
+// every light of the cell
+public LightTiles no_light_tiles()
+{
+    LightTiles l;
+    l.tile = nullptr;
+    l.region = 0u;
+    return l;
+}
+
+public bool light_bit(uint2 bits, uint k) { return ((k < 32u ? bits.x >> k : bits.y >> (k - 32u)) & 1u) != 0u; }
+
+// the bits below n (n <= 64)
+public uint2 light_bits_below(uint n)
+{ return uint2(n >= 32u ? ~0u : (1u << n) - 1u, n >= 64u ? ~0u : n > 32u ? (1u << (n - 32u)) - 1u : 0u); }
+
+// the lowest set bit of a mask that has one, cleared
+public uint light_bits_next(inout uint2 bits)
+{
+    if (bits.x != 0u)
+    {
+        const uint k = firstbitlow(bits.x);
+        bits.x &= bits.x - 1u;
+        return k;
+    }
+    const uint k = firstbitlow(bits.y);
+    bits.y &= bits.y - 1u;
+    return 32u + k;
 }

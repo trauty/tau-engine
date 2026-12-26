@@ -27,6 +27,8 @@ namespace tau::renderer::light_grid
 
         pipelines::pipeline_h g_grid;
         pipelines::pipeline_h g_clearance;
+        pipelines::family_h g_tiles;
+        pipelines::family_h g_tiles_pick;
         u32 g_slots = 0;
         // the light count build_kept's grid was built with
         u32 g_kept_count = 0;
@@ -68,6 +70,72 @@ namespace tau::renderer::light_grid
             vkCmdDispatch(rc.cmd, c.count, 1, 1);
         }
 
+        struct tiles_pass_t
+        {
+            frame::world_targets_t::lights_t lights;
+            graph::image_h depth;
+            graph::image_h normal;
+            graph::buffer_h out;
+            // build_tiles' rays
+            graph::buffer_h rays;
+            // the tiles to test, invalid: all of them
+            graph::buffer_h picked;
+            // TAU_LIGHT_TILES_*
+            u32 flags = 0;
+            bool regions = false;
+            u32 view_hash = 0;
+        };
+
+        gpu::LightTilesParams tiles_params(const graph::graph_t& g, const tiles_pass_t& p)
+        {
+            return {
+                .lights = refs(g, p.lights),
+                .out = graph::address(g, p.out),
+                .rays = graph::address(g, p.rays),
+                .picked = graph::address(g, p.picked),
+                .depth = graph::sampled_id(g, p.depth),
+                .normal = graph::storage_id(g, p.normal),
+                .flags = p.flags,
+            };
+        }
+
+        void record_picked_clear(const graph::record_ctx_t& rc, const void* data)
+        { graph::clear_lists(rc, static_cast<const tiles_pass_t*>(data)->picked, 1); }
+
+        void record_pick(const graph::record_ctx_t& rc, const void* data)
+        {
+            const tiles_pass_t& p = *static_cast<const tiles_pass_t*>(data);
+            const graph::graph_t& g = *rc.graph;
+            if (!pipelines::bind(rc, pipelines::kernel(g_tiles_pick, p.regions ? 1u : 0u),
+                                 frame::view_globals_offset(p.view_hash), upload_params(tiles_params(g, p))))
+            {
+                return;
+            }
+            constexpr u32 GROUP = TAU_LIGHT_TILE * 8;
+            const VkExtent2D extent = graph::extent(g, p.depth);
+            vkCmdDispatch(rc.cmd, (extent.width + GROUP - 1) / GROUP, (extent.height + GROUP - 1) / GROUP, 1);
+        }
+
+        void record_tiles(const graph::record_ctx_t& rc, const void* data)
+        {
+            const tiles_pass_t& p = *static_cast<const tiles_pass_t*>(data);
+            const graph::graph_t& g = *rc.graph;
+            const u32 switches = (p.regions ? 1u : 0u) | (p.picked.valid() ? 2u : 0u);
+            if (!pipelines::bind(rc, pipelines::kernel(g_tiles, switches), frame::view_globals_offset(p.view_hash),
+                                 upload_params(tiles_params(g, p))))
+            {
+                return;
+            }
+            if (p.picked.valid())
+            {
+                vkCmdDispatchIndirect(rc.cmd, graph::buffer(g, p.picked), 0);
+                return;
+            }
+            const VkExtent2D extent = graph::extent(g, p.depth);
+            vkCmdDispatch(rc.cmd, (extent.width + TAU_LIGHT_TILE - 1) / TAU_LIGHT_TILE,
+                          (extent.height + TAU_LIGHT_TILE - 1) / TAU_LIGHT_TILE, 1);
+        }
+
         // l's grid around its centre, no stats
         void add_grid_at(graph::graph_t& g, const frame::world_targets_t& w, const frame::world_targets_t::lights_t& l)
         {
@@ -86,6 +154,8 @@ namespace tau::renderer::light_grid
     void init()
     {
         g_grid = pipelines::find(GRID_PATH, "cs_light_grid");
+        g_tiles = pipelines::find_family(GRID_PATH, "cs_light_tiles", {"regions", "listed"});
+        g_tiles_pick = pipelines::find_family(GRID_PATH, "cs_light_tiles_pick", {"regions"});
         g_clearance = pipelines::find(GRID_PATH, "cs_light_clearance");
     }
 
@@ -93,6 +163,8 @@ namespace tau::renderer::light_grid
     {
         g_grid = {};
         g_clearance = {};
+        g_tiles = {};
+        g_tiles_pick = {};
         g_slots = 0;
     }
 
@@ -196,6 +268,61 @@ namespace tau::renderer::light_grid
             rg.center = r.view.position;
             if (w.lights.count > 0) { rg.lights = build_at(g, w, r.view.position).grid; }
         }
+    }
+
+    graph::buffer_h build_tiles(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& t,
+                                graph::buffer_h rays, bool untested)
+    {
+        const bool culled = w.lighting->light_grid_culling;
+        // every pixel's word for the rays' list; else a cell's few lights are not worth the test
+        const bool pick = !rays.valid();
+        if (w.lights.count == 0 || (pick && (!culled || w.lights.count <= TAU_LIGHT_TILE_MANY))) { return {}; }
+        const VkExtent2D extent = graph::extent(g, t.scene_depth);
+        const u64 tiles = u64((extent.width + TAU_LIGHT_TILE - 1) / TAU_LIGHT_TILE) *
+                          ((extent.height + TAU_LIGHT_TILE - 1) / TAU_LIGHT_TILE);
+        const tiles_pass_t data = {
+            .lights = w.lights,
+            .depth = t.scene_depth,
+            .normal = t.gbuffer.normal,
+            .out = graph::create_buffer(g, "LightTiles", {tiles * TAU_LIGHT_TILE_WORDS * sizeof(u32)}),
+            .rays = rays,
+            .picked =
+                pick ? graph::create_buffer(g, "LightTilesPicked", {(TAU_LIST_HEAD + tiles) * 4}) : graph::buffer_h{},
+            .flags = (culled ? 0u : TAU_LIGHT_TILES_ALL) | (untested ? TAU_LIGHT_TILES_UNTESTED : 0u) |
+                     (w.local_shadows.atlas.valid() && !light_shadows::untested_around(w, t.view.name_hash)
+                          ? TAU_LIGHT_TILES_SHADOWS
+                          : 0u),
+            .regions = regions::active(t),
+            .view_hash = t.view.name_hash,
+        };
+        if (pick)
+        {
+            const graph::pass_h clear = graph::add_pass(g, "LightTilesClear", &record_picked_clear, data);
+            graph::use(g, clear, data.picked, graph::access_e::TRANSFER_DST);
+            const graph::pass_h pass = graph::add_pass(g, "LightTilesPick", &record_pick, data);
+            use(g, pass, w.lights);
+            graph::use(g, pass, t.scene_depth, graph::access_e::SAMPLED);
+            graph::use(g, pass, data.out, graph::access_e::STORAGE_WRITE);
+            graph::use(g, pass, data.picked, graph::access_e::STORAGE_READ_WRITE);
+            regions::use(g, pass, t);
+            frame::use_region_grids(g, pass, t);
+        }
+        const graph::pass_h pass = graph::add_pass(g, "LightTiles", &record_tiles, data);
+        if (pick)
+        {
+            graph::use(g, pass, data.picked, graph::access_e::INDIRECT);
+            graph::use(g, pass, data.picked, graph::access_e::STORAGE_READ);
+        }
+        use(g, pass, w.lights);
+        graph::use(g, pass, t.scene_depth, graph::access_e::SAMPLED);
+        graph::use(g, pass, t.gbuffer.normal, graph::access_e::STORAGE_READ);
+        // the pick wrote the tiles it left out
+        graph::use(g, pass, data.out, pick ? graph::access_e::STORAGE_READ_WRITE : graph::access_e::STORAGE_WRITE);
+        if (rays.valid()) { graph::use(g, pass, rays, graph::access_e::STORAGE_READ_WRITE); }
+        light_shadows::use(g, pass, w.local_shadows);
+        regions::use(g, pass, t);
+        frame::use_region_grids(g, pass, t);
+        return data.out;
     }
 
     gpu::LightRefs refs(const graph::graph_t& g, const frame::world_targets_t::lights_t& l)

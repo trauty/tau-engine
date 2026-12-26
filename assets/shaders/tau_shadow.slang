@@ -176,24 +176,6 @@ public bool dir_light_shadow_pcf(DirLightMaps m, float3 pos, float3 ng, out floa
     return true;
 }
 
-// the GI's secondary shading (its samples average over many rays, cells and frames): the same normal offset and depth
-// bias as the filters, one 2x2 gather at the centre; false outside every cascade (the caller traces)
-public bool dir_light_shadow_coarse(DirLightMaps m, float3 pos, float3 ng, out float vis)
-{
-    vis = 1.0f;
-    float4 q;
-    const int ci = dir_light_cascade_at(m, pos, ng, 2.0f / float(globals.dir_light_shadow_res), q);
-    if (ci < 0) { return false; }
-    const uint c = uint(ci);
-    const DirLightCascade sc = dir_light_cascade(m, c);
-    const float2 uv = q.xy * 0.5f + 0.5f;
-    const float4 d = getTexture(m.atlas())
-                         .GatherRed(getSampler(SAMPLER_LINEAR_CLAMP),
-                                    (uv + float2(float(c & 1u), float(c >> 1u))) * 0.5f);
-    vis = dot(float4(d >= q.z - 0.5f * sc.info.x / sc.info.y), 0.25f);
-    return true;
-}
-
 // one 2x2 gather at the centre, where the samples average over many rays, cells and frames: the GI's secondary shading
 // (the filters' normal offset and depth bias) and the medium (ng 0, a bias of 1). border, bias: texels; false outside
 // every cascade, vis 1
@@ -584,6 +566,65 @@ public bool local_shadow_coarse(Light light, float3 pos, float3 ng, out float vi
     for (uint k = 0; k < 4; ++k) { lit += light_linear_depth(dd[k], light.range) >= z_r ? 0.25f : 0.0f; }
     vis = lit;
     return true;
+}
+
+// local_shadow_map is 0 at every surface point in the box d0 .. d1 (from the light) that faces it: its early out
+// against the atlas's min / max for all of them at once; k: at least |dot(normal, d)| over them. Conservative: false
+// where the box spans faces or many cells
+public bool local_shadow_blocks(Light light, float3 d0, float3 d1, float k)
+{
+    if (light.shadow_tile == TAU_LIGHT_SHADOW_NONE || globals.light_shadow_atlas == TAU_BINDLESS_NONE ||
+        globals.light_shadow_minmax == TAU_BINDLESS_NONE)
+    {
+        return false;
+    }
+    const float3 mid = 0.5f * (d0 + d1), ext = 0.5f * (d1 - d0);
+    const uint face = light_face_towards(light, mid);
+    float3 fwd, right, up;
+    light_face_basis(light, face, fwd, right, up);
+    const float s = light_face_scale(light);
+    const float t = float(globals.light_shadow_tile);
+    const float n = light_shadow_near(light.range);
+    // the box in the face's frame
+    const float zm = dot(mid, fwd), ze = dot(ext, abs(fwd));
+    const float z0 = zm - ze, z1 = zm + ze;
+    if (z0 <= n) { return false; }
+    const float2 cm = float2(dot(mid, right), dot(mid, up)) / s;
+    const float2 ce = float2(dot(ext, abs(right)), dot(ext, abs(up))) / s;
+    const float2 c0 = min((cm - ce) / z0, (cm - ce) / z1), c1 = max((cm + ce) / z0, (cm + ce) / z1);
+    // all of it in this face: a cube's faces overlap past 1 / s, a spot's lookup is lit past its cone
+    const float edge = light_is_spot(light) ? 1.0f - 4.0f / t : 1.0f / s;
+    if (any(c0 < -edge) || any(c1 > edge)) { return false; }
+    // the lookup's own offsets, along the normal and its bias: 2 texels together
+    const float texel_w = 2.0f * s * z1 / t;
+    const float z = z0 - 2.0f * texel_w;
+    if (z <= n) { return false; }
+    const float reach = TAU_LIGHT_SHADOW_REACH + 1.5f * z1 / z0 + 0.5f;
+    const uint tiles_x = globals.light_shadow_tiles_x;
+    const uint tile = light.shadow_tile + face;
+    const float2 base = float2(float(tile % tiles_x), float(tile / tiles_x)) + 0.5f;
+    const float cell = float(TAU_LIGHT_SHADOW_MINMAX_CELL);
+    const int2 last = int2(uint(t) * tiles_x / TAU_LIGHT_SHADOW_MINMAX_CELL) - 1;
+    const int2 a = clamp(int2(floor(((base + 0.5f * c0) * t - reach) / cell)), 0, last);
+    const int2 b = clamp(int2(floor(((base + 0.5f * c1) * t + reach) / cell)), 0, last);
+    if (any(b - a > 3)) { return false; }
+    // the receiver plane's slope, as the lookup caps it
+    const float slope = n * light.range / (light.range - n) * 1.4143f * s * (2.0f / t) /
+                        max(k - texel_w, 0.2f * z);
+    const float d_r = light_stored_depth(z, light.range) - slope * TAU_LIGHT_SHADOW_REACH;
+    // the farthest depths of the cells a .. b, 2x2 at a time from the corners inwards
+    Texture2D mm = getTexture(globals.light_shadow_minmax);
+    SamplerState smp = getSampler(SAMPLER_LINEAR_CLAMP);
+    const float inv = 1.0f / float(last.x + 1);
+    const float2 g0 = float2(a + 1) * inv, g1 = float2(max(b, a + 1)) * inv;
+    float4 far = mm.GatherGreen(smp, g0);
+    if (any(b - a > 1))
+    {
+        far = max(far, mm.GatherGreen(smp, float2(g1.x, g0.y)));
+        far = max(far, mm.GatherGreen(smp, float2(g0.x, g1.y)));
+        far = max(far, mm.GatherGreen(smp, g1));
+    }
+    return all(far < d_r);
 }
 
 // one 2x2 gather (see dir_light_shadow_coarse). SURFACE: 1.5 texels along the normal and half a texel of bias, else a

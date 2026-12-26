@@ -255,17 +255,29 @@ TAU_SHARED_CHECK(TAU_CULL_BUCKETS + 1u <= TAU_CULL_GROUP);
 #define TAU_LIGHT_GRID_CELL_WORDS 32u
 #define TAU_LIGHT_GRID_MAX_PER_CELL 63u
 #define TAU_LIGHT_GRID_MAX_SLOTS 65535u // u16 ids
-// compat: DirectLight's shadow rays (direct_light.slang cs_direct_rays), 64 bits a pixel: bit k the light cell's light
-// k, this one the directional light's
-#define TAU_DIRECT_RAYS_DIR_LIGHT_BIT 63u
+// DirectLight's light tiles (light_grid.slang cs_light_tiles): per tile of 8x8 pixels the first grid cells its pixels
+// lie in (a cell's first word | the view region << 24, ~0: none), then 64 bits for each: the lights of the cell's list
+// that may reach one of its pixels
+#define TAU_LIGHT_TILE 8u
+#define TAU_LIGHT_TILE_CELLS 4u
+#define TAU_LIGHT_TILE_WORDS 12u
+#define TAU_LIGHT_TILE_REGION_SHIFT 24u
+// a cell with no more lights is not worth the test: FEW where the tiles also list the shadow rays, MANY where they
+// serve the lights alone (cs_light_tiles_pick)
+#define TAU_LIGHT_TILE_FEW 2u
+#define TAU_LIGHT_TILE_MANY 12u
+// LightTilesParams.flags: leave out lights wholly in shadow (no light has an untested share); the untested shares take
+// rays; every light in every tile (the grid's culling is off)
+#define TAU_LIGHT_TILES_SHADOWS 1u
+#define TAU_LIGHT_TILES_UNTESTED 2u
+#define TAU_LIGHT_TILES_ALL 4u
 // a list for an indirect dispatch (tau_lists.slang, graph::clear_lists): its head's words
 #define TAU_LIST_HEAD 4u
 // LightRefs.flags
-#define TAU_LIGHT_REFS_ALL_SLOTS 1u // never set: eval_local_lights' register ballast (tau_lighting.slang)
-#define TAU_LIGHT_REFS_AREA 2u      // some slot holds an area light: the grid lists them (after the others)
+#define TAU_LIGHT_REFS_AREA 1u // some slot holds an area light: the grid lists them (after the others)
 // a shadowed light has an untested share (no atlas faces, or fading) and untested_rays > 0: a hit's shadow budget takes
 // lights without faces (a ray each)
-#define TAU_LIGHT_REFS_UNTESTED 4u
+#define TAU_LIGHT_REFS_UNTESTED 2u
 // LightRefs.untested_rays at most: the screen's brightest untested shares per pixel, a ray each (tau_lighting.slang)
 #define TAU_LIGHT_UNTESTED_RAYS_MAX 4u
 // LightGridParams.flags

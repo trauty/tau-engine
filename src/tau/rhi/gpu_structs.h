@@ -120,7 +120,6 @@ namespace tau::gpu
         uint64_t dir_light_cascades; // DirLightCascades
         uint dir_light_atlas;        // sampled id, depth
         uint dir_light_shadow_res;   // a cascade's side in texels, the atlas is twice that
-        float dir_light_contact_len; // metres along the directional light, 0: no contact shadows
         float dir_light_cos;         // the directional light's disc: cos and tan of its angular radius
         float dir_light_tan;
 
@@ -155,6 +154,7 @@ namespace tau::gpu
         uint64_t region_dir_lights;
         // RegionGrids per region id - 1, 0: every region reads the view's grids
         uint64_t region_grids;
+        uint _pad[2];
     };
 
     // a view region's own world grids around its camera (regions.h region_t::grids); 0: it reads the view's
@@ -401,6 +401,19 @@ namespace tau::gpu
         LightRefs lights;
         uint64_t counters; // TAU_WORLD_GRID_STAT_WORDS uint
         uint flags;        // TAU_LIGHT_GRID_*
+        uint _pad;
+    };
+
+    // light_grid.slang's cs_light_tiles
+    struct LightTilesParams
+    {
+        LightRefs lights;
+        uint64_t out;    // TAU_LIGHT_TILE_WORDS uint per tile
+        uint64_t rays;   // DirectLightParams.ray_tiles; 0: not listed
+        uint64_t picked; // cs_light_tiles_pick's tiles, a list (tau_lists.slang)
+        uint depth;      // sampled id
+        uint normal;     // storage id
+        uint flags;      // TAU_LIGHT_TILES_*
         uint _pad;
     };
 
@@ -1411,6 +1424,8 @@ namespace tau::gpu
         ScreenAmbientRefs ambient;
         // the traced reflections (reflections.h): RGBA16F radiance pre-exposed | frame count; 0: none
         uint refl;
+        // cs_light_tiles' lights per tile; 0: every light of a pixel's cell
+        uint64_t light_tiles;
         // the shadow rays in passes of their own, 0: none. The local lights': the light tiles that may take one, a list
         // (tau_lists.slang), and 64 bits a pixel, bit k the ray to its light cell's light k
         uint64_t ray_tiles;
@@ -1853,6 +1868,7 @@ namespace tau::gpu
     X(LightShape, 32)                                                                                                  \
     X(LightRefs, 56)                                                                                                   \
     X(LightGridParams, 72)                                                                                             \
+    X(LightTilesParams, 96)                                                                                            \
     X(MaterialRow, 32)                                                                                                 \
     X(DecalRecord, 80)                                                                                                 \
     X(DecalRefs, 32)                                                                                                   \
@@ -1871,7 +1887,7 @@ namespace tau::gpu
     X(VisPickRegion, 32)                                                                                               \
     X(GbufferViewParams, 152)                                                                                          \
     X(ScreenAmbientRefs, 32)                                                                                           \
-    X(DirectLightParams, 184)                                                                                          \
+    X(DirectLightParams, 192)                                                                                          \
     X(TransparentParams, 96)                                                                                           \
     X(OutlineParams, 96)                                                                                               \
     X(DirLightCascade, 112)                                                                                            \
