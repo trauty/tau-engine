@@ -227,12 +227,3 @@ public bool software_trace_visible<A : IRayAlpha>(uint64_t root, float3 origin, 
     TraceHit hit = { tmax, TAU_INSTANCE_NONE, 0u, float2(0.0f), true };
     return !walk<1, A>(root, origin, dir, 0.0f, mask, alpha, hit);
 }
-
-public bool software_trace_occluder<A : IRayAlpha>(uint64_t root, float3 origin, float3 dir, float tmax, uint mask,
-                                                   A alpha, inout float t)
-{
-    TraceHit hit = { tmax, TAU_INSTANCE_NONE, 0u, float2(0.0f), true };
-    const bool any = walk<1, A>(root, origin, dir, 0.0f, mask, alpha, hit);
-    t = hit.t;
-    return any;
-}

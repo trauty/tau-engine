@@ -16,6 +16,7 @@ import tau_irradiance;
 import tau_lighting;
 import tau_probes;
 import tau_radiance_cache;
+import tau_hit_light;
 import tau_reflection_hit;
 import tau_refl_probes;
 import tau_rgb9e5;
@@ -48,8 +49,7 @@ void cs_probe_capture(uint3 tid: SV_DispatchThreadID)
     else if (hit_from_outside(hit))
     {
         const float3 hit_pos = p.capture_pos + dir * hit.t;
-        float3 hit_ng = hit_geo_normal(hit);
-        if (dot(hit_ng, dir) > 0.0f) { hit_ng = -hit_ng; }
+        const float3 hit_ng = hit_facing_normal(hit, dir);
         // the texel's angle (2 / size at a face centre) x distance
         const float footprint = hit.t * 2.0f / float(TAU_REFL_PROBE_SIZE);
         bool cached = false;
@@ -57,8 +57,7 @@ void cs_probe_capture(uint3 tid: SV_DispatchThreadID)
         {
             GiData* gi = gi_data();
             float3 c;
-            uint slot;
-            if (footprint > cache_key(gi, hit_pos, hit_ng).cell_size && cache_lookup(gi, hit_pos, hit_ng, c, slot))
+            if (footprint > cache_key(gi, hit_pos, hit_ng).cell_size && cache_lookup(gi, hit_pos, hit_ng, c))
             {
                 radiance = c / gi_world_exposure(gi);
                 cached = true;
@@ -66,8 +65,11 @@ void cs_probe_capture(uint3 tid: SV_DispatchThreadID)
         }
         if (!cached)
         {
-            radiance =
-                shade_reflection_hit<VIS_RAYS>(hit, dir, footprint, p.lights, p.shadowed_lights, p.decals, p.exposure);
+            const float3 free = hit_free(hit_pos, hit_ng, dir, hit.t, 0.0f);
+            const HitShade h = shade_reflection_hit<VIS_RAYS>(hit, dir, free, footprint, p.lights, p.shadowed_lights,
+                                                              p.decals, p.exposure);
+            // no ray for what it mirrors: the irradiance stands in
+            radiance = h.radiance + (h.albedo + h.mirror.weight) * hit_ambient(hit_pos, h.n, free);
         }
     }
     if (any(isnan(radiance)) || any(isinf(radiance))) { radiance = 0.0f; }

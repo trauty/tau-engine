@@ -16,9 +16,6 @@ __exported import tau_tier;
 
 #include "tau/rhi/shader_shared.h"
 
-// roughness < 0: Lambert only
-public float3 eval_any_brdf_cos(float3 n, float3 v, float3 l, float3 albedo, float roughness, float metallic)
-{ return roughness < 0.0f ? eval_diffuse_cos(n, l, albedo) : eval_brdf_cos(n, v, l, albedo, roughness, metallic); }
 // lambert_brdf: Lambert only
 public float3 eval_any_brdf_cos(float3 n, float3 v, float3 l, SurfaceBrdf b)
 { return b.roughness < 0.0f ? eval_diffuse_cos(n, l, b.albedo) : eval_brdf_cos(n, v, l, b); }
@@ -96,34 +93,12 @@ public float dir_light_visibility(DirLightMaps m, float3 pos, float3 ng, DrawnLo
 }
 
 // the directional light without its shadow, 0 below the geometric surface; ng: the geometric normal (terminator)
-public float3 eval_dir_light_unshadowed(float3 ng, float3 n, float3 v, float3 albedo, float roughness, float metallic)
-{
-    if ((globals.dir_light_flags & TAU_DIR_LIGHT_VALID) == 0u) { return 0.0f; }
-    const float3 l = globals.dir_light_direction.xyz;
-    if (dot(ng, l) <= 0.0f) { return 0.0f; }
-    return eval_any_brdf_cos(n, v, l, albedo, roughness, metallic) * globals.dir_light_illuminance.rgb;
-}
-
-// the directional light without its shadow, 0 below the geometric surface; ng: the geometric normal (terminator)
 public float3 eval_dir_light_unshadowed(float3 ng, float3 n, float3 v, SurfaceBrdf b)
 {
     if ((globals.dir_light_flags & TAU_DIR_LIGHT_VALID) == 0u) { return 0.0f; }
     const float3 l = globals.dir_light_direction.xyz;
     if (dot(ng, l) <= 0.0f) { return 0.0f; }
     return eval_any_brdf_cos(n, v, l, b) * globals.dir_light_illuminance.rgb;
-}
-
-// the shadowed directional light through the fog; ng: the geometric normal (ray offset, terminator); DENSE: through
-// the dense volumes too
-public float3 eval_dir_light_in<let DENSE : bool>(DirLightMaps m, float3 pos, float3 ng, float3 n, float3 v,
-                                                  float3 albedo, float roughness, float metallic, DrawnLod lod)
-{
-    const float3 dir_light = eval_dir_light_unshadowed(ng, n, v, albedo, roughness, metallic);
-    if (all(dir_light <= 0.0f)) { return 0.0f; }
-    const float vis = dir_light_visibility(m, pos, ng, lod);
-    return vis > 0.0f
-               ? dir_light * (vis * (DENSE ? fog_dir_light_transmittance_dense(pos) : fog_dir_light_transmittance(pos)))
-               : 0.0f;
 }
 
 // the shadowed directional light through the fog where the cascades' filter (m's) answers; ng: the geometric normal

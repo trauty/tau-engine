@@ -30,6 +30,8 @@ public static const uint NOISE_ROUND_FOG_LIGHTS = 22;
 public static const uint NOISE_ROUND_FOG_DENSE = 23;
 public static const uint NOISE_ROUND_PROBES = 24;
 public static const uint NOISE_HIT_GATHER = 26; // a reflection's hit: its gather ray, its picks (at the ray texel)
+public static const uint NOISE_REFLECT_SPREAD = 28; // the taps around a wide lobe's ray (at the ray texel)
+public static const uint NOISE_DITHER = 25; // the output's dither to 8 bits (x only)
 
 // R2 / R3 (Roberts 2018) point i in 0.32 fixed point
 public uint2 r2(uint i) { return i * uint2(3242174889u, 2447445414u); }

@@ -541,28 +541,28 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_GI_DO_MIN 0.2f
 
 // traced reflections (reflections.h): a GGX ray per scale^2 block (lobe alpha at least ALPHA_MIN^2, RAY_MAX m), a sky
-// ray's hit distance MISS_T; hits shade with the probes' irradiance, their lookup offset clipped by a BIAS_RAY m ray;
-// the history holds n_max frames, DYN_FRAMES on a moving surface or hit
+// ray's hit distance MISS_T; the history holds n_max frames, DYN_FRAMES on a moving surface or hit
 #define TAU_REFL_GROUP 8u
+// cs_reflect_gather's guides (ReflectParams.guides_in): TAU_REFL_GUIDES texels side by side per place, hashed
+#define TAU_REFL_GUIDES 8u
+#define TAU_REFL_GUIDES_WIDTH 512u
+#define TAU_REFL_GUIDES_HEIGHT 128u
 #define TAU_REFL_ALPHA_MIN 0.03f
 #define TAU_REFL_RAY_MAX 1000.0f
 #define TAU_REFL_MISS_T 1000.0f
-#define TAU_REFL_BIAS_RAY 2.0f
-#define TAU_REFL_DYN_FRAMES 3.0f
-#define TAU_REFL_HISTORY_MAX 64.0f
+#define TAU_REFL_DYN_FRAMES 5.0f
+#define TAU_REFL_HISTORY_MAX 256.0f
 // ReflectParams.flags
-#define TAU_REFL_RESOLVE 1u   // the rays around a pixel weighed by its lobe; off: its block's ray
+#define TAU_REFL_RESOLVE 1u   // the rays around a pixel as far as its lobe blurs; off: its block's ray
 #define TAU_REFL_TEMPORAL 2u  // the history blend
-#define TAU_REFL_NO_CACHE 4u  // debug: hits never read the radiance cache
-#define TAU_REFL_NO_SCREEN 8u // debug: nor last frame's image
-// a ray's source (the source view): ray_a's alpha = src x 2 + moving
+#define TAU_REFL_NO_SCREEN 4u // debug: hits never read last frame's image
+// a ray's source (the source view): in ray_a's alpha
 #define TAU_REFL_SRC_SKY 0u
 #define TAU_REFL_SRC_BACK 1u
 #define TAU_REFL_SRC_SCREEN 2u
-#define TAU_REFL_SRC_CACHE 3u
-#define TAU_REFL_SRC_SHADED 4u
-#define TAU_REFL_SRC_SSR 5u // SSR's hit (under the fallback where it fades)
-#define TAU_REFL_SRC_ENV 6u // SSR's fallback, the specular ambient
+#define TAU_REFL_SRC_SHADED 3u
+#define TAU_REFL_SRC_SSR 4u // SSR's hit (under the fallback where it fades)
+#define TAU_REFL_SRC_ENV 5u // SSR's fallback, the specular ambient
 // the trace's variants (cs_reflect_trace*): rays; SSR, the specular ambient where the march finds nothing; hybrid,
 // rays there. The march: STEPS at most through the closest-depth pyramid's HIZ_MIPS levels (cells of 2..256 pixels)
 #define TAU_REFL_MODE_RAYS 0

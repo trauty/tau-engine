@@ -5,13 +5,14 @@
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/graph.h"
 
-// reflections (reflect.slang): below the roughness threshold a GGX visible-normal ray per scale^2 pixel block (the
-// pixel cycling through the block), traced: its radiance from last frame's lit image where the hit is on screen, the
-// radiance cache where the ray's footprint is wider than a cell, else the hit shaded (tau_reflection_hit.slang). SSR
-// marches it through this frame's closest-depth pyramid (hiz.h) instead and takes last frame's lit image at a hit,
-// the specular ambient where the screen doesn't know; hybrid traces the ray there. Resolved at full resolution by each
-// pixel's lobe over the rays around it and blended into a pre-exposed history over seconds through the reflected
-// point's reprojection. The lighting blends them over the specular ambient. Per view; independent of the GI
+// reflections (reflect_*.slang): below the roughness threshold a GGX visible-normal ray per scale^2 pixel block (the
+// pixel cycling through the block), traced: its radiance from last frame's lit image where the hit is on screen, else
+// the hit shaded (tau_reflection_hit.slang). SSR marches it through this frame's closest-depth pyramid (hiz.h) instead
+// and takes last frame's lit image at a hit, the specular ambient where the screen doesn't know; hybrid traces the ray
+// there. In sharp mirrors a hit's indirect light comes from a short ray of its own (ReflectGather), shared with the
+// rays around: the probes' patches would show. Resolved at full resolution from the rays around each pixel as far as
+// its lobe blurs, blended into a pre-exposed history over seconds through the reflected point's reprojection, in one
+// pass. The lighting blends them over the specular ambient. Per view; independent of the GI
 namespace tau::renderer::reflections
 {
     void init();

@@ -292,6 +292,8 @@ namespace tau::renderer::frame
         // that view's settings (a frame without views: the FULL level's)
         const view_settings_t* settings = nullptr;
         const lighting_inputs_t* lighting = nullptr;
+        // how much it changed lately (lighting_change), less every frame: 0 once the GI has followed
+        f32 light_settling = 0.0f;
         // the scene tables after their builds, instances invalid without a scene (use_tables)
         struct tables_t
         {
@@ -485,6 +487,7 @@ namespace tau::renderer::frame
         {
             graph::image_h out;
             f32 rough_max = 0.0f;
+            f32 metal_rough_max = 0.0f;
             f32 fade = 0.0f;
         } reflections;
         // the volumetric fog (volumetrics.h): the froxel grid is the main view's; grid false: no froxels in this view

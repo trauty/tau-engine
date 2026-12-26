@@ -883,6 +883,9 @@ namespace tau::reflection
                 label("Max Roughness"), min(0.0),
                 tooltip("Traced below this roughness, fading in over the top fade of the range. 0: off (the specular "
                         "ambient alone)"))
+            .field<&reflections_t::metal_rough_max>(
+                label("Max Roughness, Metals"), min(0.0),
+                tooltip("The same for metals, which show little but what they reflect. Below Max Roughness: that one"))
             .field<&reflections_t::fade>(range(0.0, 1.0),
                                          tooltip("The top share of the roughness range the reflections fade in over"))
             .field<&reflections_t::trace>()
@@ -890,10 +893,11 @@ namespace tau::reflection
             .field<&reflections_t::ssr_thickness>(label("SSR Thickness"), min(0.0),
                                                   tooltip("SSR's surface thickness: x the depth at the hit, + 5 cm"))
             .field<&reflections_t::resolve>(
-                tooltip("Each pixel weighs the rays around it by its lobe. Off: its block's ray alone"))
+                tooltip("Each pixel takes the rays around it as far as its lobe blurs. Off: its block's ray alone"))
             .field<&reflections_t::history>(
                 min(0.0), units::SECONDS,
-                tooltip("Seconds of history (64 frames at most). 0: this frame's rays alone"));
+                tooltip("Seconds of history (256 frames at most), a second at least while the camera stands still and "
+                        "nothing changes in the reflection. 0: this frame's rays alone"));
 
         using probes_t = renderer::reflection_probe_settings_t;
         structure<probes_t>(
@@ -1053,8 +1057,6 @@ namespace tau::reflection
 
         using reflection_debug_t = renderer::reflection_debug_t;
         structure<reflection_debug_t>(types, label("Reflections Debug"))
-            .field<&reflection_debug_t::cache>(label("Read Cache"),
-                                               tooltip("Off: hits never read the radiance cache (shaded instead)"))
             .field<&reflection_debug_t::screen>(label("Read Screen"),
                                                 tooltip("Off: hits never read last frame's image (shaded instead)"));
 

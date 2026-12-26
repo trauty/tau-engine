@@ -103,11 +103,12 @@ namespace tau::gpu
         float4 dir_light_illuminance; // colour x lux at normal incidence
 
         uint ltc_lut; // sampled texture id (TAU_LTC_SIZE)
-        // traced reflections below this roughness (0: none) fade an emissive decal light's highlight out, over
-        // refl_fade of the range
+        // traced reflections below this roughness (0: none), a metal's below the other, fading in over the top
+        // refl_fade of the range (traced_weight)
         float refl_rough_max;
         float refl_metal_rough_max;
         float refl_fade;
+        uint _pad_refl;
         // the HDRI sky (tau_sky.slang); sampled cube ids, sky_cube 0: the constant sky_radiance
         uint sky_cube;         // its radiance x sky_radiance
         uint sky_specular;     // GGX-prefiltered, roughness mip / (TAU_SKY_SPECULAR_MIPS - 1)
@@ -154,7 +155,7 @@ namespace tau::gpu
         uint64_t region_dir_lights;
         // RegionGrids per region id - 1, 0: every region reads the view's grids
         uint64_t region_grids;
-        uint _pad[2];
+        uint2 _pad;
     };
 
     // a view region's own world grids around its camera (regions.h region_t::grids); 0: it reads the view's
@@ -744,30 +745,44 @@ namespace tau::gpu
         uint prev_color;  // sampled id: last frame's lit HDR at its exposure, 0: none (a cut, the first frame)
         uint prev_depth;  // sampled id
         uint prev_normal; // last frame's G-buffer normal
-        // RGBA16F at 1 / scale: the ray's radiance (pre-exposed) | TAU_REFL_SRC_* x 2 + moving
+        // RGBA16F at 1 / scale: the ray's radiance (pre-exposed) | TAU_REFL_SRC_* x 2 + moving + 16 x the lobe's
+        // roughness (tau_reflect_rays.slang)
         uint ray_a;
-        // RGBA16F at 1 / scale: its direction | hit distance (< 0: no ray, TAU_REFL_MISS_T: the sky)
+        // RGBA16F at 1 / scale: how far its hit came since last frame | hit distance (< 0: no ray, TAU_REFL_MISS_T:
+        // the sky)
         uint ray_b;
-        // RGBA16F: the rays seen from the pixel (pre-exposed) | their mean hit distance (< 0: none)
-        uint resolved;
+        // at 1 / scale, 0: no such pass. R32_UINT: the albedo (RGB9E5, pre-exposed) the irradiance cs_reflect_gather
+        // finds is x, 0: none to come; RGBA32_UINT: where, the geometric normal there (octahedral, snorm2x16)
+        uint gather;
+        uint gather_at;
+        // R32_UINT, TAU_REFL_GUIDES: where the gather's rays found light far brighter than around, last frame's (0:
+        // none) and this frame's
+        uint guides_in;
+        uint guides_out;
         // RGBA16F: radiance (pre-exposed) | frame count (0: none); last frame's (0: no history) and this frame's
         uint hist_in;
         uint hist_out;
         uint scale; // a ray per scale^2 pixel block
         uint flags; // TAU_REFL_*
-        float rough_max;
         float n_max;          // the history's frame count cap
+        float n_still;        // the same while the view stands still and nothing changes in the mirror
         uint shadowed_lights; // a hit's local lights with a shadow test at most (the brightest)
         uint view;            // cs_reflect_view: the debug view
-        uint out;             // cs_reflect_view: RGBA16F
+        uint out;             // cs_reflect_view, cs_reflect_spread (the rays it widened, read by the resolve): RGBA16F
         // SSR: the closest-depth pyramid (sampled id, every mip; its first level half the depth's size) and its
         // levels, the surface thickness (x the depth at the hit, + 5 cm)
         uint hiz;
         uint hiz_mips;
         float ssr_thickness;
+        // R32_UINT per 8 x 8 pixels: whether hist_out holds something there, whether last frame's does (bits 0, 1);
+        // last frame's (0: not known) and this frame's
+        uint tiles_in;
+        uint tiles_out;
+        float changing; // how much the sun and the sky changed lately, 0..1
+        uint _pad;
+        uint64_t lists; // what cs_reflect_lists found to do (LIST_* in the kernel)
         // SSR's fallback: the ambient's specular light at the ray's pixel
         ScreenAmbientRefs ambient;
-        uint _pad;
     };
 
     // a ready reflection probe (tau_refl_probes.slang), in blend order: the smallest box first
@@ -1932,7 +1947,7 @@ namespace tau::gpu
     X(GiDenoiseParams, 40)                                                                                             \
     X(GiScreenViewParams, 48)                                                                                          \
     X(GiOcclusionParams, 64)                                                                                           \
-    X(ReflectParams, 224)                                                                                              \
+    X(ReflectParams, 256)                                                                                              \
     X(ReflProbe, 128)                                                                                                  \
     X(ReflProbeData, 48)                                                                                               \
     X(ReflProbeParams, 200)                                                                                            \

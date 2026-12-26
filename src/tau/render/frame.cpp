@@ -348,6 +348,8 @@ namespace tau::renderer::frame
         struct world_state_t
         {
             lighting_inputs_t lighting;
+            // world_targets_t's
+            f32 light_settling = 0.0f;
             sky::state_t sky;
         };
         // the frame's world's, whichever world render() gets (the GI and probes compare its lighting across a load)
@@ -406,6 +408,9 @@ namespace tau::renderer::frame
             in.untested_rays = s.graphics.shadows.untested_rays;
             in.version = state.lighting.version;
             if (!(in == state.lighting)) { in.version++; }
+            constexpr f32 SETTLE_FRAMES = 96.0f;
+            state.light_settling =
+                std::max(lighting_change(state.lighting, in), state.light_settling - 1.0f / SETTLE_FRAMES);
             state.lighting = in;
         }
 
@@ -1321,6 +1326,7 @@ namespace tau::renderer::frame
                 t.main_view = i > 0 ? frame_views[fw.first_view].name_hash : main ? main->name_hash : MAIN_VIEW;
                 t.settings = &settings_of(i);
                 t.lighting = &fw.state->lighting;
+                t.light_settling = fw.state->light_settling;
                 t.tables = {fw.scene ? scene::instances(*fw.scene) : graph::buffer_h{}, geometry::parts(g),
                             materials::rows(g)};
             }

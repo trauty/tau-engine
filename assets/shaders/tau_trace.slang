@@ -126,34 +126,6 @@ public float3 hit_moved(TraceHit hit)
     return mul(h.inst.world, p) - mul(h.inst.prev_world, p);
 }
 
-// the first blocker found before tmax (any hit ends the search, not the closest): its distance in t, tmax without one
-public bool trace_occluder(float3 origin, float3 dir, float tmax, uint mask, out float t)
-{
-    t = tmax;
-    if (globals.trace_root == 0) { return false; }
-    if (TAU_SOFTWARE_RAYS)
-    { return software_trace_occluder(globals.trace_root, origin, dir, tmax, mask, RayAlpha(), t); }
-
-    RayDesc ray;
-    ray.Origin = origin;
-    ray.Direction = dir;
-    ray.TMin = 0.0f;
-    ray.TMax = tmax;
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-    q.TraceRayInline(RaytracingAccelerationStructure(globals.trace_root), RAY_FLAG_NONE, mask, ray);
-    while (q.Proceed())
-    {
-        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-            alpha_test(q.CandidateInstanceID(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics()))
-        {
-            q.CommitNonOpaqueTriangleHit();
-        }
-    }
-    if (q.CommittedStatus() == COMMITTED_NOTHING) { return false; }
-    t = q.CommittedRayT();
-    return true;
-}
-
 // the surface at a hit: geometric normal facing the ray, vertex normal on its side
 // normal_map: the tangent frame from vertex tangents, else from the triangle (uv_frame)
 public SurfaceInput hit_surface(TraceHit hit, float3 dir, bool normal_map)

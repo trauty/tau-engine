@@ -16,52 +16,33 @@ import tau_trace;
 
 #include "tau/rhi/shader_shared.h"
 
-// the lookup's offset clipped by a short ray: it never crosses the floor under the hit (m, 0.5 x the free distance)
-float probe_bias_max(float3 pos, float3 ng, float3 n, float3 dir)
+// what a hit mirrors (reflect_trace.slang traces it): its env BRDF x the light along dir; weight 0: nothing
+public struct HitMirror
 {
-    float t;
-    const float3 towards = normalize(n * TAU_GI_PROBE_NORMAL_BIAS - dir * TAU_GI_PROBE_VIEW_BIAS);
-    trace_occluder(offset_ray_origin(pos, ng), towards, TAU_REFL_BIAS_RAY, TAU_RAY_MASK_OPAQUE, t);
-    return 0.5f * t;
+    public float3 weight;
+    public float3 dir;
+    public float roughness;
 }
 
-// a reflection / capture hit, added to `radiance`: the directional light and the local lights (VIS_FILTER the cascades
-// and the screen's filters, VIS_RAYS rays: a probe capture doesn't change with the view), the probes' irradiance x the
-// albedo. Metals take their albedo x it too, a stand-in for their own specular (no reflections of reflections). n:
-// Lambert's normal; dir: the ray's; raw
-public float3 reflection_hit_model<let VIS : int>(float3 radiance, float3 pos, float3 ng, float3 n, float3 dir,
-                                                  MaterialSample m, LightRefs lights, uint shadow_max)
+public HitMirror no_mirror()
 {
-    const float3 albedo = m.albedo * (1.0f - m.metallic);
-    if (VIS != VIS_RAYS)
-    {
-        radiance += eval_dir_light_in<true>(dir_light_maps(), pos, ng, n, -dir, albedo, -1.0f, 0.0f, no_drawn_lod());
-    }
-    else
-    {
-        const float3 dir_light = eval_dir_light_unshadowed(ng, n, -dir, albedo, -1.0f, 0.0f);
-        const bool shadows = (globals.dir_light_flags & TAU_DIR_LIGHT_SHADOWS) != 0u;
-        if (any(dir_light > 0.0f) &&
-            (!shadows ||
-             trace_visible(offset_ray_origin(pos, ng), globals.dir_light_direction.xyz, 1e5f, TAU_RAY_MASK_SHADOW)))
-        {
-            radiance += dir_light * fog_dir_light_transmittance_dense(pos);
-        }
-    }
-    radiance += eval_local_lights_lambert<1, VIS>(lights, pos, ng, n, albedo, shadow_max);
+    HitMirror h;
+    h.weight = 0.0f;
+    h.dir = 0.0f;
+    h.roughness = 1.0f;
+    return h;
+}
 
-    float3 irradiance;
-    if (globals.gi != 0)
-    {
-        GiData* gi = gi_data();
-        const float bias_max = probe_bias_max(pos, ng, n, dir);
-        irradiance = sample_irradiance_clipped(gi, pos, n, -dir, bias_max) / gi_world_exposure(gi);
-    }
-    else
-    {
-        irradiance = sky_irradiance_over_pi(n) * globals.ambient_scale;
-    }
-    return radiance + m.albedo * irradiance;
+// a surface seen along dir (the ray's), n its shading and ng its geometric normal
+public HitMirror hit_mirror(float3 ng, float3 n, float3 dir, float3 albedo, float roughness, float metallic)
+{
+    HitMirror h;
+    h.weight = env_brdf(n, -dir, albedo, roughness, metallic);
+    h.dir = reflect(dir, n);
+    // above the geometric surface
+    if (dot(h.dir, ng) <= 0.0f) { h.dir = reflect(h.dir, ng); }
+    h.roughness = roughness;
+    return h;
 }
 
 // the albedo of a surface the light only passes on its way to the visible ones, its specular's share spread as diffuse:
@@ -69,6 +50,24 @@ public float3 reflection_hit_model<let VIS : int>(float3 radiance, float3 pos, f
 public float3 gi_albedo(MaterialSample m) { return sent_albedo(m.albedo, m.roughness, m.metallic); }
 
 float3 gi_albedo_at(MaterialSample m, float nl) { return sent_albedo_at(nl, m.albedo, m.roughness, m.metallic); }
+
+// the probes' irradiance towards d at a hit: read in the free space in front of it (free: hit_free_space), where a
+// probe behind the wall does not count; x the GI's world exposure
+// (pick: sample_irradiance_seen's)
+public float3 hit_irradiance(GiData* gi, float3 pos, float3 d, float3 free, float pick = 0.5f)
+{ return sample_irradiance_seen(gi, pos + free, d, pick); }
+
+// hit_free_space at a hit, 0 with the GI off
+public float3 hit_free(float3 pos, float3 hit_ng, float3 dir, float t, float3 from_ng)
+{ return globals.gi != 0 ? hit_free_space(probe_handoff(gi_data(), pos), hit_ng, dir, t, from_ng) : 0.0f; }
+
+// the irradiance / pi around a hit: the probes' (hit_irradiance), GI off the sky's; raw
+public float3 hit_ambient(float3 pos, float3 n, float3 free, float pick = 0.5f)
+{
+    if (globals.gi == 0) { return sky_irradiance_over_pi(n) * globals.ambient_scale; }
+    GiData* gi = gi_data();
+    return hit_irradiance(gi, pos, n, free, pick) / gi_world_exposure(gi);
+}
 
 // a reflection / capture hit's direct light, added to `radiance`: the directional light and the local lights
 // (VIS_FILTER the cascades and the screen's filters, VIS_RAYS rays: a probe capture doesn't change with the view).
@@ -102,19 +101,6 @@ public float3 reflection_hit_model<let VIS : int>(float3 radiance, float3 pos, f
 // the cell
 float3 cache_bounce(GiData* gi, float3 traced, float3 pos, float3 n, float3 d, float3 dir)
 { return gi.bounce_rays > 0u ? traced : sample_irradiance_bounce_towards(gi, pos, n, d, -dir); }
-
-// a radiance cache cell from `radiance` (raw): the directional light and the local lights at coarse visibility, x the
-// GI's world exposure, + its bounce (cache_bounce, last frame's light: multi-bounce) x the albedo. albedo: the diffuse
-// one; dir: the ray's; traced: the cell's traced bounce (gi.bounce_rays > 0)
-public float3 cache_hit_model(GiData* gi, float3 radiance, float3 pos, float3 ng, float3 n, float3 dir, float3 albedo,
-                              float3 traced)
-{
-    radiance += eval_dir_light_coarse(dir_light_maps(), pos, ng, n, albedo);
-    radiance += eval_local_lights_lambert<1, VIS_COARSE>(gi.lights, pos, ng, n, albedo, gi.shadowed_lights);
-    radiance *= gi_world_exposure(gi);
-    if ((gi.flags & TAU_GI_BOUNCE) != 0u) { radiance += albedo * cache_bounce(gi, traced, pos, n, n, dir); }
-    return radiance;
-}
 
 // a radiance cache cell from `radiance` (raw): the directional light and the local lights at coarse visibility, x the
 // GI's world exposure, + its bounce (cache_bounce, last frame's light: multi-bounce), each x gi_albedo. dir: the ray's;
@@ -187,15 +173,10 @@ public struct HitLight<let VIS : int> : ILightContext
     // the probes' irradiance towards d (a cell: its bounce, 0 without it); GI off the sky x ambient_scale
     public float3 diffuse_ambient(float3 d)
     {
-        if (globals.gi == 0) { return sky_irradiance_over_pi(d) * globals.ambient_scale; }
+        if (VIS != VIS_COARSE || globals.gi == 0) { return hit_ambient(pos, d, free); }
         GiData* gi = gi_data();
-        if (VIS == VIS_COARSE)
-        {
-            if ((gi.flags & TAU_GI_BOUNCE) == 0u) { return 0.0f; }
-            return cache_bounce(gi, bounce, pos, n, d, dir) / gi_world_exposure(gi);
-        }
-        return sample_irradiance_towards_clipped(gi, pos, n, d, -dir, probe_bias_max(pos, ng, n, dir)) /
-               gi_world_exposure(gi);
+        if ((gi.flags & TAU_GI_BOUNCE) == 0u) { return 0.0f; }
+        return cache_bounce(gi, bounce, pos, n, d, dir) / gi_world_exposure(gi);
     }
 
     // the probes' irradiance towards d, no reflection probes (a capture would read itself); GI off the sky's
@@ -212,30 +193,15 @@ public struct HitLight<let VIS : int> : ILightContext
         if (VIS == VIS_COARSE)
         {
             GiData* gi = gi_data();
-            return cache_hit_model(gi, 0.0f, pos, ng, m.normal, dir, m.albedo * (1.0f - m.metallic), bounce) /
-                   gi_world_exposure(gi);
+            return cache_hit_model(gi, 0.0f, pos, ng, m.normal, dir, m, bounce) / gi_world_exposure(gi);
         }
-        return reflection_hit_model<VIS>(0.0f, pos, ng, m.normal, dir, m, lights, shadow_max);
+        float3 albedo;
+        const float3 r = reflection_hit_model<VIS>(0.0f, pos, ng, m.normal, dir, m, lights, shadow_max, albedo);
+        return r + (albedo + env_brdf(m.normal, -dir, m.albedo, m.roughness, m.metallic)) *
+                       hit_ambient(pos, m.normal, free);
     }
 
     public float exposure() { return view_exposure; }
-}
-
-// s: the hit's surface (hit_surface); exposure: what the result is viewed at (the view's, a capture's, the GI's
-// world exposure for a cache cell)
-public HitLight<VIS> hit_light<let VIS : int>(SurfaceInput s, float3 dir, LightRefs lights, uint shadow_max,
-                                               float exposure)
-{
-    HitLight<VIS> h;
-    h.pos = s.position;
-    h.ng = s.geo_normal;
-    h.n = s.normal;
-    h.dir = dir;
-    h.lights = lights;
-    h.shadow_max = shadow_max;
-    h.view_exposure = exposure;
-    h.bounce = 0.0f;
-    return h;
 }
 
 // s: the hit's surface (hit_surface); free: hit_free_space (a cache cell: none); exposure: what the result is viewed at

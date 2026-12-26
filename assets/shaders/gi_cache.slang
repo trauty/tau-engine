@@ -280,7 +280,7 @@ void cs_gi_cache_shade_shaded<C : IShadedClass>(uint3 tid: SV_DispatchThreadID)
     job_decals(gi, job, s, m);
     s.view = m.normal;
     const float exposure = gi_world_exposure(gi);
-    HitLight<VIS_COARSE> light = hit_light<VIS_COARSE>(s, job.dir, gi.lights, gi.shadowed_lights, exposure);
+    HitLight<VIS_COARSE> light = hit_light<VIS_COARSE>(s, job.dir, 0.0f, gi.lights, gi.shadowed_lights, exposure);
     light.bounce = job_traced_bounce(gi, job);
     store_job(gi, job, s, (m.emission + material.shade(s, m, lod, light)) * exposure);
 }

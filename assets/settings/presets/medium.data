@@ -24,12 +24,12 @@
                 }
             }
         },
-        "volumetrics": {
+        "reflections": {
             "ty": 9,
             "v": {
-                "slices": {
-                    "ty": 1,
-                    "v": 64
+                "metal_rough_max": {
+                    "ty": 2,
+                    "v": 0.3
                 }
             }
         },

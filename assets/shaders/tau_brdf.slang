@@ -42,41 +42,6 @@ public float smith_vis(float nv, float nl, float a2)
     return 0.5f / max(gv + gl, 1e-5f);
 }
 
-// BRDF x cos(theta_l)
-public float3 eval_brdf_cos(float3 n, float3 v, float3 l, float3 albedo, float roughness, float metallic)
-{
-    const float nl = dot(n, l);
-    if (nl <= 0.0f) { return 0.0f; }
-    const float nv = max(dot(n, v), 1e-4f);
-    const float3 h = normalize(v + l);
-    const float nh = saturate(dot(n, h));
-    const float vh = saturate(dot(v, h));
-
-    const float a = roughness * roughness;
-    const float a2 = a * a;
-    const float d = ggx_d(nh, a2);
-    const float vis = smith_vis(nv, nl, a2);
-    const float3 f0 = specular_f0(albedo, metallic);
-    const float3 f = fresnel_schlick(f0, vh);
-
-    const float3 diffuse = albedo * (1.0f - metallic) / PI;
-    return (diffuse * (1.0f - f) + d * vis * f) * nl;
-}
-
-// the specular lobe D x Vis x cos without Fresnel; a: roughness^2
-public float specular_lobe(float3 n, float3 v, float3 l, float a)
-{
-    const float nl = dot(n, l);
-    if (nl <= 0.0f) { return 0.0f; }
-    const float nv = max(dot(n, v), 1e-4f);
-    const float nh = saturate(dot(n, normalize(v + l)));
-    const float a2 = a * a;
-    const float d = ggx_d(nh, a2);
-    float gv, gl;
-    smith_terms(nv, nl, a2, gv, gl);
-    return d * 0.5f / max(gv + gl, 1e-5f) * nl;
-}
-
 // the LTC table's texel for a perceptual roughness and n.v; the amplitude half starts at u = 0.5
 public float2 ltc_uv(float roughness, float nv)
 {

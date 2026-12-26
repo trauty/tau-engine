@@ -6,7 +6,6 @@ module tau_radiance_cache;
 import tau_globals;
 import tau_probes;
 import tau_rgb9e5;
-import tau_sampling;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -151,28 +150,6 @@ public void cache_insert_and_request(GiData* gi, float3 pos, float3 normal, uint
     // the rank and accept passes' dispatch, the ranking's predicate
     if (n % TAU_GI_CACHE_GROUP == 0u) { InterlockedAdd(counters[TAU_GI_COUNTER_REQUEST_ARGS], 1u); }
     if (n == gi.cache_budget) { counters[TAU_GI_COUNTER_OVER] = 1u; }
-}
-
-// the entry at pos without inserting, valid once shaded; slot ~0u on a miss
-public bool cache_lookup(GiData* gi, float3 pos, float3 normal, out float3 radiance, out uint slot)
-{
-    radiance = 0.0f;
-    slot = ~0u;
-    const CacheKey k = cache_key(gi, pos, normal);
-    for (uint i = 0; i < TAU_GI_CACHE_WINDOW; ++i)
-    {
-        const uint s = (k.index + i) & (TAU_GI_CACHE_ENTRIES - 1u);
-        const uint4 e = ((uint4*)gi.cache)[s];
-        if (e.x == k.checksum)
-        {
-            if (e.w == 0u) { return false; }
-            radiance = unpack_rgb9e5(e.y);
-            slot = s;
-            return true;
-        }
-        if (e.x == 0u) { return false; }
-    }
-    return false;
 }
 
 // the entry at pos without inserting, valid once shaded

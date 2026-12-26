@@ -71,6 +71,15 @@
                 }
             }
         },
+        "reflections": {
+            "ty": 9,
+            "v": {
+                "metal_rough_max": {
+                    "ty": 2,
+                    "v": 0.3
+                }
+            }
+        },
         "memory": {
             "ty": 9,
             "v": {

@@ -90,6 +90,7 @@ namespace tau::renderer
     struct reflection_settings_t
     {
         f32 rough_max = 0.3f;
+        f32 metal_rough_max = 0.33f;
         f32 fade = 0.2f;
         reflection_trace_e trace = reflection_trace_e::AUTO;
         u32 scale = 2;
@@ -256,7 +257,6 @@ namespace tau::renderer
 
     struct reflection_debug_t
     {
-        bool cache = true;
         bool screen = true;
     };
 
