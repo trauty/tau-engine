@@ -295,7 +295,7 @@ void cs_cull_instances(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, ui
         return;
     }
 
-    // a directional light cascade's casters, one thread per slot: those that can shadow the cascade's rect, at least
+    // a directional light cascade's casters, one thread per slot: those that can shadow the cascade's rects, at least
     // 2 texels wide (the filter averages smaller ones away)
     const uint i = linear_group(gid, p.max_dispatch) * GROUP + lane;
     if (i >= p.slot_count) { return; }
@@ -304,7 +304,7 @@ void cs_cull_instances(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, ui
     Instance* inst = (Instance*)globals.instances + i;
     MeshPart* part = (MeshPart*)globals.mesh_parts + inst.part;
     if ((inst.flags & TAU_INSTANCE_NO_SHADOW) != 0u) { return; }
-    const DirLightCascade c = ((DirLightCascades*)globals.dir_light_cascades).cascades[p.cascade];
+    DirLightCascade* c = &((DirLightCascades*)globals.dir_light_cascades).cascades[p.cascade];
     const float texel = c.info.x;
     const float3 e = rec.aabb_max - rec.aabb_min;
     if (max(e.x, max(e.y, e.z)) < 2.0f * texel || !cascade_box_visible(c, rec.aabb_min, rec.aabb_max)) { return; }
@@ -388,7 +388,7 @@ void cs_cull_clusters(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
             if ((p.flags & TAU_CULL_CASCADE) != 0u)
             {
                 DirLightCascades* cascades = (DirLightCascades*)globals.dir_light_cascades;
-                visible = cascade_box_visible(cascades.cascades[p.cascade], c - r, c + r);
+                visible = cascade_box_visible(&cascades.cascades[p.cascade], c - r, c + r);
             }
             if (faces)
             {

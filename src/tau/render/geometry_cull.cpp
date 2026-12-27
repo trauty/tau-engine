@@ -560,23 +560,18 @@ namespace tau::renderer::geometry_cull
         return true;
     }
 
-    void cull_cascade(graph::graph_t& g, const view_t& v, u32 cascade, graph::buffer_h cascades)
+    void cull_cascade(graph::graph_t& g, const view_t& v, u32 cascade)
     {
         using graph::access_e;
         add_counters_clear(g, v.counters, "CascadeCullClear");
-        // a cascade that keeps its quadrant skips the instance pass; the cleared counters then draw nothing
         graph::pass_h pass =
-            add_dispatch(g, "CascadeCullInstances", v, g_instances, 0, 0, -1, (v.slots + GROUP - 1) / GROUP, cascade,
-                         cascades, offsetof(gpu::DirLightCascades, renders) + cascade * 4);
+            add_dispatch(g, "CascadeCullInstances", v, g_instances, 0, 0, -1, (v.slots + GROUP - 1) / GROUP, cascade);
         use_tables(g, pass, v);
-        graph::use(g, pass, cascades, access_e::STORAGE_READ);
-        graph::use(g, pass, cascades, access_e::CONDITIONAL);
         graph::use(g, pass, v.batches, access_e::STORAGE_WRITE);
         add_dispatch(g, "CascadeCullArgs", v, g_args, 0, 0, -1, 1, cascade);
         pass = add_dispatch(g, "CascadeCullClusters", v, g_clusters, 0, 0, dispatch_offset(TAU_CC_DISPATCH_CLUSTERS_0),
                             0, cascade);
         use_tables(g, pass, v);
-        graph::use(g, pass, cascades, access_e::STORAGE_READ);
         graph::use(g, pass, v.batches, access_e::STORAGE_READ);
         graph::use(g, pass, v.clusters, access_e::STORAGE_WRITE);
         add_dispatch(g, "CascadeCullArgs", v, g_args, 0, 1, -1, 1, cascade);

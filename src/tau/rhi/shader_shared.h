@@ -31,7 +31,9 @@
 #define TAU_SAMPLER_LINEAR_CLAMP 1
 #define TAU_SAMPLER_NEAREST_REPEAT 2
 #define TAU_SAMPLER_NEAREST_CLAMP 3
-#define TAU_SAMPLER_COUNT 4
+// bilinear over the texels' depth tests (1: the reference is not behind the texel); shaders only, not a material's
+#define TAU_SAMPLER_DEPTH_COMPARE 4
+#define TAU_SAMPLER_COUNT 5
 
 // debug views: one list, three readers (the C++ enum, the editor's dropdown, the runner's --view)
 // label, key and the two property columns are only ever expanded by C++; values stay contiguous (the dropdown
@@ -176,7 +178,7 @@ TAU_SHARED_CHECK(TAU_CULL_BUCKETS + 1u <= TAU_CULL_GROUP);
 #define TAU_CULL_CONES 4u
 #define TAU_CULL_LOD_HISTORY 8u // the per-slot levels hold last frame's
 #define TAU_CULL_CASCADE                                                                                               \
-    16u // a directional light cascade's casters: its rect and texel size from the cascade buffer, one phase
+    16u // a directional light cascade's casters: its map and texel size from the cascade buffer, one phase
 #define TAU_CULL_LIGHT_FACES 32u // light faces' casters: CullParams.pairs instead of the slots, one phase
 // the lists keep their input order (the main view's: draw order decides exact depth ties), see CullParams.order
 #define TAU_CULL_ORDERED 64u
@@ -713,23 +715,27 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 // a view region pixel (regions.h) reads its region's own cascades (GlobalData.region_dir_lights)
 #define TAU_DIR_LIGHT_REGION_MAPS 8u
 
-// directional light cascades (dir_light_shadows.slang): orthographic, in the 2x2 quadrants of one depth atlas, depth 0
-// towards the directional light
-#define TAU_DIR_LIGHT_CASCADES 4u
-#define TAU_DIR_LIGHT_SPLIT_NEAR 0.05f
+// directional light cascades (dir_light_shadows.slang): orthographic, in the tiles of one depth atlas (two rows), depth
+// 0 towards the directional light; each reaches twice as far as the one before. At most:
+#define TAU_DIR_LIGHT_CASCADES 8u
+// the parts of a cascade's map drawn in a frame at most
+#define TAU_DIR_LIGHT_RECTS 8u
 // filter radius cap in cascade texels
 #define TAU_DIR_LIGHT_SHADOW_MAX_RADIUS 16.0f
-// texels a PCSS lookup reads around its centre (rotated taps + a gather's 1.5): lookups stay this far inside the drawn
-// rect, which reaches this far past the view's slice
+// texels a PCSS lookup reads around its centre (rotated taps + a gather's 1.5)
 #define TAU_DIR_LIGHT_SHADOW_REACH (TAU_DIR_LIGHT_SHADOW_MAX_RADIUS + 1.5f)
 // the min / max kernel (shadow_minmax.slang): its level l holds one texel per (BASE_CELL << l)^2 atlas texels, level 0
 // its 2x2 threads of 4x4 texels; one group reduces a tile of the coarsest cell
 #define TAU_SHADOW_MINMAX_BASE_CELL 8u
 #define TAU_SHADOW_MINMAX_TILE 64u
+// groups per row of its dispatch
+#define TAU_SHADOW_MINMAX_ROW 1024u
 // the atlas's min / max pyramid (PCSS's exact early-out), the kernel's levels from 0; a lookup reads the 2x2 cells of
 // the finest level whose cell spans its footprint's diameter
 #define TAU_DIR_LIGHT_MINMAX_LEVELS 4u
 #define TAU_DIR_LIGHT_MINMAX_CELL TAU_SHADOW_MINMAX_BASE_CELL
+// what the coarsest level answers around a point, texels
+#define TAU_DIR_LIGHT_MINMAX_REACH 32.0f
 // the local lights' shadow atlas (light_shadows.slang): square faces, 6 per group; a point, tube or rect light takes a
 // group (its cube faces: +x, -x, +y, -y, +z, -z), a spot one face of a group of spots. Perspective depth over
 // [near, range], 0 at near, linear in 1 / z; near: tau_shadow.slang light_shadow_near, at least NEAR
@@ -799,11 +805,6 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_SKY_LOD_BIAS 0.0f
 // the largest face side the SH projects from
 #define TAU_SKY_SH_SIZE 32u
-// DirLightFitParams.flags
-#define TAU_DIR_LIGHT_FIT_RESET 1u           // the atlas and the fit state hold nothing: every cascade renders
-#define TAU_DIR_LIGHT_FIT_CASTERS_CHANGED 2u // changes missed (another scene, frames left out): all cascades stale
-#define TAU_DIR_LIGHT_FIT_BOXES 32u          // changed casters' boxes tested per cascade; past it the last one grows
-#define TAU_DIR_LIGHT_FIT_REGION 4u          // a view region's: no pixel in its depth range, nothing renders
 
 // an instance index naming none (a ray's miss, a surface whose instance the context does not know)
 #define TAU_INSTANCE_NONE 0xFFFFFFFFu

@@ -1308,7 +1308,7 @@ tau::options::save();                           // keeps them ("Options" above)
 
 A switch at runtime compiles nothing (every kernel is built before the first frame); what the old settings
 needed is freed 8 frames after the settings stop changing, so memory matches a start with the new ones.
-`--preset=NAME` and `--set PATH=VALUE` (`shadows.split_lambda=0.5`, `debug.gi.freeze=true`) work in the runtime,
+`--preset=NAME` and `--set PATH=VALUE` (`shadows.first_cascade=2.5`, `debug.gi.freeze=true`) work in the runtime,
 the runner and the editor; a `--set` field stays at its value (`pinned()`, `debug_pinned()`) and out of the saved
 layers. The runner's `--switch-preset=FRAME,NAME` switches during a run. The debug switches (`render_debug_t`) have
 their own user layer: `set_debug()`, `save_debug()` / `load_debug()`.

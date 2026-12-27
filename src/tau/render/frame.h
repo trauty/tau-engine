@@ -454,7 +454,8 @@ namespace tau::renderer::frame
         struct dir_light_t
         {
             graph::image_h atlas;
-            graph::buffer_h cascades;
+            // gpu::DirLightCascades, this frame's
+            VkDeviceAddress cascades = 0;
             // PCSS: the atlas's min / max pyramid (TAU_DIR_LIGHT_MINMAX_LEVELS mips)
             graph::image_h minmax;
             // PCSS: the filtered visibility the lighting reads, x (dir_light_shadow_filter.h); invalid: the inline PCF
@@ -463,7 +464,7 @@ namespace tau::renderer::frame
             struct region_maps_t
             {
                 graph::image_h atlas;
-                graph::buffer_h cascades;
+                VkDeviceAddress cascades = 0;
                 graph::image_h minmax;
             } regions[TAU_REGIONS_MAX];
             u32 region_count = 0;

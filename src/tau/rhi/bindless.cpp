@@ -52,7 +52,7 @@ namespace tau::renderer::bindless
             return hw;
         }
 
-        VkSampler make_sampler(VkFilter filter, VkSamplerAddressMode address)
+        VkSampler make_sampler(VkFilter filter, VkSamplerAddressMode address, bool depth_compare = false)
         {
             const VkSamplerCreateInfo info = {
                 .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
@@ -62,9 +62,10 @@ namespace tau::renderer::bindless
                 .addressModeU = address,
                 .addressModeV = address,
                 .addressModeW = address,
-                .anisotropyEnable = VK_TRUE,
-                .maxAnisotropy = ctx.properties.limits.maxSamplerAnisotropy,
-                .compareOp = VK_COMPARE_OP_ALWAYS,
+                .anisotropyEnable = depth_compare ? VK_FALSE : VK_TRUE,
+                .maxAnisotropy = depth_compare ? 1.0f : ctx.properties.limits.maxSamplerAnisotropy,
+                .compareEnable = depth_compare ? VK_TRUE : VK_FALSE,
+                .compareOp = depth_compare ? VK_COMPARE_OP_LESS_OR_EQUAL : VK_COMPARE_OP_ALWAYS,
                 .maxLod = VK_LOD_CLAMP_NONE,
                 .borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK,
             };
@@ -232,6 +233,8 @@ namespace tau::renderer::bindless
             make_sampler(VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_REPEAT);
         g_samplers[static_cast<u32>(sampler_type_e::NEAREST_CLAMP)] =
             make_sampler(VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+        g_samplers[static_cast<u32>(sampler_type_e::DEPTH_COMPARE)] =
+            make_sampler(VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, true);
 
         constexpr u32 COUNT = static_cast<u32>(sampler_type_e::COUNT);
         VkDescriptorImageInfo sampler_infos[COUNT] = {};

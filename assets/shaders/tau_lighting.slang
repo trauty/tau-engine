@@ -20,12 +20,11 @@ __exported import tau_tier;
 public float3 eval_any_brdf_cos(float3 n, float3 v, float3 l, SurfaceBrdf b)
 { return b.roughness < 0.0f ? eval_diffuse_cos(n, l, b.albedo) : eval_brdf_cos(n, v, l, b); }
 
-// off the surface along the geometric normal, scaled with the position's magnitude
-public float3 offset_ray_origin(float3 p, float3 ng)
-{
-    const float scale = 1e-4f * max(1.0f, max(abs(p.x), max(abs(p.y), abs(p.z))));
-    return p + ng * (2e-3f + scale);
-}
+// how far off a surface at p a ray starts, scaled with the position's magnitude
+public float ray_offset(float3 p) { return 2e-3f + 1e-4f * max(1.0f, max(abs(p.x), max(abs(p.y), abs(p.z)))); }
+
+// off the surface along the geometric normal
+public float3 offset_ray_origin(float3 p, float3 ng) { return p + ng * ray_offset(p); }
 
 // the surface a screen pixel's rays leave: its visibility-buffer id, whose drawn level may lie inside level 0 (what
 // rays see) by up to that level's error; clusters 0: level 0 (a ray hit)
@@ -65,7 +64,7 @@ public float drawn_lod_error(DrawnLod d)
 // instance, inside geometry: the start lay inside level 0, nothing): from the drawn surface
 public float3 offset_ray_origin(float3 p, float3 ng, DrawnLod d)
 {
-    const float base = 2e-3f + 1e-4f * max(1.0f, max(abs(p.x), max(abs(p.y), abs(p.z))));
+    const float base = ray_offset(p);
     const float err = drawn_lod_error(d);
     if (err <= base) { return p + ng * base; }
     const float3 o = p + ng * err;
@@ -561,7 +560,7 @@ public float dir_light_visibility_coarse(DirLightMaps m, float3 pos, float3 ng)
     if ((globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) != 0u)
     {
         float vis;
-        if (dir_light_shadow_coarse(m, pos, ng, 2.0f, 0.5f, vis)) { return vis; }
+        if (dir_light_shadow_coarse(m, pos, ng, 0.5f, vis)) { return vis; }
     }
     return trace_visible(offset_ray_origin(pos, ng), globals.dir_light_direction.xyz, 1e5f, TAU_RAY_MASK_SHADOW) ? 1.0f
                                                                                                              : 0.0f;
@@ -587,7 +586,7 @@ public float dir_light_visibility_volume(DirLightMaps m, float3 pos)
     }
     if (m.region != 0u && m.region_cascades == 0u) { m = dir_light_maps(); }
     float vis;
-    dir_light_shadow_coarse(m, pos, 0.0f, 1.0f, 1.0f, vis);
+    dir_light_shadow_coarse(m, pos, 0.0f, 1.0f, vis);
     return vis;
 }
 

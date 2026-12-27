@@ -11,7 +11,7 @@
                 },
                 "dir_light_resolution": {
                     "ty": 1,
-                    "v": 1024
+                    "v": 1536
                 },
                 "dir_light_filter": {
                     "ty": 0,

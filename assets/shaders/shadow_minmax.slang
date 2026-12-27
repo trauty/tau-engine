@@ -1,5 +1,5 @@
 // a depth atlas's (min, max) cells (the shadow filters' exact early-out), rebuilt for what was rendered this frame:
-// the directional light's quadrants (dir_light_shadows.cpp) or a list of the local atlas's blocks (light_shadows.cpp)
+// a list of the directional light atlas's blocks (dir_light_shadows.cpp) or the local one's (light_shadows.cpp)
 import tau_globals;
 
 #include "tau/rhi/shader_shared.h"
@@ -12,24 +12,14 @@ groupshared float2 gs_minmax[16 * 16];
 void cs_shadow_minmax(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID, uint gi: SV_GroupIndex)
 {
     const ShadowMinMaxParams p = getBufferAs<ShadowMinMaxParams>(pc.object_buffer)[0];
-    uint2 block = gid.xy;
-    if (p.blocks != 0u)
-    {
-        const uint b = ((uint*)p.blocks)[gid.x];
-        block = uint2(b & 0xFFFFu, b >> 16);
-    }
-    else
-    {
-        // the quadrants the fit did not render keep theirs
-        const uint half_tiles = p.atlas_res / (2u * TAU_SHADOW_MINMAX_TILE);
-        const uint quadrant = (gid.x >= half_tiles ? 1u : 0u) + (gid.y >= half_tiles ? 2u : 0u);
-        if (p.all == 0u && ((DirLightCascades*)p.cascades).renders[quadrant] == 0u) { return; }
-    }
+    const uint at = gid.y * TAU_SHADOW_MINMAX_ROW + gid.x;
+    if (at >= p.block_count) { return; }
+    const uint b = ((uint*)p.blocks)[at];
+    const uint2 block = uint2(b & 0xFFFFu, b >> 16);
 
     Texture2D atlas = getTexture(p.atlas);
     SamplerState smp = getSampler(SAMPLER_LINEAR_CLAMP);
     const uint2 t0 = block * TAU_SHADOW_MINMAX_TILE + gtid.xy * 4u;
-    const float inv = 1.0f / float(p.atlas_res);
     float lo = 1.0f;
     float hi = 0.0f;
     for (uint j = 0; j < 2; j++)
@@ -37,7 +27,7 @@ void cs_shadow_minmax(uint3 gid: SV_GroupID, uint3 gtid: SV_GroupThreadID, uint 
         for (uint i = 0; i < 2; i++)
         {
             // the gather at the shared corner of texels (2i, 2j) .. (2i + 1, 2j + 1)
-            const float4 d = atlas.GatherRed(smp, float2(t0 + uint2(2u * i + 1u, 2u * j + 1u)) * inv);
+            const float4 d = atlas.GatherRed(smp, float2(t0 + uint2(2u * i + 1u, 2u * j + 1u)) * p.inv_atlas);
             lo = min(lo, min(min(d.x, d.y), min(d.z, d.w)));
             hi = max(hi, max(max(d.x, d.y), max(d.z, d.w)));
         }

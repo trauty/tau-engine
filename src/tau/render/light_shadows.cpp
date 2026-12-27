@@ -937,8 +937,10 @@ namespace tau::renderer::light_shadows
             const graph::graph_t& g = *rc.graph;
             gpu::ShadowMinMaxParams p = {
                 .blocks = m.blocks,
+                .inv_atlas = {1.0f / static_cast<f32>(graph::extent(g, m.atlas).width),
+                              1.0f / static_cast<f32>(graph::extent(g, m.atlas).height)},
+                .block_count = m.count,
                 .atlas = graph::sampled_id(g, m.atlas),
-                .atlas_res = graph::extent(g, m.atlas).width,
                 .first_level = TAU_LIGHT_SHADOW_MINMAX_LEVEL,
                 .levels = TAU_LIGHT_SHADOW_MINMAX_LEVEL + 1u,
             };

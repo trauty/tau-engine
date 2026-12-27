@@ -47,6 +47,12 @@ static const float YOUNG = 4.0f;
 static const uint LIST_RAYS = 0u;
 static const uint LIST_TILES = 1u;
 
+// a pixel of the ray list and how many rays it gets (1 to MAX_RAYS)
+static const uint MAX_RAYS = 4u;
+uint pack_rays(uint2 px, uint rays) { return px.x | px.y << 15u | (rays - 1u) << 30u; }
+uint2 rays_pixel(uint v) { return uint2(v & 0x7FFFu, (v >> 15u) & 0x7FFFu); }
+uint rays_count(uint v) { return (v >> 30u) + 1u; }
+
 uint2 tile_grid() { return (globals.render_size + 7u) / 8u; }
 uint list_base(uint list)
 { return 2u * TAU_LIST_HEAD + (list == LIST_RAYS ? 0u : 64u * tile_grid().x * tile_grid().y); }
@@ -62,8 +68,14 @@ float dir_light_ray<let SWAYS : bool>(float3 pos, float3 ng, float2 noise, float
     const float r = globals.dir_light_tan * sqrt(noise.x);
     const float a = noise.y * (2.0f * PI);
     const float3 dir = normalize(l + t1 * (r * cos(a)) + t2 * (r * sin(a)));
-    if (dot(dir, ng) <= 0.0f) { return 0.0f; }
-    return trace_visible(drawn_ray_origin<SWAYS>(pos, ng, lod), dir, length, TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
+    const float facing = dot(dir, ng);
+    if (facing <= 0.0f) { return 0.0f; }
+    // as far off the surface, but along the ray: along the normal it moves the shadow's edge, the more the flatter the
+    // light, and the maps' edges beside it do not
+    const float off = ray_offset(pos);
+    const float along = off / max(facing, 0.1f);
+    const float3 start = drawn_ray_origin<SWAYS>(pos, ng, lod) + dir * along - ng * min(along * facing, off);
+    return trace_visible(start, dir, length, TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
 }
 
 // a pixel's surface in the world, the cascades it reads
@@ -107,13 +119,20 @@ void cs_dir_light_vis<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID, uint3 
     uint kind = 0u;
     // of the pixel's ray
     float length = 0.0f;
+    uint ray_count = 1u;
     if (depth > 0.0f)
     {
         const ShadowPoint s = shadow_point<REGIONS>(p, px, depth);
         if (dot(s.ng, globals.dir_light_direction.xyz) > 0.0f)
         {
             const uint minmax = s.maps.minmax != TAU_BINDLESS_NONE ? s.maps.minmax : p.minmax;
-            const bool exact = dir_light_shadow_pcss(s.maps, s.pos, s.ng, px, minmax, v, length);
+            float width;
+            const bool exact = dir_light_shadow_pcss(s.maps, s.pos, s.ng, px, minmax, v, length, width);
+            // one per three pixels of half the edge's width on the screen, wider where the light is flat on the surface:
+            // on a thinner edge the grain of one does not show
+            const float pixel = globals.pixel_spread * distance(view_rel(px, depth), float3(0.0f));
+            const float facing = max(dot(s.ng, globals.dir_light_direction.xyz), 0.1f);
+            ray_count = clamp(uint(ceil(width / (3.0f * pixel * facing))), 1u, MAX_RAYS);
             kind = !exact ? TILE_SAMPLED : v > 0.0f ? TILE_LIT : TILE_SHADOWED;
         }
     }
@@ -126,7 +145,7 @@ void cs_dir_light_vis<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID, uint3 
         uint at = 0u;
         if (WaveIsFirstLane()) { at = list_grow(lists, LIST_RAYS, rays, 64u); }
         at = WaveReadLaneFirst(at) + WavePrefixCountBits(ray);
-        if (ray) { lists[list_base(LIST_RAYS) + at] = pack_px(px); }
+        if (ray) { lists[list_base(LIST_RAYS) + at] = pack_rays(px, ray_count); }
     }
     kind = WaveActiveBitOr(kind);
     if (WaveIsFirstLane()) { InterlockedOr(gs_tile, kind); }
@@ -174,13 +193,22 @@ void cs_dir_light_rays<let REGIONS : bool, let SWAYS : bool>(uint3 gid: SV_Group
     uint* lists = (uint*)p.lists;
     const uint at = list_group(gid.xy) * 64u + gi;
     if (at >= list_count(lists, LIST_RAYS)) { return; }
-    const uint2 px = unpack_px(lists[list_base(LIST_RAYS) + at]);
+    const uint entry = lists[list_base(LIST_RAYS) + at];
+    const uint2 px = rays_pixel(entry);
     const ShadowPoint s = shadow_point<REGIONS>(p, px, getTexture(p.depth).Load(int3(px, 0)).r);
     const uint id = p.vis != TAU_BINDLESS_NONE ? getStorageImageUint(p.vis)[px] : TAU_VIS_NONE;
     RWTexture2D<float4> raw = getStorageImage(p.raw);
     const float2 r = raw[px].xy;
-    const float vis =
-        r.x * dir_light_ray<SWAYS>(s.pos, s.ng, screen_noise(px, NOISE_SHADOW), r.y, drawn_lod(p.clusters, id));
+    const uint rays = rays_count(entry);
+    const float2 noise = screen_noise(px, NOISE_SHADOW);
+    const DrawnLod lod = drawn_lod(p.clusters, id);
+    float vis = 0.0f;
+    for (uint i = 0; i < rays; i++)
+    {
+        const float2 at = float2((float(i) + noise.x) / float(rays), frac(noise.y + float(i) * 0.61803399f));
+        vis += dir_light_ray<SWAYS>(s.pos, s.ng, at, r.y, lod);
+    }
+    vis *= r.x / float(rays);
     raw[px] = float4(vis, 0.0f, 0.0f, 0.0f);
 }
 
@@ -336,12 +364,9 @@ void cs_dir_light_vis_view(uint3 tid: SV_DispatchThreadID)
         if (v < 0.0f) { c = float3(0.25f, 0.0f, 0.0f); }
         else
         {
-            const float border =
-                (p.albedo != TAU_BINDLESS_NONE ? TAU_DIR_LIGHT_SHADOW_REACH : 4.0f) / float(globals.dir_light_shadow_res);
-            DirLightCascade sc;
-            float4 q;
-            const bool mapped = (globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) != 0u &&
-                                dir_light_cascade_at(dm, pos, ng, border, sc, q) >= 0;
+            float share;
+            const bool mapped =
+                (globals.dir_light_flags & TAU_DIR_LIGHT_MAPS) != 0u && dir_light_cascade_at(dm, pos, share) >= 0;
             c = mapped ? float3(v) : float3(0.6f, 0.7f, 1.0f) * v;
         }
     }

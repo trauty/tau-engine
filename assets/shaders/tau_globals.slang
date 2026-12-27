@@ -7,6 +7,8 @@ __exported import tau_math;
 
 [[vk::binding(0, 0)]]
 public SamplerState global_samplers[];
+[[vk::binding(0, 0)]]
+public SamplerComparisonState global_compare_samplers[];
 [[vk::binding(1, 0)]]
 public Texture2D global_textures[];
 [[vk::binding(1, 0)]]
@@ -57,6 +59,8 @@ public RWTexture2DArray<float4> getStorageImageArray(uint id)
 public RWTexture2DArray<uint> getStorageImageArrayUint(uint id)
 { return global_storage_images_array_uint[NonUniformResourceIndex(id)]; }
 public SamplerState getSampler(uint id) { return global_samplers[NonUniformResourceIndex(id)]; }
+public SamplerComparisonState getDepthCompareSampler()
+{ return global_compare_samplers[TAU_SAMPLER_DEPTH_COMPARE]; }
 
 public struct Buffer<T>
 {

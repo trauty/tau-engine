@@ -102,9 +102,10 @@ public uint select_lod(CullParams* p, MeshPart* part, float3 bmin, float3 bmax, 
     return clamp(last, lo, hi);
 }
 
-// a box can shadow the cascade's drawn rect (lookups read only inside it)
-public bool cascade_box_visible(DirLightCascade c, float3 bmin, float3 bmax)
+// a box can shadow what is drawn of the cascade's map
+public bool cascade_box_visible(DirLightCascade* c, float3 bmin, float3 bmax)
 {
+    const float4x4 view_proj = c.view_proj;
     float2 lo = 1e30f;
     float2 hi = -1e30f;
     float zmin = 1e30f;
@@ -112,13 +113,20 @@ public bool cascade_box_visible(DirLightCascade c, float3 bmin, float3 bmax)
     {
         const float3 v = float3((k & 1u) != 0u ? bmax.x : bmin.x, (k & 2u) != 0u ? bmax.y : bmin.y,
                                 (k & 4u) != 0u ? bmax.z : bmin.z);
-        const float4 q = mul(c.view_proj, float4(v, 1.0f));
+        const float4 q = mul(view_proj, float4(v, 1.0f));
         const float2 uv = q.xy * 0.5f + 0.5f;
         lo = min(lo, uv);
         hi = max(hi, uv);
         zmin = min(zmin, q.z);
     }
-    return !(hi.x < c.rect.x || hi.y < c.rect.y || lo.x > c.rect.z || lo.y > c.rect.w || zmin > 1.0f);
+    if (zmin > 1.0f) { return false; }
+    const uint n = c.rect_count;
+    for (uint i = 0; i < n; i++)
+    {
+        const float4 rect = c.rects[i];
+        if (all(hi >= rect.xy) && all(lo <= rect.zw)) { return true; }
+    }
+    return false;
 }
 
 // the coarsest level whose error (mesh units) stays within allowed

@@ -191,7 +191,7 @@ namespace tau::renderer::settings
             }
         }
 
-        // "shadows.split_lambda=0.5" -> {"shadows": {"split_lambda": 0.5}}
+        // "shadows.first_cascade=2.5" -> {"shadows": {"first_cascade": 2.5}}
         // the value is JSON when it parses, a string otherwise (enum names)
         bool override_layer(std::string_view text, nlohmann::json& out)
         {
@@ -765,16 +765,20 @@ namespace tau::reflection
                 tooltip("The directional light's cascades. Off: one ray towards the directional light"))
             .field<&shadows_t::dir_light_resolution>(
                 label("Directional Light Resolution"), range(TAU_SHADOW_MINMAX_TILE, 8192), units::TEXELS,
-                tooltip("A cascade's side (the atlas is twice that), in steps of 64"))
+                tooltip("A cascade's side, in steps of 64"))
             .field<&shadows_t::distance_scale>(min(0.01), tooltip("Multiplies the scene's base shadow distance"))
-            .field<&shadows_t::split_lambda>(range(0.0, 1.0), tooltip("0: uniform cascade splits, 1: logarithmic"))
+            .field<&shadows_t::first_cascade>(
+                label("First Cascade Reach"), min(0.5), units::METRES,
+                tooltip(
+                    "How far around the camera the sharpest cascade reaches at most; each further one twice as far, "
+                    "up to the shadow distance"))
             .field<&shadows_t::lod_error_texels>(
                 label("LOD Error"), min(0.0), units::TEXELS,
                 tooltip("The coarsest level whose error stays below this many cascade texels. 0: level 0"))
             .field<&shadows_t::dir_light_filter>(label("Directional Light Filter"))
             .field<&shadows_t::region_cascades>(
                 label("View Link Cascades"),
-                tooltip("A view link's far side gets directional light cascades of its own, fitted to its pixels (an "
+                tooltip("A view link's far side gets directional light cascades of its own, around its camera (an "
                         "atlas per far side on screen). Off: the view's, a ray outside them"))
             .field<&shadows_t::pcss_history>(label("PCSS History"), min(0.0), units::SECONDS,
                                              tooltip("PCSS: seconds of history per pixel. 0: this frame's taps only"))

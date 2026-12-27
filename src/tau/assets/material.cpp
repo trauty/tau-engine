@@ -312,7 +312,7 @@ namespace tau
         for (u32 i = 0; i < header.sampler_count && in.ok; i++)
         {
             const cooked_sampler_bind_t bind = in.read<cooked_sampler_bind_t>();
-            if (bind.sampler_value >= static_cast<u32>(sampler_type_e::COUNT)) { in.fail(); }
+            if (bind.sampler_value >= static_cast<u32>(sampler_type_e::DEPTH_COMPARE)) { in.fail(); }
             if (!in.ok) { break; }
             mat.set_sampler(bind.name_hash, static_cast<sampler_type_e>(bind.sampler_value));
             mat.authored_properties.push_back(bind.name_hash);

@@ -120,7 +120,7 @@ namespace tau::gpu
         // they are used
         uint64_t dir_light_cascades; // DirLightCascades
         uint dir_light_atlas;        // sampled id, depth
-        uint dir_light_shadow_res;   // a cascade's side in texels, the atlas is twice that
+        uint dir_light_shadow_res;   // a cascade's side in texels
         float dir_light_cos;         // the directional light's disc: cos and tan of its angular radius
         float dir_light_tan;
 
@@ -1903,73 +1903,40 @@ namespace tau::gpu
         uint64_t planes; // float4 per instance slot (scene::clip_planes): a TAU_INSTANCE_CLIPPED one's kept side
     };
 
-    // one directional light cascade as fitted (dir_light_shadows.slang cs_dir_light_fit)
+    // one directional light cascade (dir_light_shadows.cpp fit)
     struct DirLightCascade
     {
-        float4x4 view_proj; // world -> cascade clip: xy in [-1, 1] (its atlas quadrant), z in [0, 1] from the
-                            // directional light
-        float4 info;        // x texel size (m), y depth range (m)
-        float4 rect;        // cascade uv (min, max) whose casters were drawn: lookups outside it read as outside
-        float4 direction;   // towards the light as fitted: a slowly turning light refits it once it matters
+        float4x4 view_proj; // world -> cascade clip: xy in [-1, 1] (its atlas tile), z in [0, 1] from the directional
+                            // light
+        float4 info;        // x texel size (m), y depth range (m), zw its tile's corner in the atlas (texels)
+        float reach;        // texels around a point its casters' penumbrae come from
+        uint wide;          // the cascade whose depth range holds every caster above this one's points
+        uint rect_count;
+        uint _pad;
+        float4 rects[TAU_DIR_LIGHT_RECTS]; // uv (min, max) drawn this frame, for its casters' cull
     };
 
-    // the fit's output and its state across frames, in a renderer-owned buffer
+    // a view's: a point reads the first cascade that reaches it from the eye
     struct DirLightCascades
     {
         DirLightCascade cascades[TAU_DIR_LIGHT_CASCADES];
-        // per cascade non-zero when it renders this frame: the conditional-rendering predicate of its quadrant's clear
-        uint renders[TAU_DIR_LIGHT_CASCADES];
-        uint fitted;     // 0: the cascades hold nothing yet
-        uint stale_mask; // cascades whose casters changed since they last rendered
-        uint _pad[2];
-    };
-
-    // dir_light_shadows.slang's cs_dir_light_fit
-    struct DirLightFitParams
-    {
-        float4x4 inv_view; // the main camera's
-        float4 bounds_min; // every instance's world box
-        float4 bounds_max;
-        float4 direction; // towards the light
-        float tan_x;      // the half angles' tangents
-        float tan_y;
-        float near_z; // reverse infinite projection: view depth = near_z / depth
-        float max_dist;
-        uint64_t range;    // the depth reduce's (min, max) depth bits
-        uint64_t cascades; // DirLightCascades
-        uint res;
-        uint frame;
-        uint flags;         // TAU_DIR_LIGHT_FIT_*
-        float split_lambda; // 0 uniform, 1 logarithmic
-        uint64_t boxes;     // float4 lo, hi pairs: what casters changed since the last fit
-        uint box_count;
-        uint _pad;
-    };
-
-    // dir_light_shadows.slang's cs_depth_reduce
-    struct DepthReduceParams
-    {
-        uint64_t out; // uint2 (min, max) depth bits, (~0, 0) before
-        uint2 size;
-        uint depth;      // sampled id
-        uint region_ids; // storage id, R8_UINT: only pixels of region count; 0: every pixel
-        uint region;
-        uint _pad[3];
+        float4 eye;       // xyz, w 1 / the first one's reach^2: each reaches twice as far as the one before
+        float2 inv_atlas; // 1 / the atlas's size (texels)
+        uint first;       // drawn: first .. last
+        uint last;
     };
 
     // shadow_minmax.slang's cs_shadow_minmax: a depth atlas's (min, max) cells, one group per TAU_SHADOW_MINMAX_TILE^2
     // texel block rendered this frame
     struct ShadowMinMaxParams
     {
-        uint64_t cascades; // directional light (blocks 0): DirLightCascades.renders[] picks the quadrants
-        uint64_t blocks;   // else: the blocks, x | y << 16 in block units
-        uint atlas;        // sampled id, depth
-        uint atlas_res;
+        uint64_t blocks;  // x | y << 16 in block units, TAU_SHADOW_MINMAX_ROW groups per row of the dispatch
+        float2 inv_atlas; // 1 / the atlas's size (texels)
         uint out[4];      // storage ids: out[k] is level first_level + k (TAU_SHADOW_MINMAX_BASE_CELL << level texels)
-        uint all;         // directional light: every quadrant (a new pyramid)
+        uint block_count;
+        uint atlas;       // sampled id, depth
         uint first_level; // levels below are reduced, not stored
         uint levels;      // reduced up to here
-        uint _pad;
     };
 
     // exposure.slang, one per view across frames; next and used land in the next frame's GlobalData.exposure and
@@ -2092,11 +2059,9 @@ namespace tau::gpu
     X(TransparentLightEntry, 16)                                                                                       \
     X(TransparentLightParams, 24)                                                                                      \
     X(OutlineParams, 96)                                                                                               \
-    X(DirLightCascade, 112)                                                                                            \
-    X(DirLightCascades, 480)                                                                                           \
-    X(DirLightFitParams, 176)                                                                                          \
-    X(DepthReduceParams, 40)                                                                                           \
-    X(ShadowMinMaxParams, 56)                                                                                          \
+    X(DirLightCascade, 224)                                                                                            \
+    X(DirLightCascades, 1824)                                                                                          \
+    X(ShadowMinMaxParams, 48)                                                                                          \
     X(ExposureState, 1056)                                                                                             \
     X(ExposureParams, 64)                                                                                              \
     X(DirLightVisParams, 72)                                                                                           \

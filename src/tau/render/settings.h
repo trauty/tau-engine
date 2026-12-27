@@ -29,7 +29,7 @@ namespace tau::renderer
         bool dir_light_maps = true;
         u32 dir_light_resolution = 2048;
         f32 distance_scale = 1.0f;
-        f32 split_lambda = 0.8f;
+        f32 first_cascade = 5.0f;
         f32 lod_error_texels = 1.0f;
         dir_light_filter_e dir_light_filter = dir_light_filter_e::PCSS;
         // view regions (regions.h) read cascades of their own, fitted to their pixels through their cameras (an atlas
@@ -222,7 +222,7 @@ namespace tau::renderer
         u32 budget_mb = 2048;
     };
 
-    // the --set path is <member>.<field>, e.g. shadows.split_lambda
+    // the --set path is <member>.<field>, e.g. shadows.first_cascade
     struct graphics_settings_t
     {
         renderer_settings_t renderer;
@@ -334,7 +334,7 @@ namespace tau::renderer::settings
     {
         // empty: the table's default
         std::string preset;
-        // "shadows.split_lambda=0.5"
+        // "shadows.first_cascade=2.5"
         std::vector<std::string> overrides;
     };
 
@@ -343,7 +343,7 @@ namespace tau::renderer::settings
     {
         // reflection::path_hash from the settings struct (render_debug_t's: without debug.)
         u32 path = 0;
-        // as given: "shadows.split_lambda=0.5"
+        // as given: "shadows.first_cascade=2.5"
         std::string text;
     };
 
