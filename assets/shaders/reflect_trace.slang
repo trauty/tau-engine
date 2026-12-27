@@ -28,6 +28,7 @@ import tau_reflection_hit;
 import tau_regions;
 import tau_rgb9e5;
 import tau_screen_ambient;
+import tau_sway_rays;
 import tau_sky;
 import tau_trace;
 import tau_view;
@@ -477,7 +478,7 @@ void cs_reflect_lists(uint3 tid: SV_DispatchThreadID, uint3 gid: SV_GroupID, uin
     if (ray) { lists[list_base(p, LIST_RAYS) + gs_ray_base + at] = pack_px(q); }
 }
 
-void reflect_trace<let MODE : int, let REGIONS : bool, let FOG : bool>(uint2 gid, uint thread)
+void reflect_trace<let MODE : int, let REGIONS : bool, let FOG : bool, let SWAYS : bool>(uint2 gid, uint thread)
 {
     const ReflectParams p = params;
     uint2 tid;
@@ -507,7 +508,8 @@ void reflect_trace<let MODE : int, let REGIONS : bool, let FOG : bool>(uint2 gid
     // above the geometric surface
     if (dot(l, ng) <= 0.0f) { l = reflect(l, ng); }
 
-    const float3 origin = offset_ray_origin(pos, ng, drawn_lod(p.clusters, getStorageImageUint(p.vis)[px]));
+    const DrawnLod lod = drawn_lod(p.clusters, getStorageImageUint(p.vis)[px]);
+    const float3 origin = offset_ray_origin(pos, ng, lod);
     // the pixel's cone (at ray resolution) plus the lobe's spread: radians, and metres at the hit
     const float spread = globals.pixel_spread * float(p.scale);
 
@@ -559,7 +561,9 @@ void reflect_trace<let MODE : int, let REGIONS : bool, let FOG : bool>(uint2 gid
         const bool gathers = p.gather != TAU_BINDLESS_NONE && 2.0f * a < GATHER_CONE_MAX &&
                              (mat.y > 0.1f || env_brdf(n, v, 0.0f, roughness, 0.0f).g >
                                                   lerp(GATHER_SHARE_MIN, GATHER_SHARE_FULL, picks.y));
-        r = trace_reflection<REGIONS>(p, pos, REGIONS ? f.point(origin) : origin, REGIONS ? f.dir(l) : l,
+        float3 start = REGIONS ? f.point(origin) : origin;
+        if (SWAYS) { start = drawn_ray_origin<true>(REGIONS ? f.point(pos) : pos, REGIONS ? f.dir(ng) : ng, lod); }
+        r = trace_reflection<REGIONS>(p, pos, start, REGIONS ? f.dir(l) : l,
                                       REGIONS ? f.dir(ng) : ng, a, spread, gathers, picks.x, tid.xy, f);
         // hybrid: the ray under the fading hit
         if (MODE == TAU_REFL_MODE_HYBRID && conf > 0.0f)
@@ -585,18 +589,22 @@ void reflect_trace<let MODE : int, let REGIONS : bool, let FOG : bool>(uint2 gid
     write_ray(p, tid.xy, r, roughness);
 }
 
-// switches: REGIONS the view has regions (regions.h), FOG a medium the rays go through (volumetrics::gi_rays)
+// switches: REGIONS the view has regions (regions.h), FOG a medium the rays go through (volumetrics::gi_rays),
+// SWAYS the world has plants (sway_t)
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void cs_reflect_trace<let REGIONS : bool, let FOG : bool>(uint3 gid: SV_GroupID, uint gi: SV_GroupIndex)
-{ reflect_trace<TAU_REFL_MODE_RAYS, REGIONS, FOG>(gid.xy, gi); }
+void cs_reflect_trace<let REGIONS : bool, let FOG : bool, let SWAYS : bool>(uint3 gid: SV_GroupID,
+                                                                     uint gi: SV_GroupIndex)
+{ reflect_trace<TAU_REFL_MODE_RAYS, REGIONS, FOG, SWAYS>(gid.xy, gi); }
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void cs_reflect_trace_ssr<let REGIONS : bool, let FOG : bool>(uint3 gid: SV_GroupID, uint gi: SV_GroupIndex)
-{ reflect_trace<TAU_REFL_MODE_SSR, REGIONS, FOG>(gid.xy, gi); }
+void cs_reflect_trace_ssr<let REGIONS : bool, let FOG : bool, let SWAYS : bool>(uint3 gid: SV_GroupID,
+                                                                         uint gi: SV_GroupIndex)
+{ reflect_trace<TAU_REFL_MODE_SSR, REGIONS, FOG, SWAYS>(gid.xy, gi); }
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void cs_reflect_trace_hybrid<let REGIONS : bool, let FOG : bool>(uint3 gid: SV_GroupID, uint gi: SV_GroupIndex)
-{ reflect_trace<TAU_REFL_MODE_HYBRID, REGIONS, FOG>(gid.xy, gi); }
+void cs_reflect_trace_hybrid<let REGIONS : bool, let FOG : bool, let SWAYS : bool>(uint3 gid: SV_GroupID,
+                                                                            uint gi: SV_GroupIndex)
+{ reflect_trace<TAU_REFL_MODE_HYBRID, REGIONS, FOG, SWAYS>(gid.xy, gi); }

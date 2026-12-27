@@ -528,6 +528,7 @@ everywhere, with an edge it fades in over. What it does adds up, and so do field
   the smoke it runs through. After `entity::teleport` nothing is carried along the jump.
 * **Gusts**, the share of its speed that comes and goes, in a pattern of **Gust Size** metres that travels with
   the wind. A breeze for the whole scene is one field with the shape Everywhere, some wind and gusts of 0.5.
+* **Solid**, for plants alone: they are pressed out of its shape ("Plants in the wind").
 
 One that does none of this holds the air still. All speeds are in metres per second.
 
@@ -763,11 +764,17 @@ as it was made.
   flower about twice, a tree every three seconds.
 * **Flutter** is how far its leaves tremble in that wind, in metres.
 
-A runner with a force field of its own (some **Carry**) pushes the plants it passes, and they swing back behind it.
+A runner with a force field of its own (some **Carry**) drags the plants it passes along, and they swing back behind it.
 Banners, lamps on a cable and reeds work the same way.
 
+A force field that is **Solid** is a body: plants are pressed out of its shape, however fast or slowly it comes, and
+swing back once it has left. Give a runner, a rolling ball or a lorry a child entity with a Force Field of the body's size,
+Solid on and no wind. Soft plants fold over, those with little **Bend** only give way a bit.
+
 The shadows follow near the camera (**Sway Distance** in the shadow settings, 20 m on High) and hold still further away.
-Rays (GI, reflections, ray shadows) and physics see the plant at rest. Transparent and skinned meshes do not sway.
+Reflections and global illumination show the plants lean at any distance, a little simpler than the view does: as a whole,
+without the trembling. On graphics cards without ray queries they show them at rest; the light on the plants is right
+there too. Physics sees them at rest. Transparent and skinned meshes do not sway.
 
 ### Text and 2D drawing
 

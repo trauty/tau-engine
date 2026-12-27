@@ -28,11 +28,11 @@ namespace tau::renderer::gi_screen
         constexpr const char* DENOISE_PATH = "engine://assets/shaders/gi_denoise.slang";
         constexpr const char* UPSCALE_PATH = "engine://assets/shaders/gi_upscale.slang";
 
-        // switch: the view's regions
+        // switches: the view's regions, the world has plants (not the prior)
         pipelines::family_h g_gather;
         pipelines::family_h g_gather_prior;
         pipelines::family_h g_gather_wanted;
-        // compat: the split gather's rays, bins, order, trace and shade; the rays and shade by the regions switch
+        // compat: the split gather's rays, bins, order, trace and shade; the rays and shade by the gather's switches
         pipelines::pipeline_h g_gather_split[5];
         pipelines::family_h g_gather_rays;
         pipelines::family_h g_gather_shade;
@@ -89,6 +89,8 @@ namespace tau::renderer::gi_screen
             f32 limit = 0.0f;
             // the region kernels
             bool regions = false;
+            // the world has plants (the prior: no rays, no switch)
+            bool sways = false;
         };
 
         gpu::GiGatherParams gather_params(const graph::graph_t& g, const gather_pass_t& d)
@@ -120,12 +122,14 @@ namespace tau::renderer::gi_screen
             };
         }
 
+        u32 gather_switches(const gather_pass_t& d) { return (d.regions ? 1u : 0u) | (d.sways ? 2u : 0u); }
+
         void record_gather(const graph::record_ctx_t& rc, const void* data)
         {
             const gather_pass_t& d = *static_cast<const gather_pass_t*>(data);
             const graph::graph_t& g = *rc.graph;
             const gpu::GiGatherParams p = gather_params(g, d);
-            if (!pipelines::bind(rc, pipelines::kernel(d.kernel, d.regions ? 1u : 0u),
+            if (!pipelines::bind(rc, pipelines::kernel(d.kernel, gather_switches(d)),
                                  frame::view_globals_offset(d.view_hash), upload_params(p)))
             {
                 return;
@@ -150,7 +154,7 @@ namespace tau::renderer::gi_screen
             const gather_split_t& d = *static_cast<const gather_split_t*>(data);
             const graph::graph_t& g = *rc.graph;
             const gpu::GiGatherSplitParams p = {gather_params(g, d.base), graph::address(g, d.rays)};
-            const u32 switches = d.base.regions ? 1u : 0u;
+            const u32 switches = gather_switches(d.base);
             const pipelines::pipeline_h kernel = d.stage == 0   ? pipelines::kernel(g_gather_rays, switches)
                                                  : d.stage == 4 ? pipelines::kernel(g_gather_shade, switches)
                                                                 : g_gather_split[d.stage];
@@ -356,17 +360,17 @@ namespace tau::renderer::gi_screen
 
     void init()
     {
-        g_gather = pipelines::find_family(GATHER_PATH, "cs_gi_gather", {"regions"});
+        g_gather = pipelines::find_family(GATHER_PATH, "cs_gi_gather", {"regions", "sways"});
         g_gather_prior = pipelines::find_family(GATHER_PATH, "cs_gi_gather_prior", {"regions"});
-        g_gather_wanted = pipelines::find_family(GATHER_PATH, "cs_gi_gather_wanted", {"regions"});
+        g_gather_wanted = pipelines::find_family(GATHER_PATH, "cs_gi_gather_wanted", {"regions", "sways"});
         const char* split[] = {"cs_gi_gather_rays", "cs_gi_gather_bins", "cs_gi_gather_order", "cs_gi_gather_trace",
                                "cs_gi_gather_shade"};
         // [SoftwareRaysOnly]: devices with ray queries have none
         if (!ctx.caps.ray_query)
         {
             for (u32 i = 1; i < 4; i++) { g_gather_split[i] = pipelines::find(GATHER_PATH, split[i]); }
-            g_gather_rays = pipelines::find_family(GATHER_PATH, split[0], {"regions"});
-            g_gather_shade = pipelines::find_family(GATHER_PATH, split[4], {"regions"});
+            g_gather_rays = pipelines::find_family(GATHER_PATH, split[0], {"regions", "sways"});
+            g_gather_shade = pipelines::find_family(GATHER_PATH, split[4], {"regions", "sways"});
         }
         g_denoise = pipelines::find_family(DENOISE_PATH, "cs_gi_denoise", {"regions"});
         g_upscale = pipelines::find_family(UPSCALE_PATH, "cs_gi_upscale", {"regions"});
@@ -513,6 +517,7 @@ namespace tau::renderer::gi_screen
                          ? TAU_GI_GATHER_LIMIT * exposure::stats(view.name_hash).light
                          : 0.0f,
             .regions = regions::active(t),
+            .sways = t.vis_tiles.sway_lists,
         };
         const auto gather_uses = [&](graph::pass_h pass)
         {
@@ -587,6 +592,7 @@ namespace tau::renderer::gi_screen
         if (gp.prior > 0.0f)
         {
             gp.kernel = g_gather_prior;
+            gp.sways = false;
             pass = graph::add_pass(g, "GiGatherPrior", &record_gather, gp);
             regions::use(g, pass, t);
             graph::use(g, pass, t.scene_depth, access_e::SAMPLED);

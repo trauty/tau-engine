@@ -403,8 +403,13 @@ namespace tau::renderer
 
         // the culling and TLAS rows of what changed (caster_changes); before build, the light shadows between them
         void derive(render_scene_t& scene, const view_settings_t& set);
-        // the world graph: the tables, then the TLAS
+        // the world graph: the tables; then, after the plants' step (sway::build), the TLAS
         void build(render_scene_t& scene, graph::graph_t& g);
+        void build_trace(render_scene_t& scene, graph::graph_t& g);
+        // an instance's row for rays (TAU_INSTANCE_RAYS_ONLY) in the slot twin of the instance table, written like it
+        void write_ray_twin(render_scene_t& scene, const table::locked_t<table::table_t>& rows, u32 slot, u32 twin);
+        // at_once: a load, no frame in flight names it later
+        void drop_ray_twin(render_scene_t& scene, u32 twin, bool at_once);
         // after the world graph executed: the tables and TLAS settle (work that did not run is redone)
         void commit(render_scene_t& scene, const graph::graph_t& world);
         // the tables into the view graph

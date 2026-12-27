@@ -36,6 +36,10 @@ namespace tau::reflection
             .field<&force_field_t::gusts>(range(0.0, 1.0),
                                           tooltip("The share of its speed that comes and goes, travelling with the "
                                                   "wind. 0: steady, 1: from calm to twice as fast"))
-            .field<&force_field_t::gust_size>(units::METRES, tooltip("From one gust to the next"), visible_if<&gusty>);
+            .field<&force_field_t::gust_size>(units::METRES, tooltip("From one gust to the next"), visible_if<&gusty>)
+            .field<&force_field_t::solid>(
+                tooltip("Plants with a Sway are pressed out of the shape, as by a body in it: "
+                        "on a runner, a rolling ball"),
+                visible_if<&bounded>);
     }
 } // namespace tau::reflection

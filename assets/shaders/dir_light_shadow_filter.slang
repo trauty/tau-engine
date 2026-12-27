@@ -17,6 +17,7 @@ import tau_lighting;
 import tau_noise;
 import tau_regions;
 import tau_shadow;
+import tau_sway_rays;
 import tau_trace;
 import tau_color;
 
@@ -52,8 +53,8 @@ uint list_base(uint list)
 
 groupshared uint gs_tile;
 
-// a ray to a point of the directional light's disc, length m long
-float dir_light_ray(float3 pos, float3 ng, float2 noise, float length, DrawnLod lod)
+// a ray to a point of the directional light's disc, length m long; SWAYS: the world has plants (tau_sway_rays)
+float dir_light_ray<let SWAYS : bool>(float3 pos, float3 ng, float2 noise, float length, DrawnLod lod)
 {
     const float3 l = globals.dir_light_direction.xyz;
     const float3 t1 = normalize(cross(l, abs(l.y) < 0.9f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f)));
@@ -62,7 +63,7 @@ float dir_light_ray(float3 pos, float3 ng, float2 noise, float length, DrawnLod 
     const float a = noise.y * (2.0f * PI);
     const float3 dir = normalize(l + t1 * (r * cos(a)) + t2 * (r * sin(a)));
     if (dot(dir, ng) <= 0.0f) { return 0.0f; }
-    return trace_visible(offset_ray_origin(pos, ng, lod), dir, length, TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
+    return trace_visible(drawn_ray_origin<SWAYS>(pos, ng, lod), dir, length, TAU_RAY_MASK_SHADOW) ? 1.0f : 0.0f;
 }
 
 // a pixel's surface in the world, the cascades it reads
@@ -164,10 +165,10 @@ void cs_dir_light_tiles(uint3 tid: SV_DispatchThreadID)
     }
 }
 
-// switch: REGIONS the view has regions
+// switches: REGIONS the view has regions, SWAYS the world has plants
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void cs_dir_light_rays<let REGIONS : bool>(uint3 gid: SV_GroupID, uint gi: SV_GroupIndex)
+void cs_dir_light_rays<let REGIONS : bool, let SWAYS : bool>(uint3 gid: SV_GroupID, uint gi: SV_GroupIndex)
 {
     const DirLightVisParams p = params;
     uint* lists = (uint*)p.lists;
@@ -178,7 +179,8 @@ void cs_dir_light_rays<let REGIONS : bool>(uint3 gid: SV_GroupID, uint gi: SV_Gr
     const uint id = p.vis != TAU_BINDLESS_NONE ? getStorageImageUint(p.vis)[px] : TAU_VIS_NONE;
     RWTexture2D<float4> raw = getStorageImage(p.raw);
     const float2 r = raw[px].xy;
-    const float vis = r.x * dir_light_ray(s.pos, s.ng, screen_noise(px, NOISE_SHADOW), r.y, drawn_lod(p.clusters, id));
+    const float vis =
+        r.x * dir_light_ray<SWAYS>(s.pos, s.ng, screen_noise(px, NOISE_SHADOW), r.y, drawn_lod(p.clusters, id));
     raw[px] = float4(vis, 0.0f, 0.0f, 0.0f);
 }
 

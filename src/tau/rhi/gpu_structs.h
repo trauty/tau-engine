@@ -1535,6 +1535,8 @@ namespace tau::gpu
         float gusts;
         float3 gust_from;
         float inv_gust_size;
+        float solid; // a body plants are pressed out of: the radius of a sphere around its shape; 0: air alone
+        float3 _pad;
     };
 
     // how a plant bends (tau_sway.slang), world
@@ -1547,7 +1549,7 @@ namespace tau::gpu
         float3 dir;
         float flutter; // metres its furthest points tremble
         float2 phase;  // of the trembling
-        float2 _pad;
+        float2 shear;  // the way along dir and along up, per metre of height, that comes closest to the bend: rays
     };
 
     // a sway_t's, written by sway.slang
@@ -1586,6 +1588,26 @@ namespace tau::gpu
         uint count;
         float dt;
         uint kept; // rows before holds, the others start over
+    };
+
+    // cs_sway_rays: an instance of a plant and its row for rays (TAU_INSTANCE_RAYS_ONLY), by address in
+    // PushConstants.object_buffer
+    struct SwayTwin
+    {
+        uint instance;
+        uint twin;
+        uint sway;
+        uint _pad;
+    };
+
+    struct SwayRayParams
+    {
+        uint64_t twins; // SwayTwin
+        uint64_t sways;
+        uint64_t instances;
+        uint64_t tlas_rows; // VkAccelerationStructureInstanceKHR per instance slot
+        uint count;
+        uint _pad;
     };
 
     // a particle in its ring's slot (render/particles.h), dead at age >= lifetime; what an emitter's steps see
@@ -2069,11 +2091,13 @@ namespace tau::gpu
     X(RegionLink, 16)                                                                                                  \
     X(RegionCount, 32)                                                                                                 \
     X(RegionParams, 64)                                                                                                \
-    X(ForceField, 160)                                                                                                 \
+    X(ForceField, 176)                                                                                                 \
     X(SwayPose, 64)                                                                                                    \
     X(Sway, 160)                                                                                                       \
     X(SwayPlant, 48)                                                                                                   \
     X(SwayParams, 56)                                                                                                  \
+    X(SwayTwin, 16)                                                                                                    \
+    X(SwayRayParams, 40)                                                                                               \
     X(Particle, 52)                                                                                                    \
     X(ParticleEmitterData, 176)                                                                                        \
     X(ParticleSpawn, 112)                                                                                              \

@@ -65,6 +65,12 @@ namespace tau::force_field_system
             }
         }
 
+        bool blows(const gpu::ForceField& f)
+        {
+            return f.whirl != 0.0f || f.pull != 0.0f || f.velocity[0].w != 0.0f || f.velocity[1].w != 0.0f ||
+                   f.velocity[2].w != 0.0f;
+        }
+
         // how much of a field there is at a world point
         f32 share_of(const gpu::ForceField& f, vec3 at)
         {
@@ -142,6 +148,10 @@ namespace tau::force_field_system
         out.inv_edge = 1.0f / std::max(field.edge, 1e-4f);
         out.gusts = std::clamp(field.gusts, 0.0f, 1.0f);
         out.inv_gust_size = 1.0f / std::max(field.gust_size, 1e-2f);
+        if (field.solid && !everywhere)
+        {
+            out.solid = field.shape == force_shape_e::BOX ? length(half) : std::max({half.x, half.y, half.z});
+        }
         switch (field.shape)
         {
         case force_shape_e::EVERYWHERE: out.shape = TAU_FORCE_SHAPE_EVERYWHERE; break;
@@ -209,11 +219,15 @@ namespace tau::force_field_system
     {
         for (const gpu::ForceField& f : fields)
         {
-            const bool moves = f.whirl != 0.0f || f.pull != 0.0f || f.velocity[0].w != 0.0f ||
-                               f.velocity[1].w != 0.0f || f.velocity[2].w != 0.0f;
-            if (moves && share_of(f, at) > 0.0f) { return true; }
+            if (blows(f) && share_of(f, at) > 0.0f) { return true; }
         }
         return false;
+    }
+
+    bool presses(std::span<const gpu::ForceField> fields, vec3 at, f32 radius)
+    {
+        return std::ranges::any_of(fields, [&](const gpu::ForceField& f)
+                                   { return f.solid > 0.0f && length(at - f.center) < f.solid + radius; });
     }
 
     vec3 air_velocity(std::span<const gpu::ForceField> fields, vec3 at, f32& share)

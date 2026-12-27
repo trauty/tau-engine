@@ -34,5 +34,7 @@ namespace tau
         f32 gusts = 0.0f;
         // metres from one gust to the next
         f32 gust_size = 8.0f;
+        // plants (sway_t) are pressed out of the shape, as by a body in it (not EVERYWHERE)
+        bool solid = false;
     };
 } // namespace tau

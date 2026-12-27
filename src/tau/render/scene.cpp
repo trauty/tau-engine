@@ -1355,7 +1355,7 @@ namespace tau::renderer::scene
         {
             gpu::CullRecord out = {};
             out.bucket = TAU_CULL_BUCKET_NONE;
-            if ((inst.flags & TAU_INSTANCE_REMOVED) != 0) { return out; }
+            if ((inst.flags & (TAU_INSTANCE_REMOVED | TAU_INSTANCE_RAYS_ONLY)) != 0) { return out; }
             const geometry::part_cull_t part = parts.cull(inst.part);
             if (part.meshlets == 0) { return out; }
             const gpu::MaterialRow row = material_rows.row(inst.material);
@@ -1434,7 +1434,7 @@ namespace tau::renderer::scene
         bool transparent_row(const geometry::parts_lock_t& parts, const materials::rows_lock_t& material_rows,
                              const gpu::Instance& inst)
         {
-            if ((inst.flags & TAU_INSTANCE_REMOVED) != 0) { return false; }
+            if ((inst.flags & (TAU_INSTANCE_REMOVED | TAU_INSTANCE_RAYS_ONLY)) != 0) { return false; }
             if ((material_rows.flags(inst.material) & TAU_MATERIAL_DOMAIN_MASK) != TAU_MATERIAL_DOMAIN_TRANSPARENT)
             {
                 return false;
@@ -1515,7 +1515,12 @@ namespace tau::renderer::scene
                     s.casters_version++;
                 }
                 VkAccelerationStructureInstanceKHR* const at = rows.row<VkAccelerationStructureInstanceKHR>(1, slot);
-                const VkAccelerationStructureInstanceKHR next = tlas_row(parts, material_rows, inst, slot);
+                VkAccelerationStructureInstanceKHR next = tlas_row(parts, material_rows, inst, slot);
+                const u64 key = cull.bucket != TAU_CULL_BUCKET_NONE ? gi_key(inst, next) : 0;
+                // its row for rays stands there instead
+                const bool twin = sway::ray_twin(s, slot) != NO_INDEX;
+                const bool traces = next.accelerationStructureReference != 0;
+                if (twin) { next.accelerationStructureReference = 0; }
                 const VkAccelerationStructureInstanceKHR prev = *at;
                 // software rays: the top level's box; its move alone refits
                 if (!ctx.caps.ray_query)
@@ -1555,7 +1560,6 @@ namespace tau::renderer::scene
                 }
 
                 // the GI: what probe rays see changed (moves leave a box once they settle, age_moving)
-                const u64 key = cull.bucket != TAU_CULL_BUCKET_NONE ? gi_key(inst, next) : 0;
                 u64& seen = s.gi_keys[slot];
                 edited = edited || std::exchange(s.gi_reloaded[slot], u8(0)) != 0;
                 if (key != seen && seen != 0 && old_cull.bucket != TAU_CULL_BUCKET_NONE)
@@ -1566,9 +1570,9 @@ namespace tau::renderer::scene
                 seen = key;
                 // a real move: traced before and now (a new or re-made instance carries MOVING too, a BLAS that came
                 // gives the row its transform)
-                const bool traced = prev.accelerationStructureReference != 0 &&
-                                    old_cull.bucket != TAU_CULL_BUCKET_NONE &&
-                                    next.accelerationStructureReference != 0 && cull.bucket != TAU_CULL_BUCKET_NONE;
+                const bool traced = (prev.accelerationStructureReference != 0 || twin) &&
+                                    old_cull.bucket != TAU_CULL_BUCKET_NONE && traces &&
+                                    cull.bucket != TAU_CULL_BUCKET_NONE;
                 if (traced && transformed)
                 {
                     render_scene_t::move_anchor_t& a = s.move_anchors[slot];
@@ -1587,7 +1591,7 @@ namespace tau::renderer::scene
                                 reinterpret_cast<const u8*>(&next) + sizeof(next.transform),
                                 sizeof(next) - sizeof(next.transform)) == 0;
                 if (same_structure) { s.tlas.moved = true; }
-                else
+                else if (prev.accelerationStructureReference != 0 || next.accelerationStructureReference != 0)
                 {
                     s.tlas.structure_changed = true;
                 }
@@ -1783,10 +1787,14 @@ namespace tau::renderer::scene
 
     void build(render_scene_t& s, graph::graph_t& g)
     {
-        const u32 slots = s.instances.slots;
         table::build(s.instances, g);
         table::build(s.lights, g);
         table::build(s.decals, g);
+    }
+
+    void build_trace(render_scene_t& s, graph::graph_t& g)
+    {
+        const u32 slots = s.instances.slots;
         if (ctx.caps.ray_query)
         {
             tlas::build(s.tlas, g, table::address(s.instances, 1), slots, geometry::trace_pass());
@@ -1819,6 +1827,30 @@ namespace tau::renderer::scene
         return ctx.caps.ray_query ? s.tlas.address : s.tlas.software.address;
     }
     bool traceable(const render_scene_t& s) { return trace_root(s) != 0; }
+
+    void write_ray_twin(render_scene_t& s, const table::locked_t<table::table_t>& rows, u32 slot, u32 twin)
+    {
+        gpu::Instance* row = rows.row<gpu::Instance>(0, twin);
+        *row = *rows.row<gpu::Instance>(0, slot);
+        row->flags = (row->flags & ~(TAU_INSTANCE_SWAYS | TAU_INSTANCE_MOVING)) | TAU_INSTANCE_RAYS_ONLY;
+        row->deform = slot;
+        link(s, twin, row->part, row->material);
+        rows.mark_dirty(slot);
+        rows.mark_dirty(twin);
+    }
+
+    void drop_ray_twin(render_scene_t& s, u32 twin, bool at_once)
+    {
+        if (!at_once)
+        {
+            release_instances(s, twin, 1);
+            return;
+        }
+        gpu::Instance removed = {};
+        removed.flags = TAU_INSTANCE_REMOVED;
+        table::write(s.instances, 0, twin, &removed);
+        table::release_immediately(s.instances, twin, 1);
+    }
 
     graph::buffer_h instances(const render_scene_t& s) { return table::buffer(s.instances, 0); }
     void sync_decal_lights(render_scene_t& s, std::span<const decal_light_desc_t> lights)

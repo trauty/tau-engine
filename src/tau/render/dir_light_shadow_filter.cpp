@@ -20,7 +20,7 @@ namespace tau::renderer::dir_light_shadow_filter
     {
         constexpr const char* FILTER_PATH = "engine://assets/shaders/dir_light_shadow_filter.slang";
 
-        // switch: the view's regions
+        // switch: the view's regions; the rays also the world's plants
         pipelines::family_h g_vis;
         pipelines::family_h g_rays;
         pipelines::family_h g_temporal;
@@ -55,6 +55,8 @@ namespace tau::renderer::dir_light_shadow_filter
             u32 view_hash = 0;
             kind_e kind = kind_e::VIS;
             bool regions = false;
+            // the world has plants
+            bool sways = false;
         };
 
         struct view_pass_t
@@ -95,7 +97,7 @@ namespace tau::renderer::dir_light_shadow_filter
             {
             case kind_e::VIS: pipeline = pipelines::kernel(g_vis, variant); break;
             case kind_e::TILES: break;
-            case kind_e::RAYS: pipeline = pipelines::kernel(g_rays, variant); break;
+            case kind_e::RAYS: pipeline = pipelines::kernel(g_rays, variant | (f.sways ? 2u : 0u)); break;
             case kind_e::TEMPORAL: pipeline = pipelines::kernel(g_temporal, variant); break;
             }
             if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(f.view_hash), upload_params(p))) { return; }
@@ -159,6 +161,7 @@ namespace tau::renderer::dir_light_shadow_filter
             f.view_hash = view.name_hash;
             f.lod = visbuffer::drawn_lod(t);
             f.regions = regions::active(t);
+            f.sways = t.vis_tiles.sway_lists;
             if (hist.valid)
             {
                 f.prev_depth = t.prev.depth;
@@ -221,7 +224,7 @@ namespace tau::renderer::dir_light_shadow_filter
     void init()
     {
         g_vis = pipelines::find_family(FILTER_PATH, "cs_dir_light_vis", {"regions"});
-        g_rays = pipelines::find_family(FILTER_PATH, "cs_dir_light_rays", {"regions"});
+        g_rays = pipelines::find_family(FILTER_PATH, "cs_dir_light_rays", {"regions", "sways"});
         g_tiles = pipelines::find(FILTER_PATH, "cs_dir_light_tiles");
         g_temporal = pipelines::find_family(FILTER_PATH, "cs_dir_light_temporal", {"regions"});
         g_view = pipelines::find(FILTER_PATH, "cs_dir_light_vis_view");

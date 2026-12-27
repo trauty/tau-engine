@@ -1083,8 +1083,12 @@ namespace tau::renderer::frame
                     const graph::scope_t scope(w, "Scene");
                     scene::build(*rs, w);
                 }
-                const graph::scope_t scope(w, "Sway");
-                sway::build(*rs, *g_worlds[i].world, w);
+                {
+                    const graph::scope_t scope(w, "Sway");
+                    sway::build(*rs, *g_worlds[i].world, w);
+                }
+                const graph::scope_t scope(w, "Scene");
+                scene::build_trace(*rs, w);
             }
             particles::begin_frame();
             for (u32 i = 0; i < g_worlds.size(); i++)

@@ -6,6 +6,7 @@
 #include "tau/profiling.h"
 #include "tau/render/frame.h"
 #include "tau/render/geometry.h"
+#include "tau/render/materials.h"
 #include "tau/render/scene.h"
 #include "tau/render/stats.h"
 #include "tau/rhi/context.h"
@@ -46,11 +47,23 @@ namespace tau::renderer::sway
         };
 
         pipelines::pipeline_h g_pipeline;
+        pipelines::pipeline_h g_rays_pipeline;
         stats_t g_stats;
         u32 g_starts = 0;
 
         struct step_t
         { gpu::SwayParams params; };
+
+        void record_rays(const graph::record_ctx_t& rc, const void* data)
+        {
+            const gpu::SwayRayParams& params = *static_cast<const gpu::SwayRayParams*>(data);
+            if (!pipelines::bind(rc, g_rays_pipeline, frame::view_globals_offset(0))) { return; }
+            pipelines::push(rc.cmd, {upload_frame_data(&params, sizeof(params)), 0, 0, 0});
+            vkCmdDispatch(rc.cmd, (params.count + GROUP - 1) / GROUP, 1, 1);
+            // the TLAS build and the hits
+            graph::memory_barrier(rc.cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                                  VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+        }
 
         void record(const graph::record_ctx_t& rc, const void* data)
         {
@@ -66,6 +79,10 @@ namespace tau::renderer::sway
             graph::memory_barrier(rc.cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                                   VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_SHADER_READ_BIT);
         }
+
+        // something moves a plant that stands there: air, a body
+        bool in_motion(std::span<const gpu::ForceField> fields, vec3 root, f32 reach)
+        { return force_field_system::stirs(fields, root) || force_field_system::presses(fields, root, reach); }
 
         // the most sway.slang lets one lean
         f32 lean_limit(f32 bend)
@@ -111,6 +128,43 @@ namespace tau::renderer::sway
             table::release(p.table, row, 1);
         }
 
+        void set_twin(plants_t& p, u32 slot, u32 twin)
+        {
+            if (slot >= p.twin_of.size()) { p.twin_of.resize(slot + 1 + slot / 2, table::NO_SLOT); }
+            p.twin_of[slot] = twin;
+        }
+
+        void drop_twins(render_scene_t& s, plant_t& plant, bool at_once)
+        {
+            for (size_t k = 0; k < plant.twins.size(); k++)
+            {
+                set_twin(s.sways, plant.slots[k], table::NO_SLOT);
+                scene::drop_ray_twin(s, plant.twins[k], at_once);
+                s.sways.twins_changed = true;
+            }
+            plant.twins.clear();
+        }
+
+        // a row for rays beside each instance, written anew
+        void sync_twins(render_scene_t& s, plant_t& plant)
+        {
+            plants_t& p = s.sways;
+            if (!ctx.caps.ray_query) { return; }
+            while (plant.twins.size() > plant.slots.size())
+            {
+                scene::drop_ray_twin(s, plant.twins.back(), false);
+                plant.twins.pop_back();
+            }
+            while (plant.twins.size() < plant.slots.size()) { plant.twins.push_back(table::alloc(s.instances, 1)); }
+            const auto rows = table::lock(s.instances);
+            for (size_t k = 0; k < plant.slots.size(); k++)
+            {
+                scene::write_ray_twin(s, rows, plant.slots[k], plant.twins[k]);
+                set_twin(p, plant.slots[k], plant.twins[k]);
+            }
+            p.twins_changed = true;
+        }
+
         void remove(render_scene_t& s, const table::locked_t<table::table_t>& rows, u32 i)
         {
             plants_t& p = s.sways;
@@ -135,6 +189,7 @@ namespace tau::renderer::sway
             const mat4 world = transform_system::shown_world_matrix(reg, plant.entity);
             const mat4 to_plant = inverse(world);
             const geometry::parts_lock_t parts = geometry::lock_parts();
+            const materials::rows_lock_t materials = materials::lock_rows();
             vec3 lo = {1e30f, 1e30f, 1e30f};
             vec3 hi = {-1e30f, -1e30f, -1e30f};
             slots.clear();
@@ -156,7 +211,13 @@ namespace tau::renderer::sway
                 {
                     const gpu::Instance* inst = rows.row<gpu::Instance>(0, r.first + n);
                     const geometry::part_cull_t part = parts.cull(inst->part);
-                    if ((inst->flags & TAU_INSTANCE_DEFORMED) != 0 || part.meshlets == 0) { continue; }
+                    // skinned; only the glass passes draw it, at rest
+                    const u32 domain = materials.flags(inst->material) & TAU_MATERIAL_DOMAIN_MASK;
+                    if ((inst->flags & TAU_INSTANCE_DEFORMED) != 0 || part.meshlets == 0 ||
+                        domain == TAU_MATERIAL_DOMAIN_TRANSPARENT || domain == TAU_MATERIAL_DOMAIN_DECAL)
+                    {
+                        continue;
+                    }
                     const mat4 m = to_plant * from_mat3x4(inst->world);
                     for (u32 c = 0; c < 8; c++)
                     {
@@ -175,6 +236,7 @@ namespace tau::renderer::sway
 
             for (const u32 slot : plant.slots)
             {
+                set_twin(p, slot, table::NO_SLOT);
                 if (std::ranges::find(slots, slot) == slots.end()) { unname(rows, slot, plant.row); }
             }
             for (const u32 slot : slots)
@@ -204,6 +266,8 @@ namespace tau::renderer::sway
                 row.root = translation_of(m);
                 row.top = transform_dir(m, {0.0f, top, 0.0f});
                 row.reach = std::max(wide, 1.0f);
+                plant.root = translation_of(world);
+                plant.reach = height * row.reach;
                 row.bend = std::max(plant.as.bend, 0.0f) * RADIANS / GIVEN_AT;
                 row.frequency = std::max(plant.as.frequency, 0.0f);
                 row.flutter = std::max(plant.as.flutter, 0.0f) / GIVEN_AT;
@@ -268,11 +332,16 @@ namespace tau::renderer::sway
         }
     } // namespace
 
-    void init() { g_pipeline = pipelines::find(SHADER_PATH, "cs_sway"); }
+    void init()
+    {
+        g_pipeline = pipelines::find(SHADER_PATH, "cs_sway");
+        g_rays_pipeline = pipelines::find(SHADER_PATH, "cs_sway_rays");
+    }
 
     void shutdown()
     {
         g_pipeline = {};
+        g_rays_pipeline = {};
         g_stats = {};
     }
 
@@ -340,30 +409,45 @@ namespace tau::renderer::sway
         {
             return;
         }
-        const auto rows = table::lock(s.instances);
-        for (u32 i = 0; i < p.plants.size();)
-        {
-            if (p.plants[i].seen) { i++; }
-            else
-            {
-                remove(s, rows, i);
-            }
-        }
-        // no instance names a row before there is one
-        if (!make_room(p)) { return; }
-        std::vector<ecs::entity_t> stack;
-        std::vector<u32> slots;
         for (plant_t& plant : p.plants)
         {
-            if (plant.relink) { link(s, reg, rows, plant, stack, slots); }
+            if (!plant.seen) { drop_twins(s, plant, false); }
         }
+        std::vector<ecs::entity_t> stack;
+        std::vector<u32> slots;
+        std::vector<u32> linked;
+        {
+            const auto rows = table::lock(s.instances);
+            for (u32 i = 0; i < p.plants.size();)
+            {
+                if (p.plants[i].seen) { i++; }
+                else
+                {
+                    remove(s, rows, i);
+                }
+            }
+            // no instance names a row before there is one
+            if (!make_room(p)) { return; }
+            for (u32 i = 0; i < p.plants.size(); i++)
+            {
+                if (!p.plants[i].relink) { continue; }
+                link(s, reg, rows, p.plants[i], stack, slots);
+                linked.push_back(i);
+            }
+        }
+        for (const u32 i : linked) { sync_twins(s, p.plants[i]); }
     }
 
     void clear(render_scene_t& s)
     {
         plants_t& p = s.sways;
-        for (const plant_t& plant : p.plants) { release_row(p, plant.row); }
+        for (plant_t& plant : p.plants)
+        {
+            drop_twins(s, plant, true);
+            release_row(p, plant.row);
+        }
         p.plants.clear();
+        p.twin_of.clear();
         p.index.clear();
         p.resolved.clear();
         p.swinging.clear();
@@ -400,6 +484,9 @@ namespace tau::renderer::sway
         return p.margins[row].heights * length(top) + p.margins[row].metres;
     }
 
+    u32 ray_twin(const render_scene_t& s, u32 slot)
+    { return slot < s.sways.twin_of.size() ? s.sways.twin_of[slot] : table::NO_SLOT; }
+
     void stir(render_scene_t& s, const world_t& world, const vec3* eye, f32 distance, f32 dt)
     {
         plants_t& p = s.sways;
@@ -419,7 +506,7 @@ namespace tau::renderer::sway
             const vec3 to = at - *eye;
             plant.swings = false;
             if (dot(to, to) > far * far) { continue; }
-            plant.stirred = force_field_system::stirs(fields, at) ? SETTLES : std::max(plant.stirred - dt, 0.0f);
+            plant.stirred = in_motion(fields, at, plant.reach) ? SETTLES : std::max(plant.stirred - dt, 0.0f);
             if (plant.stirred <= 0.0f) { continue; }
             plant.swings = true;
             g_stats.swinging++;
@@ -471,6 +558,39 @@ namespace tau::renderer::sway
         p.pass = graph::add_pass(g, "Sway", &record, step, graph::PASS_SIDE_EFFECT);
         graph::use(g, p.pass, table::buffer(p.table, 0), graph::access_e::STORAGE_READ);
         graph::use(g, p.pass, table::buffer(s.instances, 0), graph::access_e::STORAGE_READ);
+
+        if (std::exchange(p.twins_changed, false))
+        {
+            p.twins.clear();
+            for (const plant_t& plant : p.plants)
+            {
+                for (size_t k = 0; k < plant.twins.size(); k++)
+                {
+                    p.twins.push_back({.instance = plant.slots[k], .twin = plant.twins[k], .sway = plant.row});
+                }
+            }
+        }
+        if (p.twins.empty()) { return; }
+        // every frame: an uploaded row is upright again
+        const gpu::SwayRayParams rays = {
+            .twins = upload_frame_data(p.twins.data(), p.twins.size() * sizeof(gpu::SwayTwin)),
+            .sways = p.address,
+            .instances = table::address(s.instances, 0),
+            .tlas_rows = table::address(s.instances, 1),
+            .count = static_cast<u32>(p.twins.size()),
+        };
+        const graph::pass_h pass = graph::add_pass(g, "SwayRays", &record_rays, rays, graph::PASS_SIDE_EFFECT);
+        graph::use(g, pass, table::buffer(s.instances, 0), graph::access_e::STORAGE_READ_WRITE);
+        graph::use(g, pass, table::buffer(s.instances, 1), graph::access_e::STORAGE_WRITE);
+        p.stirred = std::ranges::any_of(p.plants, [&](const plant_t& plant)
+                                        { return in_motion(fields, plant.root, plant.reach); })
+                        ? SETTLES
+                        : std::max(p.stirred - p.owed, 0.0f);
+        if (p.stirred > 0.0f)
+        {
+            s.tlas.moved = true;
+            s.casters_version++;
+        }
     }
 
     void commit(render_scene_t& s, const graph::graph_t& world)

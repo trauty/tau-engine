@@ -811,6 +811,9 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_INSTANCE_NO_SHADOW 32u
 #define TAU_INSTANCE_NO_GI 64u // probe rays pass through it (mesh_renderer_t.contributes_gi off)
 #define TAU_INSTANCE_SWAYS 128u // bends in the wind (sway_t): its Sway is Instance.deform (tau_sway.slang)
+// a SWAYS instance's row for rays, sheared as a whole along with the bend (render/sway.h): never drawn, the TLAS holds
+// it in the place of the instance Instance.deform names
+#define TAU_INSTANCE_RAYS_ONLY 256u
 
 // a sway_t leans at most this far (radians)
 #define TAU_SWAY_MAX_LEAN 1.2f

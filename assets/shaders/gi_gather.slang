@@ -17,6 +17,7 @@ import tau_probes;
 import tau_radiance_cache;
 import tau_sampling;
 import tau_sky;
+import tau_sway_rays;
 import tau_trace;
 import tau_regions;
 import tau_view;
@@ -227,10 +228,10 @@ bool texel_ray(GiGatherParams p, uint2 gp, out GatherRay r)
 }
 
 // where the ray starts in the world, off the drawn level; f: a region pixel's far side
-float3 world_origin<let REGIONS : bool>(GiGatherParams p, GatherRay r, RegionFrame f)
+float3 world_origin<let REGIONS : bool, let SWAYS : bool>(GiGatherParams p, GatherRay r, RegionFrame f)
 {
-    return offset_ray_origin(REGIONS ? f.point(r.pos) : r.pos, REGIONS ? f.dir(r.ng) : r.ng,
-                             drawn_lod(p.clusters, getStorageImageUint(p.vis)[r.px]));
+    return drawn_ray_origin<SWAYS>(REGIONS ? f.point(r.pos) : r.pos, REGIONS ? f.dir(r.ng) : r.ng,
+                                   drawn_lod(p.clusters, getStorageImageUint(p.vis)[r.px]));
 }
 
 // false: no ray (the sky), its outputs written
@@ -356,10 +357,10 @@ void gather_shade<let REGIONS : bool>(GiGatherParams p, uint2 gp, GatherRay r, G
 
 // switch: REGIONS the view has regions (regions.h): a region pixel's ray in the world, its hit back in the view's frame
 // for the screen, its fog in the world with the virtual grid's source (pc.material_buffer: volumetrics' region_fog);
-// its texel and history stay in the view's frame (the G-buffer's)
+// its texel and history stay in the view's frame (the G-buffer's). SWAYS: the world has plants (sway_t)
 [shader("compute")]
 [numthreads(TAU_GI_GATHER_GROUP, TAU_GI_GATHER_GROUP, 1)]
-void cs_gi_gather<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
+void cs_gi_gather<let REGIONS : bool, let SWAYS : bool>(uint3 tid: SV_DispatchThreadID)
 {
     const GiGatherParams p = params;
     const uint2 gp = tid.xy;
@@ -369,7 +370,7 @@ void cs_gi_gather<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
     GiData* gi = gi_data();
     RegionFrame f;
     if (REGIONS) { f = region_frame(uint2(r.px)); }
-    const float3 origin = world_origin<REGIONS>(p, r, f);
+    const float3 origin = world_origin<REGIONS, SWAYS>(p, r, f);
     TraceHit hit;
     const bool found =
         trace_closest(origin, REGIONS ? f.dir(r.dir) : r.dir, TAU_GI_PROBE_RAY_DIST, TAU_RAY_MASK_GI, hit);
@@ -380,7 +381,7 @@ void cs_gi_gather<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
 // side to trace again next frame (gi_probes.slang cs_gi_wanted_trace). No probe's ray may ever reach those cells
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_gi_gather_wanted<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
+void cs_gi_gather_wanted<let REGIONS : bool, let SWAYS : bool>(uint3 tid: SV_DispatchThreadID)
 {
     const GiGatherParams p = params;
     GiData* gi = gi_data();
@@ -413,7 +414,7 @@ void cs_gi_gather_wanted<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
     {
         RegionFrame f;
         if (REGIONS) { f = region_frame(uint2(r.px)); }
-        ray = uint4(asuint(world_origin<REGIONS>(p, r, f)), wanted_pack_dir(REGIONS ? f.dir(r.dir) : r.dir));
+        ray = uint4(asuint(world_origin<REGIONS, SWAYS>(p, r, f)), wanted_pack_dir(REGIONS ? f.dir(r.dir) : r.dir));
     }
     ((uint4*)gi.wanted)[n] = ray;
 }
@@ -483,7 +484,7 @@ uint gather_dir_bin(float3 d)
 [shader("compute")]
 [SoftwareRaysOnly]
 [numthreads(TAU_GI_GATHER_GROUP, TAU_GI_GATHER_GROUP, 1)]
-void cs_gi_gather_rays<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
+void cs_gi_gather_rays<let REGIONS : bool, let SWAYS : bool>(uint3 tid: SV_DispatchThreadID)
 {
     const GiGatherSplitParams s = split_params;
     const GiGatherParams p = s.gather;
@@ -500,7 +501,7 @@ void cs_gi_gather_rays<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
     RegionFrame f;
     if (REGIONS) { f = region_frame(uint2(r.px)); }
     const float3 dir = REGIONS ? f.dir(r.dir) : r.dir;
-    const float3 origin = world_origin<REGIONS>(p, r, f);
+    const float3 origin = world_origin<REGIONS, SWAYS>(p, r, f);
     const uint bin = gather_dir_bin(dir);
     rec[0] = uint4(asuint(origin), bin);
     rec[1] = uint4(asuint(dir), 0u);
@@ -573,7 +574,7 @@ void cs_gi_gather_trace(uint3 tid: SV_DispatchThreadID)
 [shader("compute")]
 [SoftwareRaysOnly]
 [numthreads(TAU_GI_GATHER_GROUP, TAU_GI_GATHER_GROUP, 1)]
-void cs_gi_gather_shade<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
+void cs_gi_gather_shade<let REGIONS : bool, let SWAYS : bool>(uint3 tid: SV_DispatchThreadID)
 {
     const GiGatherSplitParams s = split_params;
     const GiGatherParams p = s.gather;

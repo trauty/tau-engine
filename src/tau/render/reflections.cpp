@@ -41,7 +41,7 @@ namespace tau::renderer::reflections
         constexpr u32 LISTS = 4;
 
         pipelines::pipeline_h g_lists;
-        // per TAU_REFL_MODE_*; switches: the view's regions, the trace its fog
+        // per TAU_REFL_MODE_*; switches: the view's regions, the trace its fog and the world's plants
         pipelines::family_h g_trace[3];
         pipelines::pipeline_h g_gather;
         pipelines::family_h g_spread;
@@ -99,6 +99,8 @@ namespace tau::renderer::reflections
             u32 view = 0;
             u32 view_hash = 0;
             bool regions = false;
+            // the world has plants
+            bool sways = false;
             bool fog = false;
         };
 
@@ -191,7 +193,7 @@ namespace tau::renderer::reflections
         void record_trace(const graph::record_ctx_t& rc, const void* data)
         {
             const pass_t& d = *static_cast<const pass_t*>(data);
-            const u32 switches = (d.regions ? 1u : 0u) | (d.fog ? 2u : 0u);
+            const u32 switches = (d.regions ? 1u : 0u) | (d.fog ? 2u : 0u) | (d.sways ? 4u : 0u);
             dispatch_list(rc, pipelines::kernel(g_trace[d.mode], switches), d, LIST_RAYS);
         }
 
@@ -236,9 +238,10 @@ namespace tau::renderer::reflections
 
     void init()
     {
-        g_trace[TAU_REFL_MODE_RAYS] = pipelines::find_family(TRACE, "cs_reflect_trace", {"regions", "fog"});
-        g_trace[TAU_REFL_MODE_SSR] = pipelines::find_family(TRACE, "cs_reflect_trace_ssr", {"regions", "fog"});
-        g_trace[TAU_REFL_MODE_HYBRID] = pipelines::find_family(TRACE, "cs_reflect_trace_hybrid", {"regions", "fog"});
+        g_trace[TAU_REFL_MODE_RAYS] = pipelines::find_family(TRACE, "cs_reflect_trace", {"regions", "fog", "sways"});
+        g_trace[TAU_REFL_MODE_SSR] = pipelines::find_family(TRACE, "cs_reflect_trace_ssr", {"regions", "fog", "sways"});
+        g_trace[TAU_REFL_MODE_HYBRID] =
+            pipelines::find_family(TRACE, "cs_reflect_trace_hybrid", {"regions", "fog", "sways"});
         g_lists = pipelines::find(TRACE, "cs_reflect_lists");
         g_gather = pipelines::find(GATHER, "cs_reflect_gather");
         g_spread = pipelines::find_family(RESOLVE, "cs_reflect_spread", {"regions"});
@@ -321,6 +324,7 @@ namespace tau::renderer::reflections
             .shadowed_lights = t.settings->graphics.gi.cache_shadowed_lights,
             .view_hash = view.name_hash,
             .regions = regions::active(t),
+            .sways = t.vis_tiles.sway_lists,
             .fog = volumetrics::gi_rays(),
         };
 
