@@ -3,6 +3,7 @@
 #include "tau/hash.h"
 #include "tau/profiling.h"
 #include "tau/render/dir_light_shadows.h"
+#include "tau/render/fog_sim.h"
 #include "tau/render/gi.h"
 #include "tau/render/history.h"
 #include "tau/render/light_grid.h"
@@ -15,11 +16,14 @@
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/pipelines.h"
 #include "tau/rhi/shader_shared.h"
+#include "tau/systems/force_field.h"
+#include "tau/world.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 namespace tau::renderer::volumetrics
@@ -52,6 +56,8 @@ namespace tau::renderer::volumetrics
         constexpr f32 MIN_BLEND = 0.02f;
         // the froxels run on for this many frames after the last medium left the view (their images are freed after)
         constexpr u32 UNSEEN_FRAMES = 30;
+        // a simulated volume out of view is baked once in this many of its steps, for the GI's rays
+        constexpr u32 UNSEEN_STEPS = 8;
         // a volume counts as seen from this far outside the view on (metres), its cells settled when it shows
         constexpr f32 SEEN_MARGIN = 1.0f;
 
@@ -68,6 +74,7 @@ namespace tau::renderer::volumetrics
         // switches: the volumes past the grid (TAU_FOG_BEYOND_VOLUMES), the view's regions
         pipelines::family_h g_apply;
         pipelines::pipeline_h g_bake;
+        pipelines::pipeline_h g_bake_simulated;
         pipelines::pipeline_h g_bricks;
         pipelines::pipeline_h g_grid;
         pipelines::family_h g_march;
@@ -85,8 +92,10 @@ namespace tau::renderer::volumetrics
         enum class dense_job_e : u8
         {
             BAKE,
+            BAKE_SIMULATED,
             BRICKS,
             GRID,
+            KINDS,
         };
 
         // a dispatch of the dense passes: the params but the image ids, which are taken when recorded
@@ -182,6 +191,8 @@ namespace tau::renderer::volumetrics
             u64 hash = 0;
             vec3 wind_offset = {};
             vec3 detail_offset = {};
+            // a simulated one's steps since
+            u32 behind = 0;
             // the directional light's direction its grid was built for
             vec3 dir = {};
             bool dir_built = false;
@@ -194,6 +205,23 @@ namespace tau::renderer::volumetrics
             } lights[TAU_FOG_DENSE_LIGHT_GRIDS];
         };
         std::vector<dense_slot_t> g_dense;
+        // dense_begin's lists, kept for their memory
+        struct dense_scratch_t
+        {
+            struct pick_t
+            {
+                u32 slot;
+                f32 weight;
+            };
+            // per volume its slot, per slot whether a volume has it
+            std::vector<u32> slots;
+            std::vector<u8> kept;
+            std::vector<pick_t> picks;
+            std::vector<u32> fresh;
+            std::vector<u32> read;
+            std::vector<dense_job_t> jobs;
+        };
+        dense_scratch_t g_scratch;
         // the dense volumes' clock (seconds, while animated)
         f64 g_dense_time = 0.0;
         u64 g_media_version = 1;
@@ -342,6 +370,7 @@ namespace tau::renderer::volumetrics
             release_slot_image(g, DENSE_BRICKS, slot);
             release_slot_image(g, DENSE_DIR_T, slot);
             for (const char* name : DENSE_LIGHT_T) { release_slot_image(g, name, slot); }
+            fog_sim::release(g, slot);
             g_dense[slot] = {};
         }
 
@@ -717,8 +746,9 @@ namespace tau::renderer::volumetrics
         {
             const dense_pass_t& d = *static_cast<const dense_pass_t*>(data);
             const graph::graph_t& g = *rc.graph;
-            const pipelines::pipeline_h pipeline =
-                d.kind == dense_job_e::BAKE ? g_bake : (d.kind == dense_job_e::BRICKS ? g_bricks : g_grid);
+            const pipelines::pipeline_h pipelines[] = {g_bake, g_bake_simulated, g_bricks, g_grid};
+            static_assert(std::size(pipelines) == static_cast<size_t>(dense_job_e::KINDS));
+            const pipelines::pipeline_h pipeline = pipelines[static_cast<size_t>(d.kind)];
             if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(d.view_hash))) { return; }
             for (const dense_job_t& job : graph::pass_list<dense_pass_t, dense_job_t>(data))
             {
@@ -726,7 +756,8 @@ namespace tau::renderer::volumetrics
                 p.out = graph::storage_id(g, job.out);
                 p.density = graph::sampled_id(g, job.in);
                 pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
-                const gpu::uint3 n = d.kind == dense_job_e::BAKE ? p.dims : p.out_dims;
+                const bool bake = d.kind == dense_job_e::BAKE || d.kind == dense_job_e::BAKE_SIMULATED;
+                const gpu::uint3 n = bake ? p.dims : p.out_dims;
                 constexpr u32 G = TAU_FOG_DENSE_BAKE_GROUP;
                 vkCmdDispatch(rc.cmd, (n.x + G - 1) / G, (n.y + G - 1) / G, (n.z + G - 1) / G);
             }
@@ -765,9 +796,11 @@ namespace tau::renderer::volumetrics
 
         // the dense volumes' slots follow the scene's by key: baked when new, changed or animated, their grids built
         // when the volume was baked or their light changed; this frame's dispatches into g_frame.dense_jobs
-        void dense_begin(graph::graph_t& g, const render_scene_t& scene, const frame::render_view_t& view,
-                         const view_settings_t& set, const frame::lighting_inputs_t& lighting)
+        void dense_begin(graph::graph_t& g, const frame::world_targets_t& w, const render_scene_t& scene,
+                         const world_t* world, const frame::render_view_t& view)
         {
+            const view_settings_t& set = *w.settings;
+            const frame::lighting_inputs_t& lighting = *w.lighting;
             using graph::access_e;
             const volumetric_settings_t& s = set.graphics.volumetrics;
             if (scene.dense_volumes.empty())
@@ -777,8 +810,9 @@ namespace tau::renderer::volumetrics
             }
             if (set.debug.volumetrics.dense_animate) { g_dense_time += static_cast<f64>(frame::frame_dt()); }
             const u32 n = static_cast<u32>(scene.dense_volumes.size());
-            std::vector<u32> slots(n, ~0u);
-            std::vector<u8> kept(g_dense.size(), 0);
+            auto& [slots, kept, picks, fresh, read, jobs] = g_scratch;
+            slots.assign(n, ~0u);
+            kept.assign(g_dense.size(), 0);
             for (u32 i = 0; i < n; i++)
             {
                 const u64 key = scene.dense_volumes[i].key;
@@ -809,6 +843,8 @@ namespace tau::renderer::volumetrics
                 if (!kept[k] && g_dense[k].key != 0) { release_dense_slot(g, k); }
             }
 
+            const std::span<const gpu::ForceField> fields =
+                world ? force_field_system::fields(world->registry) : std::span<const gpu::ForceField>{};
             const auto lights = table::lock(scene.lights);
             const u32 grids = s.dense_light_grids;
             const bool dir_light = lighting.dir_light;
@@ -825,38 +861,60 @@ namespace tau::renderer::volumetrics
                 out.dir_light_t = 0;
                 std::fill_n(out.light_slots, TAU_FOG_DENSE_LIGHT_GRIDS, ~0u);
                 std::fill_n(out.light_t, TAU_FOG_DENSE_LIGHT_GRIDS, 0u);
-                if (seen_through(&view, (in.gpu.aabb_lo + in.gpu.aabb_hi) * 0.5f,
-                                 length(in.gpu.aabb_hi - in.gpu.aabb_lo) * 0.5f))
-                {
-                    g_frame.dense_in_view = true;
-                }
+                const bool shown = seen_through(&view, (in.gpu.aabb_lo + in.gpu.aabb_hi) * 0.5f,
+                                                length(in.gpu.aabb_hi - in.gpu.aabb_lo) * 0.5f);
+                g_frame.dense_in_view = g_frame.dense_in_view || shown;
 
                 const u32 slot = slots[i];
+                fog_sim::state_t sim;
+                u32 dims[3] = {in.dims[0], in.dims[1], in.dims[2]};
+                u64 hash = in.hash;
+                if (in.simulation.on)
+                {
+                    sim =
+                        fog_sim::add(g, scene, in, slot, s, fields, view.position, set.debug.volumetrics.dense_animate);
+                    st.behind += sim.stepped ? 1u : 0u;
+                    f32 coarser = 0.0f;
+                    for (u32& n_voxels : dims)
+                    {
+                        const u32 full = n_voxels;
+                        const f32 scaled = std::round(static_cast<f32>(full) / std::max(s.sim_voxel_scale, 0.1f));
+                        n_voxels = static_cast<u32>(std::clamp(scaled, 2.0f, static_cast<f32>(TAU_FOG_SIM_MAX_VOXELS)));
+                        coarser = std::max(coarser, static_cast<f32>(full) / static_cast<f32>(n_voxels));
+                    }
+                    out.dims = {dims[0], dims[1], dims[2]};
+                    out.voxel *= coarser;
+                    hash = hash_bytes64(hash, dims, sizeof(dims));
+                }
                 const bool alive =
                     graph::persistent_alive(g, DENSE_DENSITY, slot) && graph::persistent_alive(g, DENSE_BRICKS, slot);
-                im.density =
-                    graph::persistent_image(g, DENSE_DENSITY, dense_desc(in.dims[0], in.dims[1], in.dims[2]), slot);
-                const u32 bd[3] = {(in.dims[0] + TAU_FOG_DENSE_BRICK - 1) / TAU_FOG_DENSE_BRICK,
-                                   (in.dims[1] + TAU_FOG_DENSE_BRICK - 1) / TAU_FOG_DENSE_BRICK,
-                                   (in.dims[2] + TAU_FOG_DENSE_BRICK - 1) / TAU_FOG_DENSE_BRICK};
+                im.density = graph::persistent_image(g, DENSE_DENSITY, dense_desc(dims[0], dims[1], dims[2]), slot);
+                const u32 bd[3] = {(dims[0] + TAU_FOG_DENSE_BRICK - 1) / TAU_FOG_DENSE_BRICK,
+                                   (dims[1] + TAU_FOG_DENSE_BRICK - 1) / TAU_FOG_DENSE_BRICK,
+                                   (dims[2] + TAU_FOG_DENSE_BRICK - 1) / TAU_FOG_DENSE_BRICK};
                 im.bricks = graph::persistent_image(g, DENSE_BRICKS, dense_desc(bd[0], bd[1], bd[2]), slot);
-                g_stats.dense_bytes += 2ull * (u64(in.dims[0]) * in.dims[1] * in.dims[2] + u64(bd[0]) * bd[1] * bd[2]);
+                g_stats.dense_bytes += 2ull * (u64(dims[0]) * dims[1] * dims[2] + u64(bd[0]) * bd[1] * bd[2]);
 
                 // the bake: new, changed or its noise moved
                 const bool noise = in.frequency > 0.0f && in.amount > 0.0f;
-                const vec3 wind = noise ? wrap_offset(in.wind, g_dense_time, in.frequency) : vec3{};
-                const vec3 detail =
-                    noise ? wrap_offset(EVOLUTION_DIR * in.evolution, g_dense_time, in.frequency) : vec3{};
-                const bool bake = !alive || st.hash != in.hash ||
-                                  std::memcmp(&st.wind_offset, &wind, sizeof(vec3)) != 0 ||
-                                  std::memcmp(&st.detail_offset, &detail, sizeof(vec3)) != 0;
+                const f64 time = in.simulation.on ? sim.time : g_dense_time;
+                const vec3 wind = noise ? wrap_offset(in.wind, time, in.frequency) : vec3{};
+                const vec3 detail = noise ? wrap_offset(EVOLUTION_DIR * in.evolution, time, in.frequency) : vec3{};
+                bool bake = !alive || st.hash != hash;
+                // a simulated one moves on with its steps alone
+                if (in.simulation.on) { bake = bake || (st.behind > 0 && shown) || st.behind >= UNSEEN_STEPS; }
+                else
+                {
+                    bake = bake || std::memcmp(&st.wind_offset, &wind, sizeof(vec3)) != 0 ||
+                           std::memcmp(&st.detail_offset, &detail, sizeof(vec3)) != 0;
+                }
                 gpu::FogDenseBakeParams base = {};
                 for (i32 r = 0; r < 3; r++)
                 {
                     base.local_to_world[r] = {in.box_to_world[0][r], in.box_to_world[1][r], in.box_to_world[2][r],
                                               in.box_to_world[3][r]};
                 }
-                base.dims = {in.dims[0], in.dims[1], in.dims[2]};
+                base.dims = {dims[0], dims[1], dims[2]};
                 base.volume = i;
                 if (bake)
                 {
@@ -875,6 +933,12 @@ namespace tau::renderer::volumetrics
                     job.params.height_gradient = in.height_gradient;
                     job.params.octaves = in.octaves;
                     job.out = im.density;
+                    if (in.simulation.on)
+                    {
+                        job.kind = dense_job_e::BAKE_SIMULATED;
+                        job.in = fog_sim::density(g, slot);
+                        st.behind = 0;
+                    }
                     g_frame.dense_jobs.push_back(job);
                     job.kind = dense_job_e::BRICKS;
                     job.params = base;
@@ -882,7 +946,7 @@ namespace tau::renderer::volumetrics
                     job.out = im.bricks;
                     job.in = im.density;
                     g_frame.dense_jobs.push_back(job);
-                    st.hash = in.hash;
+                    st.hash = hash;
                     st.wind_offset = wind;
                     st.detail_offset = detail;
                     g_stats.dense_baked++;
@@ -892,9 +956,9 @@ namespace tau::renderer::volumetrics
                 // the directional light's grid
                 if (dir_light)
                 {
-                    const u32 gd[3] = {grid_dim(in.dims[0], TAU_FOG_DENSE_DIR_DIV, TAU_FOG_DENSE_DIR_TEXELS),
-                                       grid_dim(in.dims[1], TAU_FOG_DENSE_DIR_DIV, TAU_FOG_DENSE_DIR_TEXELS),
-                                       grid_dim(in.dims[2], TAU_FOG_DENSE_DIR_DIV, TAU_FOG_DENSE_DIR_TEXELS)};
+                    const u32 gd[3] = {grid_dim(dims[0], TAU_FOG_DENSE_DIR_DIV, TAU_FOG_DENSE_DIR_TEXELS),
+                                       grid_dim(dims[1], TAU_FOG_DENSE_DIR_DIV, TAU_FOG_DENSE_DIR_TEXELS),
+                                       grid_dim(dims[2], TAU_FOG_DENSE_DIR_DIV, TAU_FOG_DENSE_DIR_TEXELS)};
                     const bool grid_alive = graph::persistent_alive(g, DENSE_DIR_T, slot);
                     im.dir_t = graph::persistent_image(g, DENSE_DIR_T, dense_desc(gd[0], gd[1], gd[2]), slot);
                     g_stats.dense_bytes += 2ull * gd[0] * gd[1] * gd[2];
@@ -923,24 +987,18 @@ namespace tau::renderer::volumetrics
                 }
 
                 // the local lights reaching it that matter most keep or get a grid
-                struct pick_t
-                {
-                    u32 slot;
-                    f32 weight;
-                };
-                std::vector<pick_t> picks;
+                picks.clear();
                 for (u32 l = 0; l < lights.slots() && grids > 0; l++)
                 {
                     if (l >= g_frame.light_dense.size() || (g_frame.light_dense[l] & (1u << i)) == 0) { continue; }
                     const gpu::Light& light = *lights.row<gpu::Light>(2, l);
                     picks.push_back({l, light_weight(light, in.gpu)});
                 }
-                std::sort(picks.begin(), picks.end(),
-                          [](const pick_t& a, const pick_t& b) { return a.weight > b.weight; });
+                std::sort(picks.begin(), picks.end(), [](const auto& a, const auto& b) { return a.weight > b.weight; });
                 if (picks.size() > grids) { picks.resize(grids); }
                 bool taken[TAU_FOG_DENSE_LIGHT_GRIDS] = {};
-                std::vector<u32> fresh;
-                for (const pick_t& pk : picks)
+                fresh.clear();
+                for (const auto& pk : picks)
                 {
                     bool has = false;
                     for (u32 k = 0; k < TAU_FOG_DENSE_LIGHT_GRIDS; k++)
@@ -973,9 +1031,9 @@ namespace tau::renderer::volumetrics
                     dense_slot_t::light_grid_t& lg = st.lights[k];
                     if (lg.slot == ~0u) { continue; }
                     const gpu::Light& light = *lights.row<gpu::Light>(0, lg.slot);
-                    const u32 gd[3] = {grid_dim(in.dims[0], TAU_FOG_DENSE_LIGHT_DIV, TAU_FOG_DENSE_LIGHT_TEXELS),
-                                       grid_dim(in.dims[1], TAU_FOG_DENSE_LIGHT_DIV, TAU_FOG_DENSE_LIGHT_TEXELS),
-                                       grid_dim(in.dims[2], TAU_FOG_DENSE_LIGHT_DIV, TAU_FOG_DENSE_LIGHT_TEXELS)};
+                    const u32 gd[3] = {grid_dim(dims[0], TAU_FOG_DENSE_LIGHT_DIV, TAU_FOG_DENSE_LIGHT_TEXELS),
+                                       grid_dim(dims[1], TAU_FOG_DENSE_LIGHT_DIV, TAU_FOG_DENSE_LIGHT_TEXELS),
+                                       grid_dim(dims[2], TAU_FOG_DENSE_LIGHT_DIV, TAU_FOG_DENSE_LIGHT_TEXELS)};
                     const char* name = DENSE_LIGHT_T[k];
                     const bool grid_alive = graph::persistent_alive(g, name, slot);
                     im.light_t[k] = graph::persistent_image(g, name, dense_desc(gd[0], gd[1], gd[2]), slot);
@@ -1007,25 +1065,21 @@ namespace tau::renderer::volumetrics
             if (changed) { g_media_version++; }
             g_stats.dense = n;
 
-            // the bakes, then their bricks, then the grids (each reads its volume's density)
-            const dense_pass_t pass_data[3] = {
-                {dense_job_e::BAKE,   view.name_hash},
-                {dense_job_e::BRICKS, view.name_hash},
-                {dense_job_e::GRID,   view.name_hash}
-            };
-            static constexpr const char* NAMES[3] = {"FogDenseBake", "FogDenseBricks", "FogDenseGrids"};
-            std::vector<u32> read;
-            std::vector<dense_job_t> jobs;
-            for (u32 k = 0; k < 3; k++)
+            // the simulation, the bakes, then their bricks, then the grids (each reads its volume's density)
+            fog_sim::build(g, w, view.name_hash);
+            static constexpr const char* NAMES[] = {"FogDenseBake", "FogSimBake", "FogDenseBricks", "FogDenseGrids"};
+            static_assert(std::size(NAMES) == static_cast<size_t>(dense_job_e::KINDS));
+            for (size_t k = 0; k < std::size(NAMES); k++)
             {
+                const dense_pass_t data = {static_cast<dense_job_e>(k), view.name_hash};
                 jobs.clear();
                 for (const dense_job_t& job : g_frame.dense_jobs)
                 {
-                    if (job.kind == pass_data[k].kind) { jobs.push_back(job); }
+                    if (job.kind == data.kind) { jobs.push_back(job); }
                 }
                 if (jobs.empty()) { continue; }
                 const graph::pass_h pass =
-                    graph::add_pass(g, NAMES[k], &record_dense, pass_data[k], std::span<const dense_job_t>(jobs));
+                    graph::add_pass(g, NAMES[k], &record_dense, data, std::span<const dense_job_t>(jobs));
                 read.clear();
                 for (const dense_job_t& job : jobs)
                 {
@@ -1078,10 +1132,12 @@ namespace tau::renderer::volumetrics
         g_lights_history = pipelines::find_family(LIGHTS, "cs_fog_lights_history", {"regions"});
         g_apply = pipelines::find_family(APPLY, "cs_fog_apply", {"volumes", "regions"});
         g_bake = pipelines::find(DENSE, "cs_dense_bake");
+        g_bake_simulated = pipelines::find(DENSE, "cs_dense_bake_simulated");
         g_bricks = pipelines::find(DENSE, "cs_dense_bricks");
         g_grid = pipelines::find(DENSE, "cs_dense_grid");
         g_march = pipelines::find_family(DENSE, "cs_dense_march", {"regions"});
         g_dense_history = pipelines::find_family(DENSE, "cs_dense_history", {"regions"});
+        fog_sim::init();
     }
 
     void shutdown()
@@ -1095,6 +1151,7 @@ namespace tau::renderer::volumetrics
         g_lights_history = {};
         g_apply = {};
         g_bake = {};
+        g_bake_simulated = {};
         g_bricks = {};
         g_grid = {};
         g_march = {};
@@ -1103,15 +1160,35 @@ namespace tau::renderer::volumetrics
         g_state = {};
         g_stats = {};
         g_dense.clear();
+        g_scratch = {};
         g_dense_time = 0.0;
+        fog_sim::shutdown();
     }
 
-    void restart() { g_dense_time = 0.0; }
+    void restart()
+    {
+        g_dense_time = 0.0;
+        fog_sim::restart();
+    }
 
     void begin_frame()
     {
-        g_frame = {};
+        // the lists keep their memory
+        frame_t last = std::exchange(g_frame, {});
+        const auto keep = [](auto& to, auto& from)
+        {
+            from.clear();
+            to = std::move(from);
+        };
+        keep(g_frame.volumes, last.volumes);
+        keep(g_frame.light_media, last.light_media);
+        keep(g_frame.pixel_lights, last.pixel_lights);
+        keep(g_frame.dense, last.dense);
+        keep(g_frame.dense_images, last.dense_images);
+        keep(g_frame.light_dense, last.light_dense);
+        keep(g_frame.dense_jobs, last.dense_jobs);
         g_stats = {};
+        fog_sim::begin_frame();
     }
 
     void begin(graph::graph_t& g, const frame::world_targets_t& w, frame::view_targets_t& t,
@@ -1174,7 +1251,7 @@ namespace tau::renderer::volumetrics
             release(g);
             return;
         }
-        dense_begin(g, *scene, *view, *w.settings, *w.lighting);
+        dense_begin(g, w, *scene, t.world, *view);
         d.dense_count = static_cast<u32>(g_frame.dense.size());
 
         // what the view shows of the medium: nothing, no froxels
@@ -1435,6 +1512,7 @@ namespace tau::renderer::volumetrics
             }
         }
         g_frame.dense_jobs.clear();
+        fog_sim::commit(g);
         if (g_frame.source.valid() && graph::failed(g, g_frame.source)) { g_state.source = false; }
         if (g_frame.region_source.valid() && graph::failed(g, g_frame.region_source)) { g_state.region_source = false; }
         g_frame.source = {};
@@ -1815,6 +1893,12 @@ namespace tau::renderer::volumetrics
             out.line("dense fog: {} volumes, {:.1f} MB, last frame {} baked / {} grids, march {:.1f} MB", s.dense,
                      static_cast<f64>(s.dense_bytes) / MB, s.dense_baked, s.dense_grids,
                      static_cast<f64>(s.march_bytes) / MB);
+        }
+        const fog_sim::stats_t sim = fog_sim::stats();
+        if (sim.volumes > 0)
+        {
+            out.line("simulated fog: {} volumes, {} cells, {:.1f} MB, last frame {} steps", sim.volumes, sim.cells,
+                     static_cast<f64>(sim.bytes) / MB, sim.steps);
         }
     }
 } // namespace tau::renderer::volumetrics

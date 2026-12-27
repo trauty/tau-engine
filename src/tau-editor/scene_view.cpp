@@ -70,7 +70,8 @@ namespace tau::editor::scene_view
                  "Every reflection probe's box, where its fade ends and its capture point; the "
                  "selected ones show without it."},
              {"fog_volumes", "Fog Volumes",
-                 "Every fog volume's shape and where its edge fade starts; the selected ones show without it."},
+                 "Every fog volume's and fog source's shape and where its edge fade starts; the selected ones show\n"
+                 "without it."},
              {"force_fields", "Force Fields",
                  "Every force field's shape and where its edge fade ends; the selected ones show without it, and how\n"
                  "the air moves in them."},

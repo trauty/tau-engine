@@ -916,6 +916,47 @@ namespace tau::gpu
         uint _pad[3];
     };
 
+    // fog_sim.slang: what gives fog to the simulated volumes or takes it away (fog_source_t)
+    struct FogSource
+    {
+        float4 world_to_local[3]; // rows: [-1, 1]^3
+        float rate;               // shares of a full cell per second, < 0: takes them
+        float inv_edge;
+        uint shape; // TAU_FOG_SHAPE_*
+        uint _pad;
+    };
+
+    // fog_sim.slang, a simulated fog volume's step; storage ids unless noted
+    struct FogSimParams
+    {
+        float4 local_to_world[3]; // rows: [-1, 1]^3 to world
+        float4 axes[3];           // the box's, unit, in the world
+        float3 cell;              // metres
+        float dt;
+        uint3 dims;        // cells
+        uint first;        // walls: the first layer along z; pressure: the colour
+        uint count;        // walls: layers
+        uint axis;         // move
+        uint last;         // move: the step's last axis (sources, fading)
+        float weight;      // m/s^2 of a full cell in air
+        float damp;        // the share of its speed left after a step
+        float keep;        // the share of the fog left after a step
+        uint source_count; // FogSource
+        uint field_count;  // ForceField
+        uint64_t sources;
+        uint64_t fields;
+        uint density_in;
+        uint density_out;
+        uint velocity_in; // sampled id
+        uint velocity;
+        uint velocity_out;
+        uint pressure;
+        uint divergence;
+        uint walls;
+        float drag; // how much of the force fields' air it takes on per metre that passes it
+        uint _pad[3];
+    };
+
     // fog_dense.slang: the bake (density, bricks) and the light's transmittance grids
     struct FogDenseBakeParams
     {
@@ -932,7 +973,7 @@ namespace tau::gpu
         float height_gradient;
         uint octaves;
         uint out;         // storage id
-        uint density;     // sampled id: the density (bricks)
+        uint density;     // sampled id: the density (bricks), the simulation's (a simulated volume's bake)
         uint volume;      // grids: the volume's index in FogData.dense
         float3 light_pos; // grids: the local light's position
         uint light;       // grids: ~0u the directional light, else the local light's slot
@@ -2075,6 +2116,8 @@ namespace tau::gpu
     X(FogVolume, 128)                                                                                                  \
     X(FogData, 216)                                                                                                    \
     X(FogDenseVolume, 176)                                                                                             \
+    X(FogSource, 64)                                                                                                   \
+    X(FogSimParams, 224)                                                                                               \
     X(FogDenseBakeParams, 160)                                                                                         \
     X(FogDenseParams, 112)                                                                                             \
     X(FroxelParams, 96)                                                                                                \

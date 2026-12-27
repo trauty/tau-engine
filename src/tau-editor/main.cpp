@@ -13,6 +13,7 @@
 #include "tau-editor/effect_edit.h"
 #include "tau-editor/effect_preview.h"
 #include "tau-editor/events.h"
+#include "tau-editor/fog_edit.h"
 #include "tau-editor/game_code.h"
 #include "tau-editor/gizmos.h"
 #include "tau-editor/graphics_settings.h"
@@ -366,6 +367,7 @@ int main(int argc, char** argv)
     tau::editor::sound_edit::init(editor_ctx);
     tau::editor::curve_edit::init();
     tau::editor::particle_edit::init(editor_ctx);
+    tau::editor::fog_edit::init(editor_ctx);
     tau::editor::mixer_edit::init(editor_ctx);
     tau::editor::ui_edit::init(editor_ctx);
     tau::editor::panels::init_ui_document();

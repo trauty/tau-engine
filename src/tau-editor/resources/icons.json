@@ -22,6 +22,7 @@
         "character": "person-simple-run",
         "environment": "globe-hemisphere-west",
         "fog_volume": "cloud-fog",
+        "fog_source": "cloud",
         "force_field": "wind",
         "irradiance_volume": "dots-nine",
         "reflection_probe": "sphere",

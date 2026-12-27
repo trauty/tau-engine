@@ -79,6 +79,7 @@ namespace tau::editor::icons
             "ui_marker",
             "environment",
             "fog_volume",
+            "fog_source",
             "force_field",
             "irradiance_volume",
             "reflection_probe",

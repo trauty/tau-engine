@@ -38,6 +38,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <numbers>
 #include <unordered_set>
 #include <utility>
 
@@ -1079,16 +1080,17 @@ namespace tau::renderer::scene
             }
         }
 
-        // the dense volume's box: its voxels (voxel_size per axis, at most TAU_FOG_DENSE_MAX_VOXELS), its bake inputs
+        // the dense volume's box: its voxels (voxel_size per axis), its bake inputs
         void derive_dense(render_scene_t::dense_volume_t& out, const fog_volume_t& v, const gpu::FogVolume& a,
                           const mat4& box)
         {
             const f32 voxel = std::max(v.voxel_size, 0.01f);
+            const u32 most = v.mode == fog_mode_e::SIMULATED ? TAU_FOG_SIM_MAX_VOXELS : TAU_FOG_DENSE_MAX_VOXELS;
             f32 largest = 0.0f;
             for (i32 k = 0; k < 3; k++)
             {
                 const f32 len = 2.0f * length(box[k].xyz());
-                out.dims[k] = std::clamp(static_cast<u32>(std::ceil(len / voxel)), 2u, TAU_FOG_DENSE_MAX_VOXELS);
+                out.dims[k] = std::clamp(static_cast<u32>(std::ceil(len / voxel)), 2u, most);
                 largest = std::max(largest, len / static_cast<f32>(out.dims[k]));
             }
             gpu::FogDenseVolume& d = out.gpu;
@@ -1112,6 +1114,16 @@ namespace tau::renderer::scene
             out.octaves = std::clamp(v.octaves, 1u, 6u);
             out.wind = v.wind;
             out.evolution = v.evolution;
+            if (v.mode == fog_mode_e::SIMULATED)
+            {
+                out.simulation = {.on = true,
+                                  .cell = v.cell_size,
+                                  .weight = v.weight,
+                                  .friction = v.friction,
+                                  .drag = v.drag,
+                                  .fade = v.fade_time,
+                                  .prewarm = v.prewarm};
+            }
             // the density too: the light's grids hold its extinction
             const f32 fields[] = {out.edge,   out.frequency,       out.amount, out.coverage,
                                   out.detail, out.height_gradient, a.density};
@@ -1124,13 +1136,16 @@ namespace tau::renderer::scene
 
         // the [-1, 1]^3 of the box (the unit cube scaled by the transform) to world, inverted into rows; world bounds
         // of the box (an ellipsoid's are inside them)
-        void sync_fog_volumes(render_scene_t& s, ecs::registry_t& reg)
+        void sync_fog_volumes(render_scene_t& s, const world_t& world, ecs::registry_t& reg)
         {
             s.fog_volumes.clear();
             s.dense_volumes.clear();
+            s.fog_sources.clear();
+            s.fog_time += world.simulating() ? world.tick().dt : time::get_dt();
             for (auto [e, v, t] : reg.view<fog_volume_t, transform_t>().each())
             {
-                if (v.density <= 0.0f) { continue; }
+                // a simulated one goes on unseen
+                if (v.density <= 0.0f && v.mode != fog_mode_e::SIMULATED) { continue; }
                 mat4 box = transform_system::shown_world_matrix(reg, e);
                 for (i32 k = 0; k < 3; k++) { box[k] = box[k] * 0.5f; }
                 if (std::abs(dot(box[0].xyz(), cross(box[1].xyz(), box[2].xyz()))) < 1e-12f) { continue; }
@@ -1146,7 +1161,7 @@ namespace tau::renderer::scene
                 }
                 out.aabb_lo = c - half;
                 out.aabb_hi = c + half;
-                out.density = v.density;
+                out.density = std::max(v.density, 0.0f);
                 out.albedo = v.albedo;
                 out.emission = v.emission_color * std::max(v.emission, 0.0f);
                 out.anisotropy = std::clamp(v.anisotropy, -0.95f, 0.95f);
@@ -1154,7 +1169,7 @@ namespace tau::renderer::scene
                 out.shape = v.shape == fog_shape_e::ELLIPSOID ? TAU_FOG_SHAPE_ELLIPSOID : TAU_FOG_SHAPE_BOX;
                 out.noise_freq = std::max(v.noise_frequency, 0.0f);
                 out.noise_amount = std::clamp(v.noise_amount, 0.0f, 1.0f);
-                if (v.mode != fog_mode_e::DENSE)
+                if (v.mode == fog_mode_e::ANALYTIC)
                 {
                     s.fog_volumes.push_back(out);
                     continue;
@@ -1175,6 +1190,25 @@ namespace tau::renderer::scene
                 const u64 guid = guid_system::of(reg, e);
                 d.key = guid != 0 ? guid : (u64(static_cast<u32>(e)) | (1ull << 63));
                 derive_dense(d, v, out, box);
+            }
+            for (auto [e, v, t] : reg.view<fog_source_t, transform_t>().each())
+            {
+                if (v.amount == 0.0f) { continue; }
+                mat4 box = transform_system::shown_world_matrix(reg, e);
+                for (i32 k = 0; k < 3; k++) { box[k] = box[k] * 0.5f; }
+                const f32 volume = dot(box[0].xyz(), cross(box[1].xyz(), box[2].xyz()));
+                if (std::abs(volume) < 1e-12f) { continue; }
+                const mat4 inv = inverse(box);
+                gpu::FogSource& out = s.fog_sources.emplace_back();
+                for (i32 r = 0; r < 3; r++) { out.world_to_local[r] = {inv[0][r], inv[1][r], inv[2][r], inv[3][r]}; }
+                // the amount over the volume it fills, less towards its edge: both shapes grow with the distance cubed
+                const f32 edge = std::clamp(v.edge, 1e-3f, 1.0f);
+                const f32 core = (1.0f - edge) * (1.0f - edge) * (1.0f - edge);
+                const f32 filled = core + (0.25f - core * (0.25f + 0.75f * edge)) / edge;
+                const f32 round = v.shape == fog_shape_e::ELLIPSOID ? std::numbers::pi_v<f32> / 6.0f : 1.0f;
+                out.rate = v.amount / (8.0f * std::abs(volume) * round * filled);
+                out.inv_edge = 1.0f / edge;
+                out.shape = v.shape == fog_shape_e::ELLIPSOID ? TAU_FOG_SHAPE_ELLIPSOID : TAU_FOG_SHAPE_BOX;
             }
         }
 
@@ -1319,6 +1353,7 @@ namespace tau::renderer::scene
                 if ((inst.flags & TAU_INSTANCE_NO_SHADOW) == 0) { out.mask |= TAU_RAY_MASK_SHADOW; }
                 if ((inst.flags & TAU_INSTANCE_NO_GI) == 0) { out.mask |= TAU_RAY_MASK_GI; }
             }
+            if ((inst.flags & (TAU_INSTANCE_SWAYS | TAU_INSTANCE_RAYS_ONLY)) == 0) { out.mask |= TAU_RAY_MASK_AIR; }
             // masked: candidates for the tracer's alpha test
             out.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR |
                         (domain == TAU_MATERIAL_DOMAIN_MASKED ? VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR
@@ -1697,6 +1732,7 @@ namespace tau::renderer::scene
             s.rescan = true;
             s.load_streaming = true;
             s.load_time = time::get_time();
+            s.fog_run++;
         }
         // the frame that sees no load in flight restarts too: the meter on the complete content
         s.exposure_restart = s.load_streaming;
@@ -1716,6 +1752,7 @@ namespace tau::renderer::scene
         }
 
         const bool stopped = s.simulating && !world.simulating();
+        if (s.simulating != world.simulating()) { s.fog_run++; }
         s.simulating = world.simulating();
 
         age_moving(s);
@@ -1730,7 +1767,7 @@ namespace tau::renderer::scene
         decals::sync(s, reg);
         sync_gi_volumes(s, reg);
         sync_refl_probes(s, reg);
-        sync_fog_volumes(s, reg);
+        sync_fog_volumes(s, world, reg);
         sync_view_links(s, reg);
         sync_view_data(s, world);
     }
@@ -1862,6 +1899,11 @@ namespace tau::renderer::scene
         return ctx.caps.ray_query ? s.tlas.address : s.tlas.software.address;
     }
     bool traceable(const render_scene_t& s) { return trace_root(s) != 0; }
+
+    void restart_fog(world_t& world)
+    {
+        if (render_scene_t* s = of(world)) { s->fog_run++; }
+    }
 
     void write_ray_twin(render_scene_t& s, const table::locked_t<table::table_t>& rows, u32 slot, u32 twin)
     {

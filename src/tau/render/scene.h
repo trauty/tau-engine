@@ -153,7 +153,18 @@ namespace tau::renderer
         std::vector<refl_probe_t> refl_probes;
         // the analytic fog volumes this frame (fog_volume_t), as the shaders read them
         std::vector<gpu::FogVolume> fog_volumes;
-        // the dense fog volumes this frame (fog_volume_t, mode DENSE): volumetrics.h bakes them by key
+        // fog_volume_t, mode SIMULATED (render/fog_sim.h)
+        struct fog_simulation_t
+        {
+            bool on = false;
+            f32 cell = 0.25f;
+            f32 weight = 0.0f;
+            f32 friction = 0.0f;
+            f32 drag = 0.0f;
+            f32 fade = 0.0f;
+            f32 prewarm = 0.0f;
+        };
+        // the dense and simulated fog volumes this frame (fog_volume_t): volumetrics.h bakes them by key
         struct dense_volume_t
         {
             // the entity's guid (else its id with the top bit)
@@ -174,10 +185,15 @@ namespace tau::renderer
             u32 octaves = 1;
             vec3 wind = {};
             f32 evolution = 0.0f;
+            fog_simulation_t simulation;
             // what the bake reads but the time: the box, the voxels, the noise's fields
             u64 hash = 0;
         };
         std::vector<dense_volume_t> dense_volumes;
+        std::vector<gpu::FogSource> fog_sources;
+        // the simulated volumes' clock: the world's time in Play, the editor's in Edit; another run: they start over
+        f64 fog_time = 0.0;
+        u64 fog_run = 0;
         // the view links this frame, in the component pool's order
         std::vector<scene_view_link_t> view_links;
         tlas::tlas_t tlas;
@@ -443,6 +459,9 @@ namespace tau::renderer
         TAU_ENGINE_API VkDeviceAddress trace_root(const render_scene_t& scene);
         // the trace functions have a top level to walk
         TAU_ENGINE_API bool traceable(const render_scene_t& scene);
+
+        // the world's simulated fog volumes (fog_volume_t) start over, as with Play and a load
+        TAU_ENGINE_API void restart_fog(world_t& world);
 
         // the entity whose mesh renderer holds an instance slot, and which of its parts; NULL_ENTITY when none does
         struct owner_t

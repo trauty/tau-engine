@@ -991,7 +991,22 @@ namespace tau::reflection
             .field<&volumetrics_t::dense_light_grids>(
                 range(0, TAU_FOG_DENSE_LIGHT_GRIDS),
                 tooltip("Per dense volume, the local lights reaching it with a transmittance grid of their own (the "
-                        "others: a short chord through its density)"));
+                        "others: a short chord through its density)"))
+            .field<&volumetrics_t::sim_rate>(
+                label("Simulation Rate"), range(5.0, 120.0),
+                tooltip("Steps a second of the simulated fog volumes, whatever the frame rate"))
+            .field<&volumetrics_t::sim_iterations>(
+                label("Simulation Iterations"), range(1, 64),
+                tooltip("Pressure iterations per step: more, and the fog gives way sooner and swirls more"))
+            .field<&volumetrics_t::sim_cell_scale>(
+                label("Simulation Cell Scale"), range(0.5, 4.0),
+                tooltip("Multiplies the simulated volumes' cell size (2: an eighth of the cells). They start over "
+                        "when it changes"))
+            .field<&volumetrics_t::sim_voxel_scale>(label("Simulation Voxel Scale"), range(0.5, 4.0),
+                                                    tooltip("Multiplies the voxel size their density is drawn with"))
+            .field<&volumetrics_t::sim_distance>(
+                label("Simulation Distance"), min(0.0), units::METRES,
+                tooltip("A simulated volume farther than this from the camera stands still"));
 
         using particles_t = renderer::particle_settings_t;
         structure<particles_t>(types, label("Particles"))
@@ -1082,8 +1097,8 @@ namespace tau::reflection
             .field<&volumetric_debug_t::gi_rays>(label("Fog on GI Rays"),
                                                  tooltip("Off: the GI's rays pass the fog untouched"))
             .field<&volumetric_debug_t::dense_animate>(
-                tooltip("The dense volumes' wind and evolution run. Off: their noise stays where it is (a still image "
-                        "the path tracer can converge on)"));
+                tooltip("The dense volumes' wind and evolution run, the simulated fog moves. Off: both stay as they "
+                        "are (a still image the path tracer can converge on)"));
 
         using geometry_debug_t = renderer::geometry_debug_t;
         structure<geometry_debug_t>(types, label("Geometry Debug"))

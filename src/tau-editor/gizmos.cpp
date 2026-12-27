@@ -56,6 +56,8 @@ namespace tau::editor::gizmos
         constexpr vec4 FOG_COLOR = {0.85f, 0.85f, 0.9f, 1.0f};
         // where the edge fade reaches full density
         constexpr vec4 FOG_EDGE_COLOR = {0.45f, 0.45f, 0.5f, 1.0f};
+        constexpr vec4 FOG_SOURCE_COLOR = {0.7f, 0.8f, 1.0f, 1.0f};
+        constexpr vec4 FOG_SOURCE_EDGE_COLOR = {0.37f, 0.43f, 0.55f, 1.0f};
         constexpr vec4 AIR_COLOR = {0.45f, 0.9f, 0.85f, 1.0f};
         // where the edge fade reaches the whole speed
         constexpr vec4 AIR_EDGE_COLOR = {0.24f, 0.48f, 0.45f, 1.0f};
@@ -232,8 +234,23 @@ namespace tau::editor::gizmos
             const f32 inner = 0.5f * std::clamp(1.0f - f.edge, 0.0f, 1.0f);
             const overlay_shape_e shape =
                 f.shape == fog_shape_e::ELLIPSOID ? overlay_shape_e::SPHERE : overlay_shape_e::BOX;
+            if (f.mode == fog_mode_e::SIMULATED)
+            {
+                box(b, m, HALF_EXTENT, FOG_COLOR);
+                return;
+            }
             b.add(shape, scaled(m, HALF_EXTENT), FOG_COLOR);
             if (f.edge > 0.0f) { b.add(shape, scaled(m, {inner, inner, inner}), FOG_EDGE_COLOR); }
+        }
+
+        void draw_fog_source(ecs::registry_t& reg, ecs::entity_t entity, const fog_source_t& f, overlay_batch_t& b)
+        {
+            const mat4 m = transform_system::shown_world_matrix(reg, entity);
+            const f32 inner = 0.5f * std::clamp(1.0f - f.edge, 0.0f, 1.0f);
+            const overlay_shape_e shape =
+                f.shape == fog_shape_e::ELLIPSOID ? overlay_shape_e::SPHERE : overlay_shape_e::BOX;
+            b.add(shape, scaled(m, HALF_EXTENT), FOG_SOURCE_COLOR);
+            if (f.edge > 0.0f) { b.add(shape, scaled(m, {inner, inner, inner}), FOG_SOURCE_EDGE_COLOR); }
         }
 
         // the air at a few places in the shape (around the entity when it is everywhere), an arrow each: its way in a
@@ -445,6 +462,7 @@ namespace tau::editor::gizmos
             kind<irradiance_volume_t, &draw_gi_volume>(gizmo_e::GI_VOLUMES),
             kind<reflection_probe_t, &draw_probe>(gizmo_e::REFLECTION_PROBES),
             kind<fog_volume_t, &draw_fog>(gizmo_e::FOG_VOLUMES),
+            kind<fog_source_t, &draw_fog_source>(gizmo_e::FOG_VOLUMES),
             kind<force_field_t, &draw_force_field>(gizmo_e::FORCE_FIELDS),
             kind<profile_volume_t, &draw_profile>(gizmo_e::PROFILE_VOLUMES),
             kind<view_link_t, &draw_link>(gizmo_e::VIEW_LINKS),

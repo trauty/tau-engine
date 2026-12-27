@@ -138,6 +138,12 @@ namespace tau::renderer
         u32 dense_scale = 2;
         u32 dense_steps = 64;
         u32 dense_light_grids = 4;
+        // the simulated fog volumes (render/fog_sim.h)
+        f32 sim_rate = 30.0f;
+        u32 sim_iterations = 4;
+        f32 sim_cell_scale = 1.0f;
+        f32 sim_voxel_scale = 1.0f;
+        f32 sim_distance = 40.0f;
     };
 
     // path_trace.h

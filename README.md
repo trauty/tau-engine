@@ -751,6 +751,41 @@ parameters are its inputs, with their defaults, `[Range]`, `[Color]`, `[Texture]
 and the function's (`forces.attract`), so renaming either loses it there.
 `tau_particle.slang` has the whole contract, `particle_nodes.slang` the engine's nodes.
 
+### Fog volumes
+
+A **Fog Volume** (`fog_volume_t`) fills the entity's box with fog of its own, on top of the environment's. **Mode** says how:
+
+* **Analytic**: a soft, even haze, the cheapest.
+* **Dense**: billows drifting with **Wind**, drawn per pixel.
+* **Simulated**: heavy fog that moves. It starts empty, **Fog Sources** in the box fill it; it sinks, runs down walls and stairs,
+  around whatever stands in its way, and pools on the floor.
+
+For a room of heavy fog: an entity with a Fog Volume scaled to the room, its sides reaching into the walls and the floor, **Mode**
+Simulated, then **Heavy Fog Values** below its fields. An entity inside with a **Fog Source** (`fog_source_t`), scaled to the vent or
+the crack it comes from. The fog moves in Edit too; **Restart** starts it over, as do Play and loading the scene.
+
+* **Amount** (source) is how many cubic metres of full fog it gives a second, from a wide vent as from a thin crack. 0 turns it off,
+  below 0 it takes fog away. A source may move, and its fields may change at any time.
+* **Weight** is how hard the fog is pulled down; below 0 it rises like smoke.
+* **Fade Time** is how long until a third is left. With 0 only what flows out of the box is lost: towards a side without a wall the
+  fog thins out over the last 75 cm.
+* **Prewarm** is how many seconds of fog have gathered already when the scene starts.
+* **Cell Size** is how finely it moves, 25 cm for a room. Half of it costs eight times as much. **Voxel Size** is how finely it is
+  drawn: about half the cell size.
+
+Everything drawn stops it, doors that move and thin walls too, but plants (`sway_t`) let it through. Force fields stir it: give a
+runner a child with a Force Field and some **Carry**, and the fog parts and swirls behind them; a fan is a field with a wind. **Drag**
+is how strongly: 0.01 to 0.1 where a breeze for the plants blows through the room, or it carries the fog off. Fog does not go through view
+links, nor from one volume into another.
+
+```cpp
+source.get<tau::fog_source_t>().amount = 0.0f; // the vent closes
+```
+
+A 16 x 4 x 16 m room costs about 1 ms on an RTX 4070 at 1440p, more where many lights shine into the fog, and nothing in scenes without.
+The graphics settings scale it (`volumetrics.sim_*`): the steps a second, the size of its cells and voxels, how far from the camera
+it still moves.
+
 ### Plants in the wind
 
 A **Sway** (`sway_t`) on a plant's root entity bends its meshes, and those of everything under it, in the

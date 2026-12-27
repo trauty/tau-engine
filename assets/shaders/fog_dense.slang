@@ -1,7 +1,9 @@
 // the dense fog volumes (volumetrics.h, fog_volume_t mode DENSE; the lookups are tau_fog.slang's)
 // 1. cs_dense_bake: the density's share per voxel over the box: the shape's edge fade x the height gradient x layered
 //    noise (gradient-noise fBm rounded by Worley cells into billows, the coverage carving them, fine Worley noise
-//    eroding their edges; the noise tiles every 256 cells, so the wind's offset wraps), rebaked while animated
+//    eroding their edges; the noise tiles every 256 cells, so the wind's offset wraps), rebaked while animated.
+//    cs_dense_bake_simulated: the simulation's density (fog_sim.slang) read smoothly, the noise eating its thin parts
+//    first
 // 2. cs_dense_bricks: the largest share among each brick's voxels and their neighbours (what trilinear reads there):
 //    the march skips empty bricks
 // 3. cs_dense_grid: each texel's transmittance towards the directional light through this volume, or its mean
@@ -142,6 +144,51 @@ void cs_dense_bake(uint3 tid: SV_DispatchThreadID)
             const float3 x = to_world(p, q) * p.frequency - p.wind_offset;
             share *= 1.0f - p.amount + p.amount * billows(p, x, x - p.detail_offset);
         }
+    }
+    getStorageImage3D(p.out)[tid] = float4(share, 0.0f, 0.0f, 0.0f);
+}
+
+// tex at uvw through a cubic B-spline: 8 linear taps (Sigg and Hadwiger 2005)
+float cubic_tap(uint tex, float3 uvw)
+{
+    Texture3D t = getTexture3D(tex);
+    float3 dims;
+    t.GetDimensions(dims.x, dims.y, dims.z);
+    const float3 x = uvw * dims - 0.5f;
+    const float3 c = floor(x);
+    const float3 f = x - c;
+    const float3 g = 1.0f - f;
+    const float3 w0 = g * g * g / 6.0f;
+    const float3 w1 = (4.0f - 6.0f * f * f + 3.0f * f * f * f) / 6.0f;
+    const float3 w3 = f * f * f / 6.0f;
+    const float3 s0 = w0 + w1;
+    const float3 s1 = 1.0f - s0;
+    const float3 a = (c - 0.5f + w1 / s0) / dims;
+    const float3 b = (c + 1.5f + w3 / s1) / dims;
+    const SamplerState s = getSampler(SAMPLER_LINEAR_CLAMP);
+    float r = 0.0f;
+    for (uint i = 0; i < 8u; ++i)
+    {
+        const bool3 up = bool3((i & 1u) != 0u, (i & 2u) != 0u, (i & 4u) != 0u);
+        const float3 w = select(up, s1, s0);
+        r += w.x * w.y * w.z * t.SampleLevel(s, select(up, b, a), 0.0f).r;
+    }
+    return r;
+}
+
+[shader("compute")]
+[numthreads(TAU_FOG_DENSE_BAKE_GROUP, TAU_FOG_DENSE_BAKE_GROUP, TAU_FOG_DENSE_BAKE_GROUP)]
+void cs_dense_bake_simulated(uint3 tid: SV_DispatchThreadID)
+{
+    const FogDenseBakeParams p = bake_params();
+    if (any(tid >= p.dims)) { return; }
+    const float3 uvw = (float3(tid) + 0.5f) / float3(p.dims);
+    float share = cubic_tap(p.density, uvw);
+    if (p.frequency > 0.0f && p.amount > 0.0f && share > 0.0f)
+    {
+        const float3 x = to_world(p, uvw * 2.0f - 1.0f) * p.frequency - p.wind_offset;
+        const float bite = p.amount * (1.0f - billows(p, x, x - p.detail_offset));
+        share = saturate((share - bite) / max(1.0f - bite, 1e-3f));
     }
     getStorageImage3D(p.out)[tid] = float4(share, 0.0f, 0.0f, 0.0f);
 }

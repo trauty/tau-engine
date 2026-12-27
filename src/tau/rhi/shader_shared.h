@@ -629,10 +629,11 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_FOG_BEYOND_VOLUMES 512u
 // a ray to the sky
 #define TAU_FOG_FAR 1e5f
-// dense volumes: at most this many (the lights' masks are 32 bits), voxels per axis at most, a brick's voxels per
-// axis, local light grids per volume at most
+// dense volumes: at most this many (the lights' masks are 32 bits), voxels per axis at most (a simulated one's), a
+// brick's voxels per axis, local light grids per volume at most
 #define TAU_FOG_DENSE_MAX 32u
 #define TAU_FOG_DENSE_MAX_VOXELS 128u
+#define TAU_FOG_SIM_MAX_VOXELS 256u
 #define TAU_FOG_DENSE_BRICK 8u
 #define TAU_FOG_DENSE_LIGHT_GRIDS 4u
 // the lights' grids: voxels per texel along each axis (a coarser grid smooths the billows' optical depth across rays,
@@ -694,6 +695,7 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_RAY_MASK_TRANSPARENT 0x02u
 #define TAU_RAY_MASK_SHADOW 0x04u // opaque or masked and casts shadows: what shadow rays test
 #define TAU_RAY_MASK_GI 0x08u     // opaque or masked and contributes to the GI: what probe rays test
+#define TAU_RAY_MASK_AIR 0x10u    // stops air: all but plants (sway_t)
 
 // software rays (bvh.h): the walk's stack, a top level path and a part's; an instance record's alpha flag (Vulkan's)
 #define TAU_BVH_STACK 32u
