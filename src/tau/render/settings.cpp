@@ -788,6 +788,9 @@ namespace tau::reflection
             .field<&shadows_t::local_face_budget>(
                 range(0, TAU_LIGHT_SHADOW_MAX_FACES),
                 tooltip("Faces rendered per frame at most: the rest wait (a moving light's shadow lags)"))
+            .field<&shadows_t::sway_distance>(
+                min(0.0), units::METRES,
+                tooltip("Plants in the wind move their shadows up to here from the camera, further ones hold still"))
             .field<&shadows_t::untested_rays>(
                 range(0, TAU_LIGHT_UNTESTED_RAYS_MAX),
                 tooltip("Lights without atlas faces (more than it holds, or not rendered yet): a ray each for the "

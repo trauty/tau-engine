@@ -36,6 +36,8 @@ namespace tau::renderer::light_shadows
         constexpr f32 KEEP = 1.5f;
         // an instance counts as moving this long after it last moved (s), drawn over the static tiles
         constexpr f32 MOVING_S = 2.0f;
+        // a light's faces with plants in the wind render again this often
+        constexpr u32 SWAY_UPDATES = 2;
 
         enum class group_e : u8
         {
@@ -168,6 +170,8 @@ namespace tau::renderer::light_shadows
 
             // this frame's faces and their casters
             std::vector<work_t> work;
+            // build_pairs: the casters around a light
+            std::vector<u32> near;
             std::vector<gpu::LightFace> faces;
             layer_t statics;
             layer_t dynamics;
@@ -372,6 +376,82 @@ namespace tau::renderer::light_shadows
             }
         }
 
+        // the pyramid of one of the light's faces: its sides' normals, inwards
+        struct face_sides_t
+        {
+            vec3 apex;
+            vec3 sides[4];
+        };
+
+        face_sides_t face_sides(const gpu::Light& l, u32 face, f32 scale)
+        {
+            vec3 fwd, right, up;
+            face_basis(l, face, fwd, right, up);
+            const vec3 ahead = fwd * face_scale(l, scale);
+            return {
+                l.position, {ahead - right, ahead + right, ahead - up, ahead + up}
+            };
+        }
+
+        bool box_in_face(const face_sides_t& f, const vec3& lo, const vec3& hi)
+        {
+            const vec3 c = (lo + hi) * 0.5f - f.apex;
+            const vec3 e = (hi - lo) * 0.5f;
+            for (const vec3& m : f.sides)
+            {
+                if (dot(m, c) + std::abs(m.x) * e.x + std::abs(m.y) * e.y + std::abs(m.z) * e.z < 0.0f)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // plants in the wind near the view move all the time: drawn over the static tiles, the faces that hold one
+        // again every SWAY_UPDATES-th update, the lights by turns
+        void track_plants(const render_scene_t& s, const rows_t& lights)
+        {
+            state_t& st = g_state;
+            const u32 stamp = st.updates;
+            for (const u32 slot : s.sways.swinging)
+            {
+                if (slot >= st.instances.size() || !st.instances[slot].alive) { continue; }
+                instance_state_t& is = st.instances[slot];
+                if (is.moving <= 0.0f)
+                {
+                    if (is.known) { invalidate(is.lo, is.hi, true, lights); }
+                    is.known = false;
+                    st.moving.push_back(slot);
+                }
+                is.moving = MOVING_S;
+                is.changed = stamp;
+            }
+            if (s.sways.swinging.empty()) { return; }
+            for (const u32 slot : st.selected)
+            {
+                light_state_t& ls = st.lights[slot];
+                if (ls.done == 0 || (stamp + slot) % SWAY_UPDATES != 0) { continue; }
+                const gpu::Light& l = *lights.row<gpu::Light>(0, slot);
+                for (u32 face = 0; face < GROUP_FACES; face++)
+                {
+                    const u8 bit = static_cast<u8>(1u << face);
+                    if ((ls.done & bit) == 0) { continue; }
+                    const face_sides_t sides = face_sides(l, face, st.scale);
+                    for (const u32 caster : s.sways.swinging)
+                    {
+                        if (caster >= st.instances.size() || !st.instances[caster].alive) { continue; }
+                        const instance_state_t& is = st.instances[caster];
+                        if (sphere_box(l.position, l.range, is.box_lo, is.box_hi) &&
+                            box_in_face(sides, is.box_lo, is.box_hi))
+                        {
+                            ls.done = static_cast<u8>(ls.done & ~bit);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
         // the casters that came, went or moved since the last update (rescanned: this frame's are in already); moving
         // ones settle after MOVING_S
         void track_instances(render_scene_t& s, const rows_t& lights, f32 dt, bool rescanned)
@@ -436,6 +516,7 @@ namespace tau::renderer::light_shadows
                     invalidate(is.box_lo, is.box_hi, false, lights);
                 }
             }
+            track_plants(s, lights);
             // came to rest: baked into the static tiles around it
             std::erase_if(st.moving,
                           [&](u32 slot)
@@ -707,7 +788,7 @@ namespace tau::renderer::light_shadows
             }
             const rows_t lights = table::lock(s.lights);
             const rows_t instances = table::lock(s.instances);
-            std::vector<u32> near;
+            std::vector<u32>& near = st.near;
             u32 near_light = NONE;
             bool near_statics = false;
             for (u32 fi = 0; fi < st.work.size(); fi++)
@@ -739,23 +820,13 @@ namespace tau::renderer::light_shadows
                         for (const u32 slot : st.moving) { add(slot); }
                     }
                 }
-                vec3 fwd, right, up;
-                face_basis(l, w.face, fwd, right, up);
-                const f32 sf = face_scale(l, st.scale);
-                const vec3 side[4] = {fwd * sf - right, fwd * sf + right, fwd * sf - up, fwd * sf + up};
+                const face_sides_t sides = face_sides(l, w.face, st.scale);
                 for (const u32 slot : near)
                 {
                     const instance_state_t& is = st.instances[slot];
                     const bool moving = is.moving > 0.0f;
                     if (!moving && !w.static_casters()) { continue; }
-                    const vec3 c = (is.box_lo + is.box_hi) * 0.5f - l.position;
-                    const vec3 e = (is.box_hi - is.box_lo) * 0.5f;
-                    bool in = true;
-                    for (const vec3& m : side)
-                    {
-                        in = in && dot(m, c) + std::abs(m.x) * e.x + std::abs(m.y) * e.y + std::abs(m.z) * e.z >= 0.0f;
-                    }
-                    if (!in) { continue; }
+                    if (!box_in_face(sides, is.box_lo, is.box_hi)) { continue; }
                     const gpu::CullRecord& rec = *instances.row<gpu::CullRecord>(2, slot);
                     layer_t& layer = moving ? st.dynamics : st.statics;
                     layer.pairs.push_back(slot | fi << TAU_LIGHT_FACE_SHIFT);

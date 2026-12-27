@@ -43,6 +43,7 @@ namespace tau::renderer::lighting
         pipelines::family_h g_direct;
         // a shaded class's pixels through its shade()
         pipelines::family_h g_shade;
+        pipelines::family_h g_shade_sways;
         // the local lights' shadow rays ahead of DirectLight, in the tiles light_grid::build_tiles lists
         pipelines::family_h g_rays;
         // the directional light's outside its cascades, after it
@@ -179,11 +180,14 @@ namespace tau::renderer::lighting
             for (u32 cls = 0; cls < d.tiles.plain_list; cls++)
             {
                 if (!shades(cls)) { continue; }
-                for (u32 half = 0; half < (d.tiles.decal_lists ? 2u : 1u); half++)
+                for (u32 set = 0; set < TAU_VIS_SETS; set++)
                 {
+                    const bool sways = (set & 2u) != 0;
+                    if (((set & 1u) != 0 && !d.tiles.decal_lists) || (sways && !d.tiles.sway_lists)) { continue; }
                     p.list = cls;
-                    p.tile_list = cls + half * lists;
-                    const pipelines::pipeline_h kernel = pipelines::kernel(g_shade, d.switches, cls);
+                    p.tile_list = cls + set * lists;
+                    const pipelines::pipeline_h kernel =
+                        pipelines::kernel(sways ? g_shade_sways : g_shade, d.switches, cls);
                     if (!pipelines::bind(rc, kernel, globals, upload_params(p))) { continue; }
                     vkCmdDispatchIndirect(rc.cmd, args, (TAU_VIS_TILES_ARGS + p.tile_list * 3) * 4);
                 }
@@ -223,6 +227,8 @@ namespace tau::renderer::lighting
             pipelines::find_family(DIRECT_PATH, "cs_direct_light", {"area", "medium", "dense", "untested", "regions"});
         g_shade =
             pipelines::find_family(DIRECT_PATH, "cs_direct_shade", {"area", "medium", "dense", "untested", "regions"});
+        g_shade_sways = pipelines::find_family(DIRECT_PATH, "cs_direct_shade_sways",
+                                               {"area", "medium", "dense", "untested", "regions"});
         g_rays = pipelines::find_family(DIRECT_PATH, "cs_direct_rays", {"untested", "regions"});
         g_dir_rays = pipelines::find_family(DIRECT_PATH, "cs_direct_dir_rays", {"dense", "regions"});
         create_ltc();
@@ -232,6 +238,7 @@ namespace tau::renderer::lighting
     {
         g_direct = {};
         g_shade = {};
+        g_shade_sways = {};
         g_rays = {};
         g_dir_rays = {};
         static_image::destroy(g_ltc);

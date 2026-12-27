@@ -7,6 +7,7 @@
 //   vs_outline_mask without mesh shaders: an entry's triangle slots (tau_meshlet)
 //   vs_outline + fs_outline: full screen, blended onto the output where a flagged surface ends within 2 px
 import tau_meshlet;
+import tau_sway;
 import tau_view;
 
 #include "tau/rhi/shader_shared.h"
@@ -34,6 +35,13 @@ float clip_distance(OutlineParams* p, Instance* inst, uint slot, float3 w)
     return dot(plane.xyz, w) + plane.w;
 }
 
+// transparent meshes do not sway
+float3 mask_vertex(Instance* inst, uint domain, float3 position)
+{
+    return domain == TAU_MATERIAL_DOMAIN_TRANSPARENT ? mul(inst.world, float4(position, 1.0f))
+                                                     : instance_vertex(inst, position);
+}
+
 [shader("mesh")]
 [numthreads(TAU_MESHLET_MAX_VERTICES, 1, 1)]
 [outputtopology("triangle")]
@@ -55,14 +63,14 @@ void ms_outline_mask(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
     const Meshlet m = part_meshlet(part, 0, e.y & 0x7FFFFFFFu);
     const uint vertex_count = meshlet_vertex_count(m);
     const uint triangle_count = meshlet_triangle_count(m);
-    const bool masked = (getBufferAs<MaterialRow>(globals.material_rows)[inst.material].flags &
-                         TAU_MATERIAL_DOMAIN_MASK) == TAU_MATERIAL_DOMAIN_MASKED;
+    const uint domain =
+        getBufferAs<MaterialRow>(globals.material_rows)[inst.material].flags & TAU_MATERIAL_DOMAIN_MASK;
+    const bool masked = domain == TAU_MATERIAL_DOMAIN_MASKED;
     SetMeshOutputCounts(vertex_count, triangle_count);
     if (lane < vertex_count)
     {
         const uint v = meshlet_vertex(part, m, lane);
-        const float3 position = part_position(part, v);
-        const float3 w = mul(inst.world, float4(position, 1.0f));
+        const float3 w = mask_vertex(inst, domain, part_position(part, v));
         MaskVertex o;
         o.position = mul(globals.view_proj, float4(w, 1.0f));
         o.clip = clip_distance(p, inst, e.x, w);
@@ -98,10 +106,10 @@ MaskVertex vs_outline_mask(uint vid: SV_VulkanVertexID, uint instance: SV_Instan
     const Meshlet m = part_meshlet(part, 0, e.y & 0x7FFFFFFFu);
     uint v;
     if (!slot_vertex(part, m, s, v)) { return o; }
-    const bool masked = (getBufferAs<MaterialRow>(globals.material_rows)[inst.material].flags &
-                         TAU_MATERIAL_DOMAIN_MASK) == TAU_MATERIAL_DOMAIN_MASKED;
-    const float3 position = part_position(part, v);
-    const float3 w = mul(inst.world, float4(position, 1.0f));
+    const uint domain =
+        getBufferAs<MaterialRow>(globals.material_rows)[inst.material].flags & TAU_MATERIAL_DOMAIN_MASK;
+    const bool masked = domain == TAU_MATERIAL_DOMAIN_MASKED;
+    const float3 w = mask_vertex(inst, domain, part_position(part, v));
     o.position = mul(globals.view_proj, float4(w, 1.0f));
     o.clip = clip_distance(p, inst, e.x, w);
     o.uv = masked ? getBufferAs<float2>(part.uvs)[v] : float2(0.0f);

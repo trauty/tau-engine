@@ -526,10 +526,12 @@ everywhere, with an edge it fades in over. What it does adds up, and so do field
   upwards the three are a tornado.
 * **Carry**, the share of the field's own motion the air goes along with: a field on a runner drags
   the smoke it runs through. After `entity::teleport` nothing is carried along the jump.
+* **Gusts**, the share of its speed that comes and goes, in a pattern of **Gust Size** metres that travels with
+  the wind. A breeze for the whole scene is one field with the shape Everywhere, some wind and gusts of 0.5.
 
 One that does none of this holds the air still. All speeds are in metres per second.
 
-Only particles with a **Force Fields** step take part, as the engine's smoke, sparks and dust do. They
+Of the particles only those with a **Force Fields** step take part, as the engine's smoke, sparks and dust do. They
 take on the air's speed, never more than that, at the same rate at any frame rate: with a **Follow** of
 1 like a leaf, of 10 like thin smoke. Without a field around them the step changes nothing. The value
 **Air** gives a graph the air's velocity and how much of it there is, for anything else.
@@ -747,6 +749,25 @@ parameters are its inputs, with their defaults, `[Range]`, `[Color]`, `[Texture]
 `[Tooltip]` in the editor; a `Curve` or a `Gradient` may be one. Its name in a graph is the file's
 and the function's (`forces.attract`), so renaming either loses it there.
 `tau_particle.slang` has the whole contract, `particle_nodes.slang` the engine's nodes.
+
+### Plants in the wind
+
+A **Sway** (`sway_t`) on a plant's root entity bends its meshes, and those of everything under it, in the
+wind of the scene's force fields. The entity's origin is where the stem starts, the meshes' top is its tip; one that
+hangs down from its origin hangs from there. Nothing sways by itself: without a field with some wind the plant stands
+as it was made.
+
+* **Bend** is how far the tip turns over in a wind of 5 m/s, in degrees. A stronger wind bends it further, but never
+  to the ground.
+* **Frequency** is how often a second it swings back and forth once the wind changed. 0 takes it from the height: a
+  flower about twice, a tree every three seconds.
+* **Flutter** is how far its leaves tremble in that wind, in metres.
+
+A runner with a force field of its own (some **Carry**) pushes the plants it passes, and they swing back behind it.
+Banners, lamps on a cable and reeds work the same way.
+
+The shadows follow near the camera (**Sway Distance** in the shadow settings, 20 m on High) and hold still further away.
+Rays (GI, reflections, ray shadows) and physics see the plant at rest. Transparent and skinned meshes do not sway.
 
 ### Text and 2D drawing
 

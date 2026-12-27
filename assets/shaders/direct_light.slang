@@ -387,10 +387,10 @@ struct ScreenLight<let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTES
     float exposure() { return globals.exposure; }
 }
 
-// a workgroup per tile of the class's list (both halves: one dispatch each); each of the class's pixels rebuilds its
+// a workgroup per tile of the class's lists (a dispatch each); each of the class's pixels rebuilds its
 // surface from the visibility buffer and takes the G-buffer's sample (decals and specular AA applied)
 void direct_shade<C : IShadedClass, let AREA : int, let MEDIUM : int, let DENSE : bool, let UNTESTED : bool,
-                  let REGIONS : bool>(uint3 gid, uint3 ltid)
+                  let REGIONS : bool, let SWAYS : bool>(uint3 gid, uint3 ltid)
 {
     const DirectLightParams p = params;
     uint* t = (uint*)p.tiles;
@@ -414,9 +414,9 @@ void direct_shade<C : IShadedClass, let AREA : int, let MEDIUM : int, let DENSE 
     if (REGIONS && f.region != 0u)
     {
         const ViewRegion r = view_region(f.region);
-        vs = vis_surface_from(cluster, id, xy, r.view_proj, r.prev_view_proj, r.camera_pos.xyz);
+        vs = vis_surface_from<SWAYS>(cluster, id, xy, r.view_proj, r.prev_view_proj, r.camera_pos.xyz);
     }
-    else { vs = vis_surface(cluster, id, xy); }
+    else { vs = vis_surface<SWAYS>(cluster, id, xy); }
     MaterialSample m = material_sample(vs.s);
     m.albedo = g.albedo;
     m.roughness = g.mat.x;
@@ -435,4 +435,12 @@ void direct_shade<C : IShadedClass, let AREA : int, let MEDIUM : int, let DENSE 
 [numthreads(8, 8, 1)]
 void cs_direct_shade<C : IShadedClass, let AREA : bool, let MEDIUM : bool, let DENSE : bool, let UNTESTED : bool,
                      let REGIONS : bool>(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
-{ direct_shade<C, AREA ? 1 : 0, MEDIUM ? (DENSE ? 2 : 1) : 0, DENSE, UNTESTED, REGIONS>(gid, ltid); }
+{ direct_shade<C, AREA ? 1 : 0, MEDIUM ? (DENSE ? 2 : 1) : 0, DENSE, UNTESTED, REGIONS, false>(gid, ltid); }
+
+// the tiles that show what bends in the wind
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_direct_shade_sways<C : IShadedClass, let AREA : bool, let MEDIUM : bool, let DENSE : bool,
+                           let UNTESTED : bool, let REGIONS : bool>(uint3 gid: SV_GroupID,
+                                                                    uint3 ltid: SV_GroupThreadID)
+{ direct_shade<C, AREA ? 1 : 0, MEDIUM ? (DENSE ? 2 : 1) : 0, DENSE, UNTESTED, REGIONS, true>(gid, ltid); }

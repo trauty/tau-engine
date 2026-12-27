@@ -11,6 +11,7 @@ import tau_cull;
 import tau_meshlet;
 import tau_gbuffer;
 import tau_shadow;
+import tau_sway;
 import tau_view;
 import tau_color;
 import tau_regions;
@@ -113,7 +114,10 @@ void cs_dir_light_fit()
         // geometry_cull.slang's test for its casters
         for (uint i = 0; i < p.box_count && ((stale >> c) & 1u) == 0u; i++)
         {
-            const float3 lo = ((float4*)p.boxes)[2u * i].xyz;
+            // w: 0, or the one cascade it counts for + 1
+            const float4 box = ((float4*)p.boxes)[2u * i];
+            if (box.w > 0.0f && uint(box.w) != c + 1u) { continue; }
+            const float3 lo = box.xyz;
             const float3 hi = ((float4*)p.boxes)[2u * i + 1u].xyz;
             const float3 e = hi - lo;
             if (max(e.x, max(e.y, e.z)) >= 2.0f * cas.info.x && cascade_box_visible(cas, lo, hi)) { stale |= 1u << c; }
@@ -275,9 +279,8 @@ bool shadow_cluster(VisParams* p, uint3 gid, out uint cluster, out Instance* ins
 
 float4 shadow_position(VisParams* p, Instance* inst, MeshPart part, uint v)
 {
-    const float3 position = part_position(part, v);
     const float4x4 vp = ((DirLightCascades*)globals.dir_light_cascades).cascades[p.cascade].view_proj;
-    return mul(vp, float4(mul(inst.world, float4(position, 1.0f)), 1.0f));
+    return mul(vp, float4(instance_vertex(inst, part_position(part, v)), 1.0f));
 }
 
 // opaque casters: position only, no fragment work
@@ -432,7 +435,7 @@ struct ShadowClippedInput
 
 ShadowClippedVertex shadow_clipped_vertex(VisParams* p, uint instance, Instance* inst, MeshPart part, uint v)
 {
-    const float3 w = mul(inst.world, float4(part_position(part, v), 1.0f));
+    const float3 w = instance_vertex(inst, part_position(part, v));
     const float4 plane = ((float4*)pc.material_buffer)[instance];
     ShadowClippedVertex o;
     o.position = mul(((DirLightCascades*)globals.dir_light_cascades).cascades[p.cascade].view_proj, float4(w, 1.0f));

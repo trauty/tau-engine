@@ -169,6 +169,7 @@ TAU_SHARED_CHECK(TAU_CULL_BUCKETS + 1u <= TAU_CULL_GROUP);
 // CullRecord.flags
 #define TAU_CULL_DEFORMED 1u    // rest-pose meshlet bounds do not hold: instance box only
 #define TAU_CULL_NON_UNIFORM 2u // no normal cone test
+#define TAU_CULL_SWAYS 4u       // meshlet bounds bent with its Sway, no normal cone test
 // CullParams.flags
 #define TAU_CULL_FRUSTUM 1u
 #define TAU_CULL_OCCLUSION 2u // the Hi-Z holds something to test against
@@ -219,9 +220,11 @@ TAU_SHARED_CHECK(TAU_CULL_BUCKETS + 1u <= TAU_CULL_GROUP);
 #define TAU_CC_WORDS (TAU_CC_VERTEX_DRAWS + 2u * 4u * TAU_CULL_BUCKETS)
 
 // the resolve's tile lists (u32 words): per list its tile count, its indirect args, then the lists
-// lists: per class + the classless one, then the same again for the tiles a decal touches
+// a list per class + the classless one, in each set: 1 the tiles a decal touches, 2 those with something that sways
 #define TAU_VIS_TILE 8u
-#define TAU_VIS_LISTS (2u * (TAU_MATERIAL_CLASS_MAX + 1u))
+#define TAU_VIS_SETS 4u
+#define TAU_VIS_LISTS (TAU_VIS_SETS * (TAU_MATERIAL_CLASS_MAX + 1u))
+#define TAU_VIS_ARGS_THREADS 128 // at least TAU_VIS_LISTS
 #define TAU_VIS_TILES_COUNT 0u                                         // [list]
 #define TAU_VIS_TILES_ARGS (TAU_VIS_TILES_COUNT + TAU_VIS_LISTS)       // [list] x, y, z
 #define TAU_VIS_TILES_HEADER (TAU_VIS_TILES_ARGS + 3u * TAU_VIS_LISTS) // [list][max_tiles] x | y << 16
@@ -800,13 +803,20 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 // Instance.flags
 #define TAU_INSTANCE_MOVING 1u   // moved, added or re-materialed lately: no history on it (two frames)
 #define TAU_INSTANCE_REMOVED 2u  // the slot holds no live instance: stored hits that name it are stale
-#define TAU_INSTANCE_DEFORMED 4u // skinned: the previous pose sits at vertex + prev_vertex_offset
+#define TAU_INSTANCE_DEFORMED 4u // skinned: the previous pose sits at vertex + Instance.deform
 #define TAU_INSTANCE_DYNAMIC 8u  // moved while simulating, or skinned: takes dynamic decals only
 // raster views and shadow maps keep where dot(plane.xyz, world) + plane.w >= 0, the plane per slot beside the row
 // (clip_plane_t); rays see the whole mesh
 #define TAU_INSTANCE_CLIPPED 16u
 #define TAU_INSTANCE_NO_SHADOW 32u
 #define TAU_INSTANCE_NO_GI 64u // probe rays pass through it (mesh_renderer_t.contributes_gi off)
+#define TAU_INSTANCE_SWAYS 128u // bends in the wind (sway_t): its Sway is Instance.deform (tau_sway.slang)
+
+// a sway_t leans at most this far (radians)
+#define TAU_SWAY_MAX_LEAN 1.2f
+// metres per second: the wind its furthest lean is for, the most its leaves tremble more in
+#define TAU_SWAY_STORM 30.0f
+#define TAU_SWAY_MOST_AIR 15.0f
 
 // SkinParams.flags
 #define TAU_SKIN_FIRST 1u // the copy holds nothing yet: the previous pose takes this one

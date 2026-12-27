@@ -340,7 +340,7 @@ TransparentOut transparent_main<G : ITransparentShade, let FULL : int, let UNTES
     const int2 px = int2(vtx.position.xy);
     // read after the position, as before the vertex path
     const uint id = TAU_VERTEX_RASTER ? vtx.id : primitive_id;
-    const VisSurface vs = vis_surface(uint2(pc.custom_data, id >> TAU_MESHLET_TRIANGLE_BITS), id, px);
+    const VisSurface vs = vis_surface<false>(uint2(pc.custom_data, id >> TAU_MESHLET_TRIANGLE_BITS), id, px);
     G shade;
     MaterialSample m = shade.surface(vs.block, vs.s, vs.tex);
     const float3 v = vs.s.view;

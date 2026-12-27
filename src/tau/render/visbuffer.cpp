@@ -9,6 +9,7 @@
 #include "tau/render/regions.h"
 #include "tau/render/scene.h"
 #include "tau/render/settings.h"
+#include "tau/render/sway.h"
 #include "tau/rhi/frame_upload.h"
 #include "tau/rhi/gpu_structs.h"
 #include "tau/rhi/pipelines.h"
@@ -72,6 +73,8 @@ namespace tau::renderer::visbuffer
             u32 cluster_hi = ~0u;
             graph::buffer_h region_counts;
             u32 region = 0;
+            // the world has something that sways: tile lists for it
+            bool sways = false;
         };
 
         struct pick_pass_t
@@ -198,6 +201,7 @@ namespace tau::renderer::visbuffer
                 .cluster_lo = r.cluster_lo,
                 .cluster_hi = r.cluster_hi,
                 .region = 0,
+                .sways = r.sways ? 1u : 0u,
             };
             const u64 count_offset = u64(r.region - (r.region != 0 ? 1 : 0)) * sizeof(gpu::RegionCount);
             if (r.region != 0) { p.region = graph::address(g, r.region_counts) + count_offset; }
@@ -219,12 +223,12 @@ namespace tau::renderer::visbuffer
             // one dispatch per list: they write disjoint pixels; the tiles a decal touches after the rest
             const VkBuffer args = graph::buffer(g, r.tiles);
             const u32 lists = r.plain_list + 1;
-            const u32 total = r.decals.count != 0 ? 2 * lists : lists;
-            for (u32 tile_list = 0; tile_list < total; tile_list++)
+            for (u32 tile_list = 0; tile_list < TAU_VIS_SETS * lists; tile_list++)
             {
                 const u32 list = tile_list % lists;
-                const bool with_decals = tile_list >= lists;
-                const u32 switches = with_decals ? 1u : 0u;
+                // the kernels' switches: decals, sways
+                const u32 switches = tile_list / lists;
+                if (((switches & 1u) != 0 && r.decals.count == 0) || ((switches & 2u) != 0 && !r.sways)) { continue; }
                 const pipelines::pipeline_h pipeline = list < r.plain_list
                                                            ? pipelines::kernel(g_resolve, switches, list)
                                                            : pipelines::kernel(g_plain, switches);
@@ -298,9 +302,12 @@ namespace tau::renderer::visbuffer
             }
         }
 
+        // how many sets of tile lists the classify may fill
+        u32 list_sets(const resolve_pass_t& r) { return r.sways ? TAU_VIS_SETS : r.decals.count != 0 ? 2 : 1; }
+
         // classify the tiles, then resolve each class's
         void add_resolve(graph::graph_t& g, frame::view_targets_t& t, const geometry_cull::view_t& c,
-                         const decals::view_t& dv, VkExtent2D extent, u32 cluster_hi)
+                         const decals::view_t& dv, VkExtent2D extent, u32 cluster_hi, bool sways)
         {
             frame::view_targets_t::gbuffer_t& gb = t.gbuffer;
             const auto image = [&](const char* name, VkFormat format, bool srgb = false)
@@ -343,10 +350,10 @@ namespace tau::renderer::visbuffer
             r.depth = t.scene_depth;
             r.decals = dv;
             r.cluster_hi = cluster_hi;
-            // the tiles a decal touches: a second set of lists
-            const u64 lists = u64(r.plain_list + 1) * (dv.count != 0 ? 2 : 1);
+            r.sways = sways;
+            const u64 lists = u64(r.plain_list + 1) * list_sets(r);
             r.tiles = graph::create_buffer(g, "VisTiles", {(u64(TAU_VIS_TILES_HEADER) + lists * r.max_tiles) * 4});
-            t.vis_tiles = {r.tiles, r.max_tiles, r.plain_list, dv.count != 0};
+            t.vis_tiles = {r.tiles, r.max_tiles, r.plain_list, dv.count != 0, sways};
 
             const graph::buffer_h tiles = r.tiles;
             graph::pass_h pass = graph::add_pass(g, "VisTilesClear", &record_tiles_clear, tiles);
@@ -401,7 +408,8 @@ namespace tau::renderer::visbuffer
             r.cluster_hi = hi;
             r.region_counts = t.regions.counts;
             r.region = region.id;
-            const u64 lists = u64(r.plain_list + 1) * (dv.count != 0 ? 2 : 1);
+            r.sways = t.vis_tiles.sway_lists;
+            const u64 lists = u64(r.plain_list + 1) * list_sets(r);
             r.tiles = graph::create_buffer(g, "RegionTiles", {(u64(TAU_VIS_TILES_HEADER) + lists * r.max_tiles) * 4});
 
             const graph::buffer_h tiles = r.tiles;
@@ -487,8 +495,8 @@ namespace tau::renderer::visbuffer
         g_gbuffer_view = pipelines::find(VIEW_PATH, "cs_gbuffer_view");
         g_classify = pipelines::find(RESOLVE_PATH, "cs_vis_classify");
         g_tile_args = pipelines::find(RESOLVE_PATH, "cs_vis_args");
-        g_plain = pipelines::find_family(RESOLVE_PATH, "cs_vis_resolve_plain", {"decals"});
-        g_resolve = pipelines::find_family(RESOLVE_PATH, "cs_vis_resolve", {"decals"});
+        g_plain = pipelines::find_family(RESOLVE_PATH, "cs_vis_resolve_plain", {"decals", "sways"});
+        g_resolve = pipelines::find_family(RESOLVE_PATH, "cs_vis_resolve", {"decals", "sways"});
         g_decal_view = pipelines::find(VIEW_PATH, "cs_vis_decal_view");
         g_light_grid_view = pipelines::find(VIEW_PATH, "cs_vis_light_grid_view");
         geometry_cull::init();
@@ -654,7 +662,7 @@ namespace tau::renderer::visbuffer
         const decals::view_t dv = decals::build(g, *scene, view_hash, t.view.position);
         t.decals = dv;
         if (t.main) { decals::build_regions(g, dv, t); }
-        add_resolve(g, t, c, dv, extent, with_regions ? total : ~0u);
+        add_resolve(g, t, c, dv, extent, with_regions ? total : ~0u, sway::address(*scene) != 0);
         for (const auto& [r, rc] : region_culls)
         {
             add_region_resolve(g, t, rc, decals::of_region(dv, t, r->id), extent, *r, r->id * total,

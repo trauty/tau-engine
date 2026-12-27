@@ -40,6 +40,7 @@ namespace tau::renderer
         u32 local_resolution = 4096;
         u32 local_tile = 256;
         u32 local_face_budget = 48;
+        f32 sway_distance = 20.0f;
         u32 untested_rays = 4;
     };
 

@@ -13,6 +13,7 @@
 // write depth only and append in any order
 import tau_cull;
 import tau_shadow;
+import tau_sway;
 import tau_tier;
 
 #include "tau/rhi/shader_shared.h"
@@ -379,8 +380,10 @@ void cs_cull_clusters(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
         // skinned: the instance box covers it, the rest-pose sphere does not
         if ((rec.flags & TAU_CULL_DEFORMED) == 0u)
         {
-            const float3 c = xform_point(inst.world, m.center);
-            const float r = m.radius * rec.scale;
+            float3 c = xform_point(inst.world, m.center);
+            float r = m.radius * rec.scale;
+            const bool sways = (rec.flags & TAU_CULL_SWAYS) != 0u;
+            if (sways) { c = swayed_sphere(sway_now(inst.deform), c, r); }
             if ((p.flags & TAU_CULL_FRUSTUM) != 0u) { visible = sphere_in_frustum(p, c, r); }
             if ((p.flags & TAU_CULL_CASCADE) != 0u)
             {
@@ -393,7 +396,8 @@ void cs_cull_clusters(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
                 visible = face_sphere_visible(((Light*)p.lights)[f.light], f.face, c, r);
             }
             const bool single_sided = rec.bucket / TAU_CULL_KINDS != TAU_CULL_TWO_SIDED_MODE;
-            if (visible && (p.flags & TAU_CULL_CONES) != 0u && single_sided && (rec.flags & TAU_CULL_NON_UNIFORM) == 0u)
+            if (visible && (p.flags & TAU_CULL_CONES) != 0u && single_sided &&
+                (rec.flags & (TAU_CULL_NON_UNIFORM | TAU_CULL_SWAYS)) == 0u)
             {
                 visible = !cone_culled(m, inst.world, c, r, p.camera.xyz);
             }
@@ -402,7 +406,7 @@ void cs_cull_clusters(uint3 gid: SV_GroupID, uint lane: SV_GroupIndex)
                 if (p.phase == 0u)
                 {
                     const float3 pc =
-                        (inst.flags & TAU_INSTANCE_MOVING) != 0u ? xform_point(inst.prev_world, m.center) : c;
+                        (inst.flags & TAU_INSTANCE_MOVING) != 0u && !sways ? xform_point(inst.prev_world, m.center) : c;
                     occluded = !box_unoccluded(p, p.prev_view_proj, pc - r, pc + r);
                 }
                 else

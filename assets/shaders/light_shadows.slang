@@ -8,6 +8,7 @@ import tau_classes;
 import tau_meshlet;
 import tau_gbuffer;
 import tau_shadow;
+import tau_sway;
 import tau_color;
 import tau_tier;
 
@@ -69,9 +70,8 @@ static const float LIGHT_SKIN = 0.01f;
 // the face's tile-local clip position scaled into the atlas; the tile's edges and the skin as clip distances
 FaceVertex face_vertex(LightShadowDrawParams* p, Instance* inst, MeshPart part, LightFace face, uint v)
 {
-    const float3 position = part_position(part, v);
     const Light light = ((Light*)p.lights)[face.light];
-    const float4 q = light_face_clip(light, face.face, mul(inst.world, float4(position, 1.0f)));
+    const float4 q = light_face_clip(light, face.face, instance_vertex(inst, part_position(part, v)));
     const uint tiles_x = globals.light_shadow_tiles_x;
     const float tiles = float(tiles_x);
     const float2 t = float2(float(face.tile % tiles_x), float(face.tile / tiles_x));
@@ -247,7 +247,7 @@ FaceClippedVertex face_clipped_vertex(LightShadowDrawParams* p, uint instance, I
                                       LightFace face, uint v)
 {
     const FaceVertex f = face_vertex(p, inst, part, face, v);
-    const float3 w = mul(inst.world, float4(part_position(part, v), 1.0f));
+    const float3 w = instance_vertex(inst, part_position(part, v));
     const float4 plane = ((float4*)pc.material_buffer)[instance];
     FaceClippedVertex o;
     o.position = f.position;

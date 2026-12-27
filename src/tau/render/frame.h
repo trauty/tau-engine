@@ -402,8 +402,9 @@ namespace tau::renderer::frame
             u32 max_tiles = 0;
             // the classless list = the class count
             u32 plain_list = 0;
-            // a second set of lists for the tiles a decal touches
+            // the sets of lists (TAU_VIS_SETS): more for the tiles a decal touches, those that show what sways
             bool decal_lists = false;
+            bool sway_lists = false;
         } vis_tiles;
         // the decals binned around the view (visbuffer.h), count 0: none; for ray contexts beside the resolve
         decals::view_t decals;

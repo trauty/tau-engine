@@ -21,6 +21,8 @@ namespace tau::force_field_system
 
     // one that stands still with this world matrix; false: its shape has no volume
     TAU_ENGINE_API bool describe(const force_field_t& field, const mat4& world, gpu::ForceField& out);
+    // some of them has air in motion there
+    TAU_ENGINE_API bool stirs(std::span<const gpu::ForceField> fields, vec3 at);
     // metres per second at a world point, as the shaders have it; share: how much air there is, 0 outside of all
     TAU_ENGINE_API vec3 air_velocity(std::span<const gpu::ForceField> fields, vec3 at, f32& share);
 } // namespace tau::force_field_system

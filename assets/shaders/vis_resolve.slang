@@ -1,11 +1,13 @@
 // the visibility buffer into the G-buffer (tau_gbuffer.slang)
-//   cs_vis_classify: per 8x8 tile the set of surface classes in it; the tile joins each class's list, the second set of
-//     lists when a decal's box holds one of its pixels. Pixels nothing covers get the clear values and the sky's motion
+//   cs_vis_classify: per 8x8 tile the set of surface classes in it; the tile joins each class's list, in the set of
+//     lists for what else it shows: a decal's box around one of its pixels, something that bends in the wind. Pixels
+//     nothing covers get the clear values and the sky's motion
 //   cs_vis_resolve<C> (and cs_vis_resolve_plain for surfaces without a class): a workgroup per tile of its list; each
 //     pixel of the class re-fetches its triangle, computes perspective-correct barycentrics and their screen
 //     derivatives analytically (tau_vis_surface.slang), runs the class's surface() with explicit uv gradients and
 //     writes the G-buffer; the albedo's alpha is 0 for a shaded class (its own pass lights it), else 1.
-//     The switch DECALS blends the decals in after surface() (tau_decals.slang); off, no decal code
+//     The switch DECALS blends the decals in after surface() (tau_decals.slang); off, no decal code. SWAYS bends the
+//     triangles of swaying instances (tau_sway.slang)
 import tau_classes;
 import tau_vis_surface;
 import tau_gbuffer;
@@ -39,6 +41,7 @@ float2 sky_motion(uint2 px)
 
 groupshared uint gs_lists;
 groupshared uint gs_decals;
+groupshared uint gs_sways;
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -57,10 +60,12 @@ void cs_vis_classify(uint3 dtid: SV_DispatchThreadID, uint3 group: SV_GroupID, u
     {
         gs_lists = 0u;
         gs_decals = 0u;
+        gs_sways = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
     uint bit = 0u;
     bool decal = false;
+    bool sways = false;
     if (all(tid.xy < globals.render_size))
     {
         const uint id = getStorageImageUint(p.vis)[tid.xy];
@@ -78,6 +83,11 @@ void cs_vis_classify(uint3 dtid: SV_DispatchThreadID, uint3 group: SV_GroupID, u
         {
             uint2 cluster;
             bit = 1u << pixel_list(p.clusters, p.plain_list, id, cluster);
+            if (p.sways != 0u)
+            {
+                Instance* inst = (Instance*)globals.instances + cluster.x;
+                sways = (inst.flags & TAU_INSTANCE_SWAYS) != 0u;
+            }
             if (p.decals.count != 0u)
             {
                 const float d = getTexture(p.depth).Load(int3(tid.xy, 0)).r;
@@ -90,14 +100,14 @@ void cs_vis_classify(uint3 dtid: SV_DispatchThreadID, uint3 group: SV_GroupID, u
     const uint wave = WaveActiveBitOr(bit);
     if (WaveIsFirstLane() && wave != 0u) { InterlockedOr(gs_lists, wave); }
     if (WaveActiveAnyTrue(decal) && WaveIsFirstLane()) { gs_decals = 1u; }
+    if (p.sways != 0u && WaveActiveAnyTrue(sways) && WaveIsFirstLane()) { gs_sways = 1u; }
     GroupMemoryBarrierWithGroupSync();
     if (gi != 0u) { return; }
     uint* t = (uint*)p.tiles;
-    // the tiles a decal touches: the second set of lists
-    const uint half = gs_decals != 0u ? p.plain_list + 1u : 0u;
+    const uint first = (gs_decals + 2u * gs_sways) * (p.plain_list + 1u);
     for (uint m = gs_lists; m != 0u; m &= m - 1u)
     {
-        const uint list = firstbitlow(m) + half;
+        const uint list = firstbitlow(m) + first;
         uint n;
         InterlockedAdd(t[TAU_VIS_TILES_COUNT + list], 1u, n);
         t[TAU_VIS_TILES_HEADER + list * p.max_tiles + n] = gid.x | gid.y << 16;
@@ -106,11 +116,11 @@ void cs_vis_classify(uint3 dtid: SV_DispatchThreadID, uint3 group: SV_GroupID, u
 
 // the lists' indirect arguments, a thread per list
 [shader("compute")]
-[numthreads(64, 1, 1)]
+[numthreads(TAU_VIS_ARGS_THREADS, 1, 1)]
 void cs_vis_args(uint lane: SV_GroupIndex)
 {
     const VisResolveParams p = params;
-    if (lane >= 2u * (p.plain_list + 1u)) { return; }
+    if (lane >= TAU_VIS_SETS * (p.plain_list + 1u)) { return; }
     uint* t = (uint*)p.tiles;
     const uint n = t[TAU_VIS_TILES_COUNT + lane];
     uint* args = t + TAU_VIS_TILES_ARGS + lane * 3u;
@@ -135,7 +145,7 @@ struct PlainEval : ISurfaceEval
     MaterialSample eval(uint block, SurfaceInput s, GradLod tex) { return material_sample(s); }
 }
 
-void resolve<E : ISurfaceEval, let DECALS : bool>(uint3 gid, uint3 ltid)
+void resolve<E : ISurfaceEval, let DECALS : bool, let SWAYS : bool>(uint3 gid, uint3 ltid)
 {
     const VisResolveParams p = params;
     uint* t = (uint*)p.tiles;
@@ -152,7 +162,7 @@ void resolve<E : ISurfaceEval, let DECALS : bool>(uint3 gid, uint3 ltid)
     uint2 cluster;
     if (pixel_list(p.clusters, p.plain_list, id, cluster) != p.list) { return; }
 
-    const VisSurface v = vis_surface(cluster, id, px);
+    const VisSurface v = vis_surface<SWAYS>(cluster, id, px);
     E eval;
     MaterialSample ms = eval.eval(v.block, v.s, v.tex);
     float glow = 0.0f;
@@ -172,10 +182,12 @@ void resolve<E : ISurfaceEval, let DECALS : bool>(uint3 gid, uint3 ltid)
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_vis_resolve<C : IMaterialClass, let DECALS : bool>(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
-{ resolve<ClassEval<C>, DECALS>(gid, ltid); }
+void cs_vis_resolve<C : IMaterialClass, let DECALS : bool, let SWAYS : bool>(uint3 gid: SV_GroupID,
+                                                                             uint3 ltid: SV_GroupThreadID)
+{ resolve<ClassEval<C>, DECALS, SWAYS>(gid, ltid); }
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_vis_resolve_plain<let DECALS : bool>(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
-{ resolve<PlainEval, DECALS>(gid, ltid); }
+void cs_vis_resolve_plain<let DECALS : bool, let SWAYS : bool>(uint3 gid: SV_GroupID,
+                                                               uint3 ltid: SV_GroupThreadID)
+{ resolve<PlainEval, DECALS, SWAYS>(gid, ltid); }

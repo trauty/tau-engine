@@ -4,6 +4,7 @@
 // (TAU_CULL_KIND_CLIPPED) clip at each instance's plane (pc.material_buffer: float4 per slot)
 import tau_classes;
 import tau_meshlet;
+import tau_sway;
 import tau_tier;
 
 #include "tau/rhi/shader_shared.h"
@@ -64,9 +65,8 @@ void ms_vis(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
     if (lane < vertex_count)
     {
         const uint v = meshlet_vertex(part, m, lane);
-        const float3 position = part_position(part, v);
         VisVertex o;
-        o.position = mul(globals.view_proj, float4(mul(inst.world, float4(position, 1.0f)), 1.0f));
+        o.position = mul(globals.view_proj, float4(instance_vertex(inst, part_position(part, v)), 1.0f));
         o.uv = getBufferAs<float2>(part.uvs)[v];
         verts[lane] = o;
     }
@@ -92,8 +92,7 @@ VisInput vs_vis(uint vid: SV_VulkanVertexID)
     uint v;
     if (slot_vertex(part, m, s, v))
     {
-        const float3 position = part_position(part, v);
-        o.position = mul(globals.view_proj, float4(mul(inst.world, float4(position, 1.0f)), 1.0f));
+        o.position = mul(globals.view_proj, float4(instance_vertex(inst, part_position(part, v)), 1.0f));
         o.uv = getBufferAs<float2>(part.uvs)[v];
     }
     return o;
@@ -170,7 +169,7 @@ void ms_vis_region(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
     if (lane < vertex_count)
     {
         const uint v = meshlet_vertex(part, m, lane);
-        const float3 w = mul(inst.world, float4(part_position(part, v), 1.0f));
+        const float3 w = instance_vertex(inst, part_position(part, v));
         VisRegionVertex o;
         o.position = mul(globals.view_proj, float4(w, 1.0f));
         o.clip = dot(p.clip.xyz, w) + p.clip.w;
@@ -200,7 +199,7 @@ VisRegionInput vs_vis_region(uint vid: SV_VulkanVertexID)
     uint v;
     if (slot_vertex(part, m, s, v))
     {
-        const float3 w = mul(inst.world, float4(part_position(part, v), 1.0f));
+        const float3 w = instance_vertex(inst, part_position(part, v));
         o.position = mul(globals.view_proj, float4(w, 1.0f));
         o.clip = dot(p.clip.xyz, w) + p.clip.w;
         o.uv = getBufferAs<float2>(part.uvs)[v];
@@ -282,7 +281,7 @@ void ms_vis_clipped(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
     if (lane < vertex_count)
     {
         const uint v = meshlet_vertex(part, m, lane);
-        const float3 w = mul(inst.world, float4(part_position(part, v), 1.0f));
+        const float3 w = instance_vertex(inst, part_position(part, v));
         VisRegionVertex o;
         o.position = mul(globals.view_proj, float4(w, 1.0f));
         o.clip = instance_clip(e.x, w);
@@ -312,7 +311,7 @@ VisRegionInput vs_vis_clipped(uint vid: SV_VulkanVertexID)
     uint v;
     if (slot_vertex(part, m, s, v))
     {
-        const float3 w = mul(inst.world, float4(part_position(part, v), 1.0f));
+        const float3 w = instance_vertex(inst, part_position(part, v));
         o.position = mul(globals.view_proj, float4(w, 1.0f));
         o.clip = instance_clip(s.entry.x, w);
         o.uv = getBufferAs<float2>(part.uvs)[v];
@@ -377,7 +376,7 @@ void ms_vis_clipped_region(uint lane: SV_GroupThreadID, uint3 gid: SV_GroupID,
     if (lane < vertex_count)
     {
         const uint v = meshlet_vertex(part, m, lane);
-        const float3 w = mul(inst.world, float4(part_position(part, v), 1.0f));
+        const float3 w = instance_vertex(inst, part_position(part, v));
         VisClippedRegionVertex o;
         o.position = mul(globals.view_proj, float4(w, 1.0f));
         o.clip[0] = dot(p.clip.xyz, w) + p.clip.w;
@@ -408,7 +407,7 @@ VisClippedRegionInput vs_vis_clipped_region(uint vid: SV_VulkanVertexID)
     uint v;
     if (slot_vertex(part, m, s, v))
     {
-        const float3 w = mul(inst.world, float4(part_position(part, v), 1.0f));
+        const float3 w = instance_vertex(inst, part_position(part, v));
         o.position = mul(globals.view_proj, float4(w, 1.0f));
         o.clip[0] = dot(p.clip.xyz, w) + p.clip.w;
         o.clip[1] = instance_clip(s.entry.x, w);

@@ -155,7 +155,7 @@ namespace tau::gpu
         uint64_t region_dir_lights;
         // RegionGrids per region id - 1, 0: every region reads the view's grids
         uint64_t region_grids;
-        uint2 _pad;
+        uint64_t sways; // Sway per TAU_INSTANCE_SWAYS instance's deform
     };
 
     // a view region's own world grids around its camera (regions.h region_t::grids); 0: it reads the view's
@@ -314,7 +314,7 @@ namespace tau::gpu
         uint part;           // mesh part slot
         uint material;       // material row
         uint flags;          // TAU_INSTANCE_*
-        uint prev_vertex_offset;
+        uint deform;         // DEFORMED: from a vertex to its previous pose; SWAYS: its row in GlobalData.sways
     };
 
     // a point / spot / area light, indexed by light slot; the directional light is not one
@@ -1402,13 +1402,15 @@ namespace tau::gpu
         uint plain_list; // = the class count: surfaces without a class
         uint max_dispatch;
         uint depth;     // sampled id (classify: the decal test)
-        uint tile_list; // the tile list it reads: list, + plain_list + 1 for the tiles a decal touches
+        uint tile_list; // the tile list it reads: list + its set x (plain_list + 1)
         DecalRefs decals;
         // the clusters resolved: [lo, hi) (the view's own, a region's); a region's classify covers its rectangle
         // (RegionCount, 0: the screen) and leaves the empty pixels alone
         uint cluster_lo;
         uint cluster_hi;
         uint64_t region;
+        uint sways; // the world has something that sways: the sets for it are there
+        uint _pad;
     };
 
     // vis_view.slang's cs_vis_pick: the instance slot under a pixel, ~0 for none; the nearest transparent instance in
@@ -1528,7 +1530,62 @@ namespace tau::gpu
         float core;     // metres: from there to the middle whirl and pull go to 0
         float inv_edge; // 1 / the share of the shape it fades in over
         uint shape;     // TAU_FORCE_SHAPE_*
-        uint _pad;
+        // its speed comes and goes by this share, in a noise that travels with its wind: where that starts (world),
+        // 1 / the size of its cells
+        float gusts;
+        float3 gust_from;
+        float inv_gust_size;
+    };
+
+    // how a plant bends (tau_sway.slang), world
+    struct SwayPose
+    {
+        float3 root;
+        float curve; // radians its stem turns towards dir per metre along up; 0: straight
+        float3 up;
+        float inv_reach_sq; // 1 / the squared distance from the root to its furthest point
+        float3 dir;
+        float flutter; // metres its furthest points tremble
+        float2 phase;  // of the trembling
+        float2 _pad;
+    };
+
+    // a sway_t's, written by sway.slang
+    struct Sway
+    {
+        SwayPose now;
+        SwayPose last; // last frame's
+        // the spring: how far it leans (radians, along the lean) and how fast
+        float3 lean;
+        float air; // metres per second around it, smoothed
+        float3 speed;
+        uint started; // SwayPlant.start it last started over for
+    };
+
+    // a sway_t as the CPU describes it, in its instance's object space
+    struct SwayPlant
+    {
+        float3 root; // where its stem starts
+        uint instance;
+        float3 top;      // from there along the stem to its height
+        float reach;     // from the root to its furthest point, in heights
+        float bend;      // radians in a wind of 1 m/s
+        float frequency; // swings a second, 0: by its height
+        float flutter;   // metres in a wind of 1 m/s
+        uint start;      // another value: at rest in the air of that moment
+    };
+
+    struct SwayParams
+    {
+        uint64_t plants; // SwayPlant
+        uint64_t before; // Sway, last frame's
+        uint64_t sways;  // Sway, written
+        uint64_t fields; // ForceField
+        uint64_t instances;
+        uint field_count;
+        uint count;
+        float dt;
+        uint kept; // rows before holds, the others start over
     };
 
     // a particle in its ring's slot (render/particles.h), dead at age >= lifetime; what an emitter's steps see
@@ -1950,7 +2007,7 @@ namespace tau::gpu
     X(HizParams, 96)                                                                                                   \
     X(VisParams, 64)                                                                                                   \
     X(VisViewParams, 24)                                                                                               \
-    X(VisResolveParams, 112)                                                                                           \
+    X(VisResolveParams, 120)                                                                                           \
     X(VisPickParams, 48)                                                                                               \
     X(VisPickRegion, 32)                                                                                               \
     X(GbufferViewParams, 152)                                                                                          \
@@ -2012,7 +2069,11 @@ namespace tau::gpu
     X(RegionLink, 16)                                                                                                  \
     X(RegionCount, 32)                                                                                                 \
     X(RegionParams, 64)                                                                                                \
-    X(ForceField, 144)                                                                                                 \
+    X(ForceField, 160)                                                                                                 \
+    X(SwayPose, 64)                                                                                                    \
+    X(Sway, 160)                                                                                                       \
+    X(SwayPlant, 48)                                                                                                   \
+    X(SwayParams, 56)                                                                                                  \
     X(Particle, 52)                                                                                                    \
     X(ParticleEmitterData, 176)                                                                                        \
     X(ParticleSpawn, 112)                                                                                              \

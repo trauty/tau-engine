@@ -5,6 +5,7 @@ module tau_vis_surface;
 __exported import tau_material;
 import tau_history;
 import tau_meshlet;
+import tau_sway;
 
 #include "tau/rhi/shader_shared.h"
 
@@ -74,13 +75,16 @@ public struct VisSurface
     public uint block;
 };
 
-// cluster: vis_cluster(id); px: the pixel
-public VisSurface vis_surface(uint2 cluster, uint id, int2 px)
-{ return vis_surface_from(cluster, id, px, globals.view_proj, globals.prev_view_proj, globals.camera_pos.xyz); }
+// cluster: vis_cluster(id); px: the pixel; SWAYS: its instance may bend (TAU_INSTANCE_SWAYS), off: none does
+public VisSurface vis_surface<let SWAYS : bool>(uint2 cluster, uint id, int2 px)
+{
+    return vis_surface_from<SWAYS>(cluster, id, px, globals.view_proj, globals.prev_view_proj,
+                                   globals.camera_pos.xyz);
+}
 
 // through another camera than the view's (a region's, regions.h): its view_proj, last frame's, its position
-public VisSurface vis_surface_from(uint2 cluster, uint id, int2 px, float4x4 view_proj, float4x4 prev_view_proj,
-                                   float3 camera)
+public VisSurface vis_surface_from<let SWAYS : bool>(uint2 cluster, uint id, int2 px, float4x4 view_proj,
+                                                     float4x4 prev_view_proj, float3 camera)
 {
     VisSurface o;
     o.inst = getBufferAs<Instance>(globals.instances)[cluster.x];
@@ -91,9 +95,17 @@ public VisSurface vis_surface_from(uint2 cluster, uint id, int2 px, float4x4 vie
     const float3 o0 = part_position(part, tri.x);
     const float3 o1 = part_position(part, tri.y);
     const float3 o2 = part_position(part, tri.z);
-    const float3 w0 = mul(o.inst.world, float4(o0, 1.0f));
-    const float3 w1 = mul(o.inst.world, float4(o1, 1.0f));
-    const float3 w2 = mul(o.inst.world, float4(o2, 1.0f));
+    float3 w0 = mul(o.inst.world, float4(o0, 1.0f));
+    float3 w1 = mul(o.inst.world, float4(o1, 1.0f));
+    float3 w2 = mul(o.inst.world, float4(o2, 1.0f));
+    const bool sways = SWAYS && (o.inst.flags & TAU_INSTANCE_SWAYS) != 0u;
+    if (SWAYS && sways)
+    {
+        const SwayPose pose = sway_now(o.inst.deform);
+        w0 = swayed(pose, w0);
+        w1 = swayed(pose, w1);
+        w2 = swayed(pose, w2);
+    }
     // the derivatives over the texture levels' grid (render_size, finer where the view upscales)
     const float2 size = float2(globals.lod_size);
     const float2 ndc = (float2(px) + 0.5f) * globals.inv_render_size * 2.0f - 1.0f;
@@ -113,7 +125,9 @@ public VisSurface vis_surface_from(uint2 cluster, uint id, int2 px, float4x4 vie
     o.tex = GradLod(duvx, duvy);
 
     // the geometric normal faces the viewer; front: the winding faces it
-    float3 ng = normalize(mul(o.inst.normal, float4(cross(o1 - o0, o2 - o0), 0.0f)));
+    float3 ng = mul(o.inst.normal, float4(cross(o1 - o0, o2 - o0), 0.0f));
+    if (SWAYS && sways) { ng = swayed_normal(o.inst.world, w1 - w0, w2 - w0); }
+    ng = normalize(ng);
     const bool front = dot(ng, camera - world) >= 0.0f;
     if (!front) { ng = -ng; }
 
@@ -129,6 +143,17 @@ public VisSurface vis_surface_from(uint2 cluster, uint id, int2 px, float4x4 vie
     dnx = (dnx - n * dot(n, dnx)) / n_len;
     dny = (dny - n * dot(n, dny)) / n_len;
     o.var_ss = 0.25f * (dot(dnx, dnx) + dot(dny, dny));
+    // bent: all of it at the pixel here, little of it kept for later
+    float4 turn = 0.0f;
+    float2 sway_motion = 0.0f;
+    if (SWAYS && sways)
+    {
+        const float4 rest = float4(interp(b.l, o0, o1, o2), 1.0f);
+        const float3 now = swayed(sway_now(o.inst.deform), mul(o.inst.world, rest), turn);
+        const float3 last = swayed(sway_last(o.inst.deform), mul(o.inst.prev_world, rest));
+        sway_motion = clip_motion(mul(prev_view_proj, float4(last, 1.0f)), mul(view_proj, float4(now, 1.0f)));
+        n = sway_turned(turn, n);
+    }
     if (!front) { n = -n; }
     // bad vertex normals
     if (dot(n, ng) < 0.0f) { n = reflect(n, ng); }
@@ -144,7 +169,8 @@ public VisSurface vis_surface_from(uint2 cluster, uint id, int2 px, float4x4 vie
     }
     if (tv.w != 0.0f)
     {
-        const float3 tw = mul(o.inst.world, float4(tv.xyz, 0.0f));
+        float3 tw = mul(o.inst.world, float4(tv.xyz, 0.0f));
+        if (SWAYS && sways) { tw = sway_turned(turn, tw); }
         tangent = normalize(tw - n * dot(n, tw));
         // cross() turns over with the normal: against the front's here, what the back's needs
         bitangent = cross(n, tangent) * (tv.w < 0.0f ? -1.0f : 1.0f);
@@ -168,7 +194,7 @@ public VisSurface vis_surface_from(uint2 cluster, uint id, int2 px, float4x4 vie
     float3 prev_o = interp(b.l, o0, o1, o2);
     if ((o.inst.flags & TAU_INSTANCE_DEFORMED) != 0u)
     {
-        const uint3 pt = tri + o.inst.prev_vertex_offset;
+        const uint3 pt = tri + o.inst.deform;
         prev_o = interp(b.l, part_position(part, pt.x), part_position(part, pt.y), part_position(part, pt.z));
     }
     const float4 prev_clip = mul(prev_view_proj, float4(mul(o.inst.prev_world, float4(prev_o, 1.0f)), 1.0f));
@@ -176,5 +202,6 @@ public VisSurface vis_surface_from(uint2 cluster, uint id, int2 px, float4x4 vie
     // reaching behind the camera) cancels, a still surface reads zero
     const float4 cur_clip = mul(view_proj, float4(mul(o.inst.world, float4(interp(b.l, o0, o1, o2), 1.0f)), 1.0f));
     o.motion = clip_motion(prev_clip, cur_clip);
+    if (SWAYS && sways) { o.motion = sway_motion; }
     return o;
 }

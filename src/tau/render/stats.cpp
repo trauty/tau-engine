@@ -15,6 +15,7 @@
 #include "tau/render/regions.h"
 #include "tau/render/skinning.h"
 #include "tau/render/sky.h"
+#include "tau/render/sway.h"
 #include "tau/render/tlas.h"
 #include "tau/render/transparency.h"
 #include "tau/render/volumetrics.h"
@@ -108,6 +109,7 @@ namespace tau::renderer::stats
         add("geometry", &geometry::write_stats);
         add("top level", &tlas::write_stats);
         add("skinning", &skinning::write_stats);
+        add("sway", &sway::write_stats);
         add("sky", &sky::write_stats);
         add("graphs", &frame::write_stats);
         add("material heap", &write_material_heap);

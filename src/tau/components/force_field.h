@@ -29,5 +29,10 @@ namespace tau
         f32 pull = 0.0f;
         // the share of the entity's own motion the air goes along with: what a runner drags behind
         f32 carry = 0.0f;
+        // the share of its speed that comes and goes in a pattern travelling with the wind: 0 steady, 1 from calm to
+        // twice as fast
+        f32 gusts = 0.0f;
+        // metres from one gust to the next
+        f32 gust_size = 8.0f;
     };
 } // namespace tau

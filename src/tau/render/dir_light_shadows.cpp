@@ -66,6 +66,8 @@ namespace tau::renderer::dir_light_shadows
         // main view frames
         u64 g_slot_frame = 0;
         constexpr u64 SLOT_KEEP_FRAMES = 120;
+        // of the fit's boxes, those of plants in the wind
+        constexpr u32 SWAY_BOXES = 8;
 
         u32 slot_key(size_t slot) { return 0x6d2b79f5u ^ (static_cast<u32>(slot + 1) * 0x9e3779b9u); }
 
@@ -270,27 +272,39 @@ namespace tau::renderer::dir_light_shadows
             p.frame = static_cast<u32>(vs.frame);
             // the last derive's boxes: older changes are lost
             if (&rs != vs.casters_scene || rs.derives > vs.derives + 1) { p.flags = TAU_DIR_LIGHT_FIT_CASTERS_CHANGED; }
-            else if (rs.derives != vs.derives && !rs.caster_boxes.empty())
+            else if (rs.derives != vs.derives)
             {
                 vec4 boxes[2 * TAU_DIR_LIGHT_FIT_BOXES];
-                for (const render_scene_t::caster_box_t& b : rs.caster_boxes)
+                // up to `most` in all, the rest grow the last one
+                const auto add = [&](const vec3& box_lo, const vec3& box_hi, u32 most, f32 cascade)
                 {
-                    if (p.box_count < TAU_DIR_LIGHT_FIT_BOXES)
+                    if (p.box_count < most)
                     {
-                        boxes[2 * p.box_count] = vec4(b.lo, 0.0f);
-                        boxes[2 * p.box_count + 1] = vec4(b.hi, 0.0f);
+                        boxes[2 * p.box_count] = vec4(box_lo, cascade);
+                        boxes[2 * p.box_count + 1] = vec4(box_hi, 0.0f);
                         p.box_count++;
-                        continue;
+                        return;
                     }
-                    vec4& lo = boxes[2 * TAU_DIR_LIGHT_FIT_BOXES - 2];
-                    vec4& hi = boxes[2 * TAU_DIR_LIGHT_FIT_BOXES - 1];
+                    vec4& lo = boxes[2 * most - 2];
+                    vec4& hi = boxes[2 * most - 1];
                     for (i32 k = 0; k < 3; k++)
                     {
-                        lo[k] = std::min(lo[k], b.lo[k]);
-                        hi[k] = std::max(hi[k], b.hi[k]);
+                        lo[k] = std::min(lo[k], box_lo[k]);
+                        hi[k] = std::max(hi[k], box_hi[k]);
                     }
+                };
+                // plants in the wind: the first cascade every other frame, the second every fourth, further ones keep
+                // them as they were drawn
+                const f32 cascade = (vs.frame & 1) == 0 ? 1.0f : (vs.frame & 3) == 1 ? 2.0f : 0.0f;
+                for (const sway::plants_t::box_t& b : rs.sways.boxes)
+                {
+                    if (cascade > 0.0f) { add(b.lo, b.hi, SWAY_BOXES, cascade); }
                 }
-                p.boxes = upload_frame_data(boxes, p.box_count * 2 * sizeof(vec4));
+                for (const render_scene_t::caster_box_t& b : rs.caster_boxes)
+                {
+                    add(b.lo, b.hi, TAU_DIR_LIGHT_FIT_BOXES, 0.0f);
+                }
+                if (p.box_count > 0) { p.boxes = upload_frame_data(boxes, p.box_count * 2 * sizeof(vec4)); }
             }
             vs.casters_scene = &rs;
             vs.derives = rs.derives;

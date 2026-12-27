@@ -30,6 +30,10 @@
                     "ty": 1,
                     "v": 12
                 },
+                "sway_distance": {
+                    "ty": 2,
+                    "v": 8.0
+                },
                 "untested_rays": {
                     "ty": 1,
                     "v": 1

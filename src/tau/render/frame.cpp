@@ -50,6 +50,7 @@
 #include "tau/render/skinning.h"
 #include "tau/render/sky.h"
 #include "tau/render/stats.h"
+#include "tau/render/sway.h"
 #include "tau/render/table.h"
 #include "tau/render/transparency.h"
 #include "tau/render/ui_pass.h"
@@ -779,6 +780,7 @@ namespace tau::renderer::frame
         sky::init();
         noise::init();
         skinning::init();
+        sway::init();
 
         g_fallbacks.default_tex = assets::pin(assets::load<texture_t>("engine://assets/textures/default_white.png"));
         g_fallbacks.texture = assets::pin(assets::load<texture_t>(FALLBACK_TEXTURE_PATH));
@@ -826,6 +828,7 @@ namespace tau::renderer::frame
         outline::shutdown();
         decals::shutdown();
         skinning::shutdown();
+        sway::shutdown();
         assets::unpin(g_fallbacks.default_tex);
         assets::unpin(g_fallbacks.texture);
         assets::unpin(g_fallbacks.mesh);
@@ -1038,6 +1041,7 @@ namespace tau::renderer::frame
             globals.mesh_parts = geometry::parts_address();
             globals.material_rows = materials::rows_address();
             globals.material_heap = material_heap::address();
+            globals.sways = rs ? sway::address(*rs) : 0;
         }
 
         // false: it did not compile, the frame records only the fallback
@@ -1071,10 +1075,16 @@ namespace tau::renderer::frame
                 if (i == 0)
                 {
                     const graph::scope_t scope(w, "Shadows");
+                    sway::stir(*rs, *g_worlds[i].world, main ? &main->position : nullptr,
+                               world_settings().graphics.shadows.sway_distance, frame_dt());
                     light_shadows::update(w, *rs, world_settings(), g_main_state.lighting, main, frame_dt());
                 }
-                const graph::scope_t scope(w, "Scene");
-                scene::build(*rs, w);
+                {
+                    const graph::scope_t scope(w, "Scene");
+                    scene::build(*rs, w);
+                }
+                const graph::scope_t scope(w, "Sway");
+                sway::build(*rs, *g_worlds[i].world, w);
             }
             particles::begin_frame();
             for (u32 i = 0; i < g_worlds.size(); i++)
@@ -1099,7 +1109,11 @@ namespace tau::renderer::frame
             materials::commit(w);
             for (const frame_world_t& fw : g_worlds)
             {
-                if (fw.scene) { scene::commit(*fw.scene, w); }
+                if (fw.scene)
+                {
+                    scene::commit(*fw.scene, w);
+                    sway::commit(*fw.scene, w);
+                }
                 particles::commit(w, *fw.world);
             }
             return compiled;

@@ -6,6 +6,7 @@
 #include "tau/ecs.h"
 #include "tau/math.h"
 #include "tau/render/skinning.h"
+#include "tau/render/sway.h"
 #include "tau/render/table.h"
 #include "tau/render/tlas.h"
 #include "tau/render/view_profile.h"
@@ -281,6 +282,8 @@ namespace tau::renderer
         // 3), sorted; per slot the plane its culling side was derived with (a moved plane redraws the shadow maps)
         std::vector<u32> clipped;
         std::vector<vec4> clip_derived;
+        // what bends in the wind (sway_t)
+        sway::plants_t sways;
         // per instance slot: a key of its material's alpha test at the last derive (0: none); another one redraws the
         // shadow maps around it
         std::vector<u64> cutouts;

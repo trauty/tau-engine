@@ -408,12 +408,13 @@ namespace tau::renderer::scene
                 r.part_materials[i] = material;
                 const u32 part_slot = has_copy ? r.copy.first_slot + i : mesh->first_part_slot + i;
                 gpu::Instance row = make_row(world, world, part_slot, material_row(material, pending), flags);
-                row.prev_vertex_offset = has_copy ? r.copy.vertex_count : 0;
+                row.deform = has_copy ? r.copy.vertex_count : 0;
                 table::write(s.instances, 0, r.first + i, &row);
                 link(s, r.first + i, row.part, row.material);
                 mark_moving(s, r.first + i);
             }
             hot.pending = pending;
+            s.sways.resolved.push_back(e);
         }
 
         // a hash of what a light's record is built from: its component and its world matrix
@@ -595,6 +596,7 @@ namespace tau::renderer::scene
             s.transparent_at.clear();
             s.clipped.clear();
             s.clip_derived.clear();
+            sway::clear(s);
             s.cutouts.clear();
             s.links.clear();
             s.by_part.clear();
@@ -1347,9 +1349,9 @@ namespace tau::renderer::scene
             s.gi_power[slot] = glow;
         }
 
-        // the culling side of an instance row: world box, bucket, scale
+        // the culling side of an instance row: world box (grown by margin), bucket, scale
         gpu::CullRecord cull_record(const geometry::parts_lock_t& parts, const materials::rows_lock_t& material_rows,
-                                    const gpu::Instance& inst)
+                                    const gpu::Instance& inst, f32 margin)
         {
             gpu::CullRecord out = {};
             out.bucket = TAU_CULL_BUCKET_NONE;
@@ -1370,8 +1372,8 @@ namespace tau::renderer::scene
                 const vec3 row3 = {m[r].x, m[r].y, m[r].z};
                 const f32 c = dot(row3, center) + m[r].w;
                 const f32 e = std::abs(row3.x) * half.x + std::abs(row3.y) * half.y + std::abs(row3.z) * half.z;
-                out.aabb_min[r] = c - e;
-                out.aabb_max[r] = c + e;
+                out.aabb_min[r] = c - e - margin;
+                out.aabb_max[r] = c + e + margin;
                 axis_sq.x += row3.x * row3.x;
                 axis_sq.y += row3.y * row3.y;
                 axis_sq.z += row3.z * row3.z;
@@ -1381,6 +1383,7 @@ namespace tau::renderer::scene
             out.scale = hi;
             out.meshlets = part.meshlets;
             if ((inst.flags & TAU_INSTANCE_DEFORMED) != 0) { out.flags |= TAU_CULL_DEFORMED; }
+            if ((inst.flags & TAU_INSTANCE_SWAYS) != 0) { out.flags |= TAU_CULL_SWAYS; }
             if (hi - lo > hi * 1e-3f) { out.flags |= TAU_CULL_NON_UNIFORM; }
 
             const f32 det = m[0].x * (m[1].y * m[2].z - m[1].z * m[2].y) -
@@ -1494,7 +1497,10 @@ namespace tau::renderer::scene
             {
                 const gpu::Instance& inst = *rows.row<gpu::Instance>(0, slot);
                 gpu::CullRecord* const cull_at = rows.row<gpu::CullRecord>(2, slot);
-                const gpu::CullRecord cull = cull_record(parts, material_rows, inst);
+                const f32 margin = (inst.flags & TAU_INSTANCE_SWAYS) != 0
+                                       ? sway::margin(s, {rows.row<gpu::Instance>(0, 0), t.slots}, inst.deform)
+                                       : 0.0f;
+                const gpu::CullRecord cull = cull_record(parts, material_rows, inst, margin);
                 const gpu::CullRecord old_cull = *cull_at;
                 list_transparent(s, slot, transparent_row(parts, material_rows, inst));
                 const bool cull_changed = std::memcmp(cull_at, &cull, sizeof(cull)) != 0;
@@ -1679,6 +1685,7 @@ namespace tau::renderer::scene
         sync_renderers(s, reg);
         if (stopped) { reset_dynamic(s); }
         sync_deformed(s, reg);
+        sway::sync(s, world);
         sync_clip_planes(s, reg);
         sync_lights(s, reg);
         decals::sync(s, reg);
@@ -1696,6 +1703,7 @@ namespace tau::renderer::scene
         disconnect(*s);
         for (render_scene_t::renderer_t& r : s->renderers) { skinning::destroy(r.copy); }
         for (auto& [guid, o] : s->renderer_orphans) { skinning::destroy(o.renderer.copy); }
+        sway::destroy(*s);
         table::destroy(s->instances);
         table::destroy(s->lights);
         table::destroy(s->decals);
@@ -1735,6 +1743,7 @@ namespace tau::renderer::scene
         s->added_renderers.clear();
         s->added_lights.clear();
         s->teleported.clear();
+        sway::detach(*s);
         return s;
     }
 
