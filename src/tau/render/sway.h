@@ -37,12 +37,18 @@ namespace tau::renderer::sway
         std::vector<u32> slots;
         // beside each: its row for rays, NO_SLOT for none
         std::vector<u32> twins;
-        // where it stands (world), metres from there to its furthest point
+        // in the first instance's space, as its row has them (gpu::SwayPlant): where it stands, its stem from there
         vec3 root;
-        f32 reach = 0.0f;
-        // the air moves it, or did a moment ago, and the main view is near: its shadows follow
-        bool swings = false;
+        vec3 top;
+        // its furthest point from the root, in stems
+        f32 reach = 1.0f;
+        // scaled to nothing when it was linked: no stem yet
+        bool flat = false;
+        // seconds it swings on once nothing moves it any more, those left of them
+        f32 settles = 0.0f;
         f32 stirred = 0.0f;
+        // and the main view is near: its shadows follow
+        bool swings = false;
     };
 
     struct plants_t
@@ -63,8 +69,10 @@ namespace tau::renderer::sway
         std::vector<u32> twin_of;
         std::vector<gpu::SwayTwin> twins;
         bool twins_changed = false;
-        // seconds until the last plant stands still
-        f32 stirred = 0.0f;
+        // some plant is not at rest: the rays' rows change
+        bool stirred = false;
+        // frames since the world stood still
+        u32 held = 0;
         // renderers whose instances were written anew since the last sync
         std::vector<ecs::entity_t> resolved;
         u32 links_version = 0;
@@ -108,8 +116,9 @@ namespace tau::renderer::sway
     f32 margin(const render_scene_t& s, std::span<const gpu::Instance> instances, u32 row);
     // an instance slot's row for rays, NO_SLOT for none
     u32 ray_twin(const render_scene_t& s, u32 slot);
-    // before the light shadows: which plants swing near the main view (null: none do)
-    void stir(render_scene_t& s, const world_t& world, const vec3* eye, f32 distance, f32 dt);
+    // before the light shadows and build: which plants are not at rest, and which of those are near the main view
+    // (null: none)
+    void stir(render_scene_t& s, const world_t& world, const vec3* eye, f32 distance);
     // the world graph, after the scene's tables, before its TLAS: a step of every plant, their rows for rays
     void build(render_scene_t& s, const world_t& world, graph::graph_t& g);
     void commit(render_scene_t& s, const graph::graph_t& world);

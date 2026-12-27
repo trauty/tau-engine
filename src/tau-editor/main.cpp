@@ -34,6 +34,7 @@
 #include "tau-editor/panels/ui_document.h"
 #include "tau-editor/particle_edit.h"
 #include "tau-editor/picking.h"
+#include "tau-editor/placing.h"
 #include "tau-editor/play_mode.h"
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
@@ -251,6 +252,7 @@ static void update_editor_ui(tau::editor_context_t& ctx)
 
     tau::editor::sound_edit::update(world, ctx);
     tau::editor::particle_edit::update(world, ctx);
+    tau::editor::placing::update(world, ctx);
     tau::editor::handles::update(world, ctx);
     tau::editor::scene_view::update(ctx);
     tau::editor::history::update(world);
@@ -347,6 +349,7 @@ int main(int argc, char** argv)
 
     static tau::editor_context_t editor_ctx;
     tau::editor::handles::init(editor_ctx);
+    tau::editor::placing::init(editor_ctx);
     tau::editor::gizmos::init(editor_ctx);
     tau::editor::scene_view::init();
     tau::editor::scene_edit::init(editor_ctx);

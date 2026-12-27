@@ -1413,13 +1413,13 @@ namespace tau::gpu
         uint _pad;
     };
 
-    // vis_view.slang's cs_vis_pick: the instance slot under a pixel, ~0 for none; the nearest transparent instance in
-    // front of the drawn surface wins
+    // vis_view.slang's cs_vis_pick: the surface under a pixel (TAU_VIS_PICK_WORDS); the nearest transparent instance in
+    // front of the drawn one wins
     struct VisPickParams
     {
         uint64_t clusters;
         uint vis;
-        uint result; // storage id, R32_UINT 1x1
+        uint result; // storage id, R32_UINT, TAU_VIS_PICK_WORDS x 1
         uint x;
         uint y;
         uint depth;       // sampled id
@@ -1428,6 +1428,8 @@ namespace tau::gpu
         uint64_t regions;
         // float4 per instance slot (scene::clip_planes): a TAU_INSTANCE_CLIPPED hit on its cut side is passed
         uint64_t planes;
+        uint normal; // storage id, the G-buffer's
+        uint _pad;
     };
 
     // a view region's level-1 ancestor: the link surface in the view's own world it shows through
@@ -2030,7 +2032,7 @@ namespace tau::gpu
     X(VisParams, 64)                                                                                                   \
     X(VisViewParams, 24)                                                                                               \
     X(VisResolveParams, 120)                                                                                           \
-    X(VisPickParams, 48)                                                                                               \
+    X(VisPickParams, 56)                                                                                               \
     X(VisPickRegion, 32)                                                                                               \
     X(GbufferViewParams, 152)                                                                                          \
     X(ScreenAmbientRefs, 32)                                                                                           \

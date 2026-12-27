@@ -119,13 +119,13 @@ public float3 eval_dir_light_maps<let DENSE : bool>(DirLightMaps m, float3 pos, 
     return vis > 0.0f ? dir_light * (vis * dir_light_medium_t<DENSE>(pos)) : 0.0f;
 }
 
-// what eval_dir_light_maps left to a ray
-public float3 eval_dir_light_ray<let DENSE : bool>(float3 pos, float3 ng, float3 n, float3 v, SurfaceBrdf b,
-                                                   DrawnLod lod)
+// what eval_dir_light_maps left to a ray, from start (offset_ray_origin)
+public float3 eval_dir_light_ray<let DENSE : bool>(float3 pos, float3 start, float3 ng, float3 n, float3 v,
+                                                   SurfaceBrdf b)
 {
     const float3 dir_light = eval_dir_light_unshadowed(ng, n, v, b);
     if (all(dir_light <= 0.0f) ||
-        !trace_visible(offset_ray_origin(pos, ng, lod), globals.dir_light_direction.xyz, 1e5f, TAU_RAY_MASK_SHADOW))
+        !trace_visible(start, globals.dir_light_direction.xyz, 1e5f, TAU_RAY_MASK_SHADOW))
     {
         return 0.0f;
     }

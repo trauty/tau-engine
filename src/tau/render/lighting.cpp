@@ -142,7 +142,8 @@ namespace tau::renderer::lighting
             case stage_e::LIGHT: kernel = pipelines::kernel(g_direct, d.switches); break;
             case stage_e::RAYS: kernel = pipelines::kernel(g_rays, untested | regions << 1); break;
             case stage_e::DIR_RAYS:
-                kernel = pipelines::kernel(g_dir_rays, ((d.switches & DENSE) != 0 ? 1u : 0u) | regions << 1);
+                kernel = pipelines::kernel(g_dir_rays, ((d.switches & DENSE) != 0 ? 1u : 0u) | regions << 1 |
+                                                           (d.tiles.sway_lists ? 4u : 0u));
                 break;
             }
             if (!pipelines::bind(rc, kernel, globals, upload_params(params_of(g, d)))) { return; }
@@ -230,7 +231,7 @@ namespace tau::renderer::lighting
         g_shade_sways = pipelines::find_family(DIRECT_PATH, "cs_direct_shade_sways",
                                                {"area", "medium", "dense", "untested", "regions"});
         g_rays = pipelines::find_family(DIRECT_PATH, "cs_direct_rays", {"untested", "regions"});
-        g_dir_rays = pipelines::find_family(DIRECT_PATH, "cs_direct_dir_rays", {"dense", "regions"});
+        g_dir_rays = pipelines::find_family(DIRECT_PATH, "cs_direct_dir_rays", {"dense", "regions", "sways"});
         create_ltc();
     }
 

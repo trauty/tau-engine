@@ -783,7 +783,8 @@ everything under it. It only takes light away: the light's intensity and the mat
 
 * **Pattern**: an old fluorescent **Tube** that fails to start again, a **Contact** that is loose, a **Fire**, a slow
   **Pulse**, or a **Curve** of your own (how bright it is over one round).
-* **Speed** is times the pattern's own pace; for a curve, rounds a second. 0 holds it still.
+* **Speed** is times the pattern's own pace; for a curve, rounds a second; 0 holds it still. Set it once per lamp: changing it
+  jumps to another place in the pattern. For a lamp that gets worse, change **Depth**.
 * **Depth** is how much of the light goes at the darkest.
 * **Seed**: lamps with the same one flicker in step. 0 gives each lamp its own rhythm, copies of a prefab too.
 
@@ -800,8 +801,8 @@ for more than about five seconds); of a quick one it shows the average, which ke
 glows lights its room with bounced light alone, so give a quickly flickering lamp a light. Directional lights and decals do
 not flicker.
 
-`lighting.flicker` in the graphics settings turns all of it down, to 0 for players who must avoid flashing lights: every
-lamp then burns at its average.
+`lighting.flicker` in the graphics settings turns all of it down, what `level` says too, to 0 for players who must avoid
+flashing lights: every lamp then burns at its average.
 
 ### Text and 2D drawing
 
@@ -1136,6 +1137,20 @@ persistent one. `{.additive = true}` adds a scene beside the others, and
 Entities moved to `tau::scene_id_t::PERSISTENT` (`set_scene`) stay across
 loads: the player, game state, a load screen. `TAU_ON_SCENE_LOADED()` and
 `TAU_ON_SCENE_UNLOADING()` run per scene during Play.
+
+#### Placing things
+
+In the editor's Scene Viewport:
+
+* **Drag an asset** from the asset browser into the view: a prefab, a model, a mesh or a sound lands on the surface under
+  the cursor with its origin.
+* **Drag a decal's material** onto a wall or a floor: it becomes a decal there, a metre wide, flat on the surface and
+  upright. Scale its entity to the size it needs; its Z is how deep it reaches.
+* **Ctrl+Shift+click** stamps a copy of the selection onto the surface; hold the button and drag to paint them, one next
+  to the other. The orange ring shows the place and the size. Every copy is up to 20 % larger or smaller, and turned at
+  random on floors; with Alt it keeps its size and its turn. Decals always lie flat on what they land on. With several
+  entities selected it takes one of them each time: select three ferns and a bush, and paint a bed. The originals stay
+  selected, a stroke is one step to undo, Escape takes a stroke back.
 
 ### Physics
 

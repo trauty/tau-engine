@@ -23,7 +23,7 @@ namespace tau
         flicker_pattern_e pattern = flicker_pattern_e::TUBE;
         // CURVE: how bright it is (0-1) over one round
         curve_t curve;
-        // times the pattern's own pace; CURVE: rounds a second
+        // times the pattern's own pace; CURVE: rounds a second. One per lamp: a change jumps to another place in it
         f32 speed = 1.0f;
         // how much of the light goes at the pattern's darkest
         f32 depth = 1.0f;

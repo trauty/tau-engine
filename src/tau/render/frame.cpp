@@ -1071,12 +1071,13 @@ namespace tau::renderer::frame
                 render_scene_t* rs = g_worlds[i].scene;
                 if (!rs) { continue; }
                 scene::derive(*rs, settings_of(i));
-                // publishes its lights' tiles into their rows; another world has no shadow maps
+                // another world has no shadow maps
+                sway::stir(*rs, *g_worlds[i].world, i == 0 && main ? &main->position : nullptr,
+                           world_settings().graphics.shadows.sway_distance);
+                // publishes its lights' tiles into their rows
                 if (i == 0)
                 {
                     const graph::scope_t scope(w, "Shadows");
-                    sway::stir(*rs, *g_worlds[i].world, main ? &main->position : nullptr,
-                               world_settings().graphics.shadows.sway_distance, frame_dt());
                     light_shadows::update(w, *rs, world_settings(), g_main_state.lighting, main, frame_dt());
                 }
                 {

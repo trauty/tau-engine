@@ -19,6 +19,7 @@ import tau_classes;
 import tau_fog;
 import tau_regions;
 import tau_shadow;
+import tau_sway_rays;
 import tau_vis_surface;
 
 #include "tau/rhi/shader_shared.h"
@@ -232,10 +233,11 @@ void cs_direct_light<let AREA : bool, let MEDIUM : bool, let DENSE : bool, let U
 { direct_light<AREA ? 1 : 0, MEDIUM ? (DENSE ? 2 : 1) : 0, DENSE, UNTESTED, REGIONS>(tid); }
 
 // after cs_direct_light: the directional light by a ray at the pixels it listed, added to the image; dispatched by
-// dir_rays. switches: cs_direct_light's
+// dir_rays. switches: cs_direct_light's, SWAYS the world has plants
 [shader("compute")]
 [numthreads(TAU_LIGHT_TILE, TAU_LIGHT_TILE, 1)]
-void cs_direct_dir_rays<let DENSE : bool, let REGIONS : bool>(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID)
+void cs_direct_dir_rays<let DENSE : bool, let REGIONS : bool, let SWAYS : bool>(uint3 gid: SV_GroupID,
+                                                                               uint3 ltid: SV_GroupThreadID)
 {
     const DirectLightParams p = params;
     uint tile;
@@ -245,7 +247,8 @@ void cs_direct_dir_rays<let DENSE : bool, let REGIONS : bool>(uint3 gid: SV_Grou
     const uint2 xy = tile_corner(tile) + ltid.xy;
     RegionFrame f;
     const Pixel px = load_pixel<REGIONS>(p, xy, getTexture(p.depth).Load(int3(xy, 0)).r, f);
-    const float3 radiance = eval_dir_light_ray<DENSE>(px.pos, px.ng, px.n, px.v, pixel_brdf(px), pixel_lod(p, xy));
+    const float3 start = drawn_ray_origin<SWAYS>(px.pos, px.ng, pixel_lod(p, xy));
+    const float3 radiance = eval_dir_light_ray<DENSE>(px.pos, start, px.ng, px.n, px.v, pixel_brdf(px));
     if (all(radiance <= 0.0f)) { return; }
     RWTexture2D<float4> out_hdr = getStorageImage(p.out_hdr);
     out_hdr[xy] = float4(out_hdr[xy].rgb + radiance * globals.exposure, 1.0f);

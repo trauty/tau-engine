@@ -674,6 +674,9 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 
 // the visibility buffer's clear value
 #define TAU_VIS_NONE 0xFFFFFFFFu
+// a pick's answer (vis_view.slang's cs_vis_pick): the instance slot (TAU_INSTANCE_NONE: nothing there), the surface's
+// point, world, and its normal towards the camera, as bits
+#define TAU_VIS_PICK_WORDS 7u
 #define TAU_HIZ_MAX_MIPS 16u
 #define TAU_HIZ_PASS_MIPS 5u // levels per Hi-Z dispatch: a 16x16 tile down to 1x1 in groupshared
 
@@ -824,6 +827,12 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 // metres per second: the wind its furthest lean is for, the most its leaves tremble more in
 #define TAU_SWAY_STORM 30.0f
 #define TAU_SWAY_MOST_AIR 15.0f
+// its spring: the share of the critical damping, swings a second of a plant 1 m tall (taller ones slower by the root),
+// the least of that by chance; where along its stem it feels the air
+#define TAU_SWAY_DAMPING 0.2f
+#define TAU_SWAY_SWINGS 1.5f
+#define TAU_SWAY_LEAST_SWINGS 0.85f
+#define TAU_SWAY_FEELS_AT 0.6f
 
 // SkinParams.flags
 #define TAU_SKIN_FIRST 1u // the copy holds nothing yet: the previous pose takes this one

@@ -24,6 +24,7 @@ namespace tau::editor::picking
             renderer::readback_ticket_t ticket = renderer::READBACK_NONE;
             bool hover = false;
             bool additive = false;
+            u64 asked = 0;
             // what the slot was valid in
             const world_t* world = nullptr;
             u64 scene = 0;
@@ -41,14 +42,17 @@ namespace tau::editor::picking
         bool g_click_additive = false;
         bool g_hover_requested = false;
         vec2 g_hover_pixel;
+        u64 g_hover_asked = 0;
+        // answers to earlier requests are dropped
+        u64 g_hover_from = 0;
         hover_t g_hover;
 
         void record_pick(const renderer::graph::record_ctx_t& rc, const void* data)
         {
             const request_t& r = *static_cast<const request_t*>(data);
             const VkRect2D rect = {
-                {0, 0},
-                {1, 1}
+                {0,                  0},
+                {TAU_VIS_PICK_WORDS, 1}
             };
             pick_t pick = r.pick;
             pick.ticket = renderer::record_readback(rc.cmd, renderer::graph::image(*rc.graph, r.ids),
@@ -69,6 +73,7 @@ namespace tau::editor::picking
                 .ids = ids,
                 .pick = {.hover = hover,
                          .additive = additive,
+                         .asked = g_hover_asked,
                          .world = &world,
                          .scene = renderer::scene::of(world)->generation},
             };
@@ -108,15 +113,20 @@ namespace tau::editor::picking
         g_click_additive = additive;
     }
 
-    void request_hover(vec2 pixel)
+    u64 request_hover(vec2 pixel)
     {
         g_hover_requested = true;
         g_hover_pixel = pixel;
+        return ++g_hover_asked;
     }
 
     hover_t hover() { return g_hover; }
 
-    void clear_hover() { g_hover = {}; }
+    void clear_hover()
+    {
+        g_hover = {};
+        g_hover_from = g_hover_asked + 1;
+    }
 
     void update(world_t& world, editor_context_t& ctx)
     {
@@ -133,19 +143,33 @@ namespace tau::editor::picking
 
             // slots are reassigned by a load; a hot reload's world has other entities
             if (pick.world != &world || !renderer::scene::of(world) ||
-                renderer::scene::of(world)->generation != pick.scene || bytes.size() < sizeof(u32))
+                renderer::scene::of(world)->generation != pick.scene || bytes.size() < sizeof(u32) * TAU_VIS_PICK_WORDS)
             {
                 continue;
             }
 
-            u32 slot = 0;
-            std::memcpy(&slot, bytes.data(), sizeof(slot));
-            const renderer::scene::owner_t owner = renderer::scene::instance_owner(world, slot);
+            struct answer_t
+            {
+                u32 slot;
+                f32 position[3];
+                f32 normal[3];
+            } answer;
+            static_assert(sizeof(answer) == sizeof(u32) * TAU_VIS_PICK_WORDS);
+            std::memcpy(&answer, bytes.data(), sizeof(answer));
+            const renderer::scene::owner_t owner = renderer::scene::instance_owner(world, answer.slot);
             const bool valid = world.registry.valid(owner.entity);
 
             if (pick.hover)
             {
-                g_hover = {valid, valid ? owner.entity : ecs::NULL_ENTITY, owner.part};
+                if (pick.asked < g_hover_from) { continue; }
+                g_hover = {
+                    .asked = pick.asked,
+                    .valid = valid,
+                    .entity = valid ? owner.entity : ecs::NULL_ENTITY,
+                    .part = owner.part,
+                    .position = {answer.position[0], answer.position[1], answer.position[2]},
+                    .normal = {answer.normal[0],   answer.normal[1],   answer.normal[2]  }
+                };
                 continue;
             }
 

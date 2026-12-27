@@ -18,7 +18,9 @@ namespace tau::flicker_system
     TAU_ENGINE_API f32 average(const flicker_t& f);
     // 0: quicker than bounced light can follow without noise (it sees the average), 1: so slow that it follows
     TAU_ENGINE_API f32 slowness(const flicker_t& f);
-    // now, by the nearest one at or above the entity (a hum, a crackle follow it); 1 without one
+    // level, with lighting.flicker of the graphics settings taken off: what the player sees
+    TAU_ENGINE_API f32 shown(const flicker_t& f, f64 seconds, u64 seed);
+    // shown now, by the nearest one at or above the entity (a hum, a crackle follow it); 1 without one
     TAU_ENGINE_API f32 level(const world_t& world, ecs::entity_t e);
 
     // the seed of an entity's own; the time its world's lamps go by (it stands still with the game's)

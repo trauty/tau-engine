@@ -55,7 +55,7 @@ void cs_vis_view(uint3 tid: SV_DispatchThreadID)
     color[tid.xy] = float4(srgb_to_linear(c), 1.0f);
 }
 
-// the instance slot under one pixel (editor picking), ~0 for none
+// the surface under one pixel (editor picking): TAU_VIS_PICK_WORDS
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void cs_vis_pick()
@@ -67,6 +67,7 @@ void cs_vis_pick()
     const float4 mid = unproject_rel(uv, 0.5f);
     const float3 dir = normalize(mid.xyz / mid.w);
     float tmax = 1e30f;
+    float3 normal = 0.0f;
     // a view region's pixel: the view's own surface it shows through, the ray up to it
     const uint region = p.regions != 0 ? pixel_region(uint2(p.x, p.y)) : 0u;
     if (region != 0u)
@@ -75,12 +76,17 @@ void cs_vis_pick()
         slot = r.slot;
         const float facing = dot(r.plane.xyz, dir);
         if (facing < 0.0f) { tmax = max(-(dot(r.plane.xyz, globals.camera_pos.xyz) + r.plane.w) / facing, 0.0f); }
+        normal = r.plane.xyz;
+    }
+    const float depth = getTexture(p.depth).Load(int3(p.x, p.y, 0)).r;
+    if (region == 0u && depth > 0.0f)
+    {
+        tmax = length(world_rel(uv, depth));
+        normal = oct_decode(getStorageImage(p.normal)[uint2(p.x, p.y)].zw);
     }
     // a transparent surface in front of the drawn one (or the sky): the camera's ray through the pixel, nearest wins
     if (p.transparent != 0u)
     {
-        const float depth = getTexture(p.depth).Load(int3(p.x, p.y, 0)).r;
-        if (region == 0u && depth > 0.0f) { tmax = length(world_rel(uv, depth)); }
         // rays see a clipped instance whole: a hit on its cut side is passed, a few times
         float tmin = 0.0f;
         for (uint i = 0u; i < 4u; i++)
@@ -93,12 +99,22 @@ void cs_vis_pick()
             if ((inst.flags & TAU_INSTANCE_CLIPPED) == 0u || p.planes == 0 || dot(plane.xyz, w) + plane.w >= 0.0f)
             {
                 slot = hit.instance;
+                tmax = hit.t;
+                normal = hit_geo_normal(hit);
                 break;
             }
             tmin = hit.t * 1.0001f + 1e-4f;
         }
     }
-    getStorageImageUint(p.result)[uint2(0, 0)] = slot;
+    if (dot(normal, dir) > 0.0f) { normal = -normal; }
+    const float3 at = globals.camera_pos.xyz + dir * tmax;
+    RWTexture2D<uint> result = getStorageImageUint(p.result);
+    result[uint2(0, 0)] = slot;
+    for (uint i = 0u; i < 3u; i++)
+    {
+        result[uint2(1u + i, 0)] = asuint(at[i]);
+        result[uint2(4u + i, 0)] = asuint(normal[i]);
+    }
 }
 
 // debug views of the G-buffer (raw values)

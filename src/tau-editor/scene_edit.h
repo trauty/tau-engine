@@ -2,7 +2,9 @@
 
 #include "tau/ecs_fwd.h"
 
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace tau
@@ -23,6 +25,8 @@ namespace tau::editor::scene_edit
     // the selected entities without a selected ancestor, in tree order, then the transform-less by entity; never the
     // open prefab's root
     std::vector<ecs::entity_t> selected_roots(world_t& world, const editor_context_t& ctx);
+    // copies of the roots and all under them, beside them: the undo step stays open for more (history::end)
+    std::vector<u64> begin_duplicate(world_t& world, std::span<const ecs::entity_t> roots, std::string_view label);
     // "Delete Cube", "Delete 3 Entities"
     std::string count_label(const char* verb, const world_t& world, const std::vector<ecs::entity_t>& entities);
 } // namespace tau::editor::scene_edit

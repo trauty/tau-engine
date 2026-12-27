@@ -33,8 +33,8 @@ namespace tau::renderer::visbuffer
     u32 drawn_lod_vis(const graph::graph_t& g, const drawn_lod_t& d);
     u64 drawn_lod_clusters(const graph::graph_t& g, const drawn_lod_t& d);
 
-    // a 1x1 R32_UINT image with the instance slot under the view's output pixel (its render pixel where the view
-    // upscales; ~0: none) once its pass ran; invalid without a visibility buffer or outside it. A view link's pixels
+    // a TAU_VIS_PICK_WORDS x 1 R32_UINT image with the surface under the view's output pixel (its render pixel where
+    // the view upscales) once its pass ran; invalid without a visibility buffer or outside it. A view link's pixels
     // pick its surface; clip_planes (scene::clip_planes): a clipped transparent instance is not picked where it is cut
     TAU_ENGINE_API graph::image_h pick(graph::graph_t& g, const frame::world_targets_t& w,
                                        const frame::view_targets_t& v, u32 x, u32 y, graph::buffer_h clip_planes);

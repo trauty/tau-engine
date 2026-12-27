@@ -41,6 +41,8 @@ void cs_decal_grid(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID, uint lin
     uint* grid = (uint*)r.grid;
 
     WorldGridList list = WorldGridList(TAU_DECAL_GRID_MAX_PER_CELL);
+    // a cell no lookup ends in stays empty: the coarse ones around the view would list the whole level
+    const bool read = !cell.covered();
     const uint chunks = (r.count + CHUNK - 1u) / CHUNK;
     for (uint c = chunks; c > 0u; c--)
     {
@@ -63,7 +65,7 @@ void cs_decal_grid(uint3 gid: SV_GroupID, uint3 ltid: SV_GroupThreadID, uint lin
 
         for (uint w = words; w > 0u; w--)
         {
-            uint mask = gs_bits[w - 1u];
+            uint mask = read ? gs_bits[w - 1u] : 0u;
             while (mask != 0u)
             {
                 const uint bit = firstbithigh(mask);

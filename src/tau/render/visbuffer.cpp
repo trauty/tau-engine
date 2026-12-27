@@ -85,6 +85,7 @@ namespace tau::renderer::visbuffer
             u32 x = 0;
             u32 y = 0;
             graph::image_h depth;
+            graph::image_h normal;
             // the transparent instances drawn: a ray for them
             bool transparent = false;
             u32 view_hash = 0;
@@ -259,6 +260,7 @@ namespace tau::renderer::visbuffer
                 .transparent = k.transparent ? 1u : 0u,
                 .regions = k.regions,
                 .planes = k.planes.valid() ? graph::address(g, k.planes) : 0,
+                .normal = graph::storage_id(g, k.normal),
             };
             if (!pipelines::bind(rc, g_pick, frame::view_globals_offset(k.view_hash))) { return; }
             pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
@@ -713,7 +715,10 @@ namespace tau::renderer::visbuffer
     graph::image_h pick(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& t, u32 x,
                         u32 y, graph::buffer_h clip_planes)
     {
-        if (!t.vis.valid() || !t.vis_clusters.valid() || !t.scene_depth.valid()) { return {}; }
+        if (!t.vis.valid() || !t.vis_clusters.valid() || !t.scene_depth.valid() || !t.gbuffer.normal.valid())
+        {
+            return {};
+        }
         const VkExtent2D extent = graph::extent(g, t.vis);
         if (t.view.upscaled())
         {
@@ -725,9 +730,16 @@ namespace tau::renderer::visbuffer
                                  static_cast<f32>(out.height));
         }
         if (x >= extent.width || y >= extent.height) { return {}; }
-        pick_pass_t data = {t.vis_clusters,  t.vis, {}, x, y, t.scene_depth, t.settings->debug.lighting.transparency,
-                            t.view.name_hash};
-        data.result = graph::create_image(g, "VisPick", {.format = VK_FORMAT_R32_UINT, .width = 1, .height = 1});
+        pick_pass_t data = {.clusters = t.vis_clusters,
+                            .vis = t.vis,
+                            .x = x,
+                            .y = y,
+                            .depth = t.scene_depth,
+                            .normal = t.gbuffer.normal,
+                            .transparent = t.settings->debug.lighting.transparency,
+                            .view_hash = t.view.name_hash};
+        data.result =
+            graph::create_image(g, "VisPick", {.format = VK_FORMAT_R32_UINT, .width = TAU_VIS_PICK_WORDS, .height = 1});
         data.planes = clip_planes;
         // a region's pixels pick the surface they show through in the view's own world
         const std::span<const regions::region_t> list = regions::list();
@@ -750,6 +762,7 @@ namespace tau::renderer::visbuffer
         // the ray past a transparent surface
         frame::use_tables(g, pass, w);
         graph::use(g, pass, t.scene_depth, graph::access_e::SAMPLED);
+        graph::use(g, pass, t.gbuffer.normal, graph::access_e::STORAGE_READ);
         if (clip_planes.valid()) { graph::use(g, pass, clip_planes, graph::access_e::STORAGE_READ); }
         graph::use(g, pass, data.result, graph::access_e::STORAGE_WRITE);
         return data.result;

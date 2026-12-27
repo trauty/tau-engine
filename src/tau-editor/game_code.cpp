@@ -5,6 +5,7 @@
 #include "tau-editor/editor_context.h"
 #include "tau-editor/events.h"
 #include "tau-editor/handles.h"
+#include "tau-editor/placing.h"
 #include "tau-editor/project_manager.h"
 #include "tau-editor/scene_io.h"
 #include "tau-editor/toolchain.h"
@@ -388,8 +389,8 @@ namespace tau::editor::game_code
             }
         }
 
-        // a handle drag holds entity ids of this world: the reload waits for its release
-        if (g_reload_pending && g_lib.lib.handle && !handles::dragging())
+        // a handle drag and a stroke of stamps hold entity ids of this world: the reload waits for their release
+        if (g_reload_pending && g_lib.lib.handle && !handles::dragging() && !placing::active())
         {
             if (ctx.mode == editor_mode_e::EDIT)
             {

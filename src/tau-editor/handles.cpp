@@ -7,6 +7,7 @@
 #include "tau-editor/events.h"
 #include "tau-editor/handle_math.h"
 #include "tau-editor/history.h"
+#include "tau-editor/placing.h"
 #include "tau-editor/points.h"
 #include "tau-editor/scene_edit.h"
 #include "tau-editor/scene_view.h"
@@ -810,7 +811,8 @@ namespace tau::editor::handles
         }
 
         // a dot over the handle: the handle's centre can sit on a point
-        const bool pointing = scene_view::inside(view, mouse) && view.hovered && !editor_camera::flying();
+        const bool pointing =
+            scene_view::inside(view, mouse) && view.hovered && !editor_camera::flying() && !placing::active();
         if (pointing) { g_hovered_dot = hit_dot(view, mouse); }
         if (pointing && shown && !g_hovered_dot) { hovered_part = hit_test(view, frame, mouse, ray); }
         g_hovered = g_hovered_dot || hovered_part != part_e::NONE;

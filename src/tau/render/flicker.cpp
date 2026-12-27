@@ -60,14 +60,12 @@ namespace tau::renderer::flicker
         std::swap(l.before, l.slots);
         l.slots.clear();
 
-        const f32 strength = std::clamp(settings::get().lighting.flicker, 0.0f, 1.0f);
         const f64 seconds = flicker_system::seconds(world);
         const rows_t rows = table::lock(s.instances);
         for (const auto [e, f] : view.each())
         {
             const f32 average = flicker_system::average(f);
-            const f32 now = flicker_system::level(f, seconds, flicker_system::seed_of(reg, e, f));
-            const f32 level = average + (now - average) * strength;
+            const f32 level = flicker_system::shown(f, seconds, flicker_system::seed_of(reg, e, f));
             const f32 steady = average + (level - average) * flicker_system::slowness(f);
             const u32 dim = dim_byte(level) << TAU_INSTANCE_DIM_SHIFT | dim_byte(steady)
                                                                             << TAU_INSTANCE_STEADY_DIM_SHIFT;

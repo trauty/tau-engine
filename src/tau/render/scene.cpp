@@ -204,6 +204,8 @@ namespace tau::renderer::scene
             const u32 i = find_index(*s, e);
             if (i == NO_INDEX) { return; }
             render_scene_t::renderer_t& r = s->renderers[i];
+            // a plant it was a part of lets its slots go
+            s->sways.resolved.push_back(e);
             // without a guid nothing can take the slots back
             if (r.guid == 0)
             {
@@ -372,6 +374,7 @@ namespace tau::renderer::scene
                 r.count = 0;
                 r.part_materials.clear();
                 hot.pending = mr.mesh.is_valid();
+                s.sways.resolved.push_back(e);
                 return;
             }
 

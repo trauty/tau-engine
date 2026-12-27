@@ -67,8 +67,9 @@ namespace tau::force_field_system
 
         bool blows(const gpu::ForceField& f)
         {
-            return f.whirl != 0.0f || f.pull != 0.0f || f.velocity[0].w != 0.0f || f.velocity[1].w != 0.0f ||
-                   f.velocity[2].w != 0.0f;
+            // a carry's turn too (xyz)
+            const auto moves = [](const vec4& v) { return v.x != 0.0f || v.y != 0.0f || v.z != 0.0f || v.w != 0.0f; };
+            return f.whirl != 0.0f || f.pull != 0.0f || std::ranges::any_of(f.velocity, moves);
         }
 
         // how much of a field there is at a world point

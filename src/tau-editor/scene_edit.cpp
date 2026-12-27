@@ -5,6 +5,7 @@
 #include "tau-editor/handles.h"
 #include "tau-editor/history.h"
 #include "tau-editor/panels/hierarchy.h"
+#include "tau-editor/placing.h"
 #include "tau-editor/prefab_edit.h"
 #include "tau-editor/prefab_stage.h"
 #include "tau-editor/scene_view.h"
@@ -83,7 +84,8 @@ namespace tau::editor::scene_edit
 
         bool editing(const editor_context_t& ctx) { return ctx.mode == editor_mode_e::EDIT; }
 
-        bool has_selection(const editor_context_t& ctx) { return !ctx.selection.empty() && !handles::dragging(); }
+        bool has_selection(const editor_context_t& ctx)
+        { return !ctx.selection.empty() && !handles::dragging() && !placing::active(); }
 
         // the request's instance root, else the primary selection's
         ecs::entity_t instance_of(world_t& world, const editor_context_t& ctx, u64 guid)
@@ -154,29 +156,8 @@ namespace tau::editor::scene_edit
         {
             const std::vector<ecs::entity_t> roots = selected_roots(world, ctx);
             if (roots.empty()) { return; }
-
-            std::vector<ecs::entity_t> entities;
-            for (const ecs::entity_t root : roots) { append_subtree(world, root, entities); }
-            prefab::append_loose_parts(world, roots, entities);
-
-            std::unordered_map<u64, u64> new_guids;
-            std::vector<history::target_t> targets;
-            for (const ecs::entity_t entity : entities)
-            {
-                const u64 copy = guid::generate();
-                new_guids.emplace(guid_system::ensure(world.registry, entity), copy);
-                targets.push_back(history::entity_target(copy));
-            }
-
-            history::begin(world, count_label("Duplicate", world, roots), targets);
-            serialization::duplicate_entities(world, entities, new_guids);
-
-            ctx.selection.clear();
-            for (const ecs::entity_t root : roots)
-            {
-                ctx.selection.add(new_guids.at(guid_system::of(world.registry, root)));
-            }
-
+            const std::vector<u64> copies = begin_duplicate(world, roots, count_label("Duplicate", world, roots));
+            ctx.selection.assign(copies);
             history::end(world);
         }
     } // namespace
@@ -315,6 +296,32 @@ namespace tau::editor::scene_edit
         roots.insert(roots.end(), flat.begin(), flat.end());
         std::erase(roots, prefab_stage::root(world));
         return roots;
+    }
+
+    std::vector<u64> begin_duplicate(world_t& world, std::span<const ecs::entity_t> roots, std::string_view label)
+    {
+        std::vector<ecs::entity_t> entities;
+        for (const ecs::entity_t root : roots) { append_subtree(world, root, entities); }
+        prefab::append_loose_parts(world, roots, entities);
+
+        std::unordered_map<u64, u64> new_guids;
+        std::vector<history::target_t> targets;
+        for (const ecs::entity_t entity : entities)
+        {
+            const u64 copy = guid::generate();
+            new_guids.emplace(guid_system::ensure(world.registry, entity), copy);
+            targets.push_back(history::entity_target(copy));
+        }
+
+        history::begin(world, label, targets);
+        serialization::duplicate_entities(world, entities, new_guids);
+
+        std::vector<u64> copies;
+        for (const ecs::entity_t root : roots)
+        {
+            copies.push_back(new_guids.at(guid_system::of(world.registry, root)));
+        }
+        return copies;
     }
 
     std::string count_label(const char* verb, const world_t& world, const std::vector<ecs::entity_t>& entities)

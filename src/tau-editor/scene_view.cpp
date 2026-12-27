@@ -13,6 +13,7 @@
 #include "tau-editor/outline_feed.h"
 #include "tau-editor/panels/asset_browser.h"
 #include "tau-editor/picking.h"
+#include "tau-editor/placing.h"
 #include "tau-editor/prefab_stage.h"
 #include "tau-editor/profiler.h"
 #include "tau-editor/settings.h"
@@ -121,7 +122,7 @@ namespace tau::editor::scene_view
         // a left press in the view, for the click on its release
         bool g_pressed = false;
         vec2 g_press_pixel;
-        bool g_was_material_drag = false;
+        bool g_was_picking = false;
 
         u32 gizmo_bit(u32 gizmo) { return 1u << gizmo; }
 
@@ -301,9 +302,17 @@ namespace tau::editor::scene_view
             commands::tooltip(command_e::STATS, "Renderer stats over the scene view");
         }
 
-        // the ground plane under the pixel, near enough; else a point in front of the camera
-        vec3 drop_position(const view_t& view, vec2 pixel)
+        struct drop_point_t
         {
+            vec3 at;
+            vec3 normal = {0.0f, 1.0f, 0.0f};
+        };
+
+        // the hover pick's surface; without one the ground plane under the pixel, near enough, else a point in front of
+        // the camera
+        drop_point_t drop_point(const view_t& view, vec2 pixel)
+        {
+            if (const picking::hover_t h = picking::hover(); h.valid) { return {h.position, h.normal}; }
             const ray_t ray = ray_through(view, pixel);
             vec3 at = ray.origin + ray.direction * 5.0f;
 
@@ -313,7 +322,13 @@ namespace tau::editor::scene_view
                 const vec3 to_hit = hit - ray.origin;
                 if (dot(to_hit, to_hit) < MAX_GROUND_DISTANCE * MAX_GROUND_DISTANCE) { at = hit; }
             }
-            return at;
+            return {at};
+        }
+
+        bool is_decal(const std::string& material)
+        {
+            const material_t* mat = assets::get(assets::load<material_t>(material));
+            return mat && mat->domain == material_domain_e::DECAL;
         }
 
         struct drop_target_t
@@ -353,11 +368,11 @@ namespace tau::editor::scene_view
             history::end(world);
         }
 
-        // assets dropped on the image: a material on the submesh under the cursor, outlined until the drop; others
-        // through their editor's drop_in_viewport
+        // assets dropped on the image: a material on the submesh under the cursor, outlined until the drop, a decal's
+        // onto the surface there; others through their editor's drop_in_viewport
         void accept_drops(world_t& world, editor_context_t& ctx)
         {
-            bool material_drag = false;
+            bool picks = false;
             if (ctx.mode == editor_mode_e::EDIT && g_tab == tab_e::SCENE && ImGui::BeginDragDropTarget())
             {
                 const std::vector<std::string> paths = panels::payload_paths(ImGui::GetDragDropPayload());
@@ -365,11 +380,21 @@ namespace tau::editor::scene_view
                 const asset_editors::asset_editor_t* single =
                     paths.size() == 1 ? asset_editors::of_path(paths.front()) : nullptr;
                 const vec2 mouse = mouse_pixel(g_view);
-                if (single && single->type_id == get_type_id<material_t>())
+                const bool material = single && single->type_id == get_type_id<material_t>();
+                // picked a few frames behind
+                picks = material || asset_editors::can_drop_in_viewport(paths);
+                if (picks) { picking::request_hover(mouse); }
+                if (material && is_decal(paths.front()))
                 {
-                    // picked a few frames behind
-                    material_drag = true;
-                    picking::request_hover(mouse);
+                    if (ImGui::AcceptDragDropPayload(panels::ASSET_PAYLOAD))
+                    {
+                        const drop_point_t p = drop_point(g_view, mouse);
+                        placing::place_decal(world, ctx, paths.front(), p.at, p.normal,
+                                             tau::forward(g_view.camera.rotation));
+                    }
+                }
+                else if (material)
+                {
                     const bool all = ImGui::GetIO().KeyShift;
                     const drop_target_t target = material_target(world);
                     if (target.guid != 0) { outline_feed::highlight(target.guid, target.submesh, all); }
@@ -378,18 +403,18 @@ namespace tau::editor::scene_view
                         drop_material(world, paths.front(), target, all);
                     }
                 }
-                else if (asset_editors::can_drop_in_viewport(paths))
+                else if (picks)
                 {
                     if (ImGui::AcceptDragDropPayload(panels::ASSET_PAYLOAD))
                     {
-                        asset_editors::drop_in_viewport(world, ctx, paths, drop_position(g_view, mouse));
+                        asset_editors::drop_in_viewport(world, ctx, paths, drop_point(g_view, mouse).at);
                     }
                 }
                 ImGui::EndDragDropTarget();
             }
             // a later drag starts without an old answer
-            if (g_was_material_drag && !material_drag) { picking::clear_hover(); }
-            g_was_material_drag = material_drag;
+            if (g_was_picking && !picks) { picking::clear_hover(); }
+            g_was_picking = picks;
         }
 
         // the main view's luminance histogram over EV100: the metered band brighter, the auto range's ends grey, the
@@ -823,7 +848,7 @@ namespace tau::editor::scene_view
 
         const vec2 pixel = mouse_pixel(g_view);
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && g_view.hovered && !editor_camera::flying() &&
-            !handles::hovered() && inside(g_view, pixel))
+            !handles::hovered() && !placing::active() && inside(g_view, pixel))
         {
             g_pressed = true;
             g_press_pixel = pixel;

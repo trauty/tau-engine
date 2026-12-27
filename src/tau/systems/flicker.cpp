@@ -1,6 +1,7 @@
 #include "tau/systems/flicker.h"
 
 #include "tau/components/flicker.h"
+#include "tau/render/settings.h"
 #include "tau/systems/guid.h"
 #include "tau/systems/transform.h"
 #include "tau/time.h"
@@ -141,6 +142,13 @@ namespace tau::flicker_system
         return 1.0f;
     }
 
+    f32 shown(const flicker_t& f, f64 seconds, u64 seed)
+    {
+        const f32 steady = average(f);
+        const f32 strength = std::clamp(renderer::settings::get().lighting.flicker, 0.0f, 1.0f);
+        return steady + (level(f, seconds, seed) - steady) * strength;
+    }
+
     f32 average(const flicker_t& f)
     {
         switch (f.pattern)
@@ -191,7 +199,7 @@ namespace tau::flicker_system
         {
             if (const flicker_t* f = reg.try_get<flicker_t>(e))
             {
-                return level(*f, seconds(world), seed_of(reg, e, *f));
+                return shown(*f, seconds(world), seed_of(reg, e, *f));
             }
             e = transform_system::parent(reg, e);
         }

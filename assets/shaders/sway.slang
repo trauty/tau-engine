@@ -7,12 +7,7 @@ import tau_sway;
 #include "tau/rhi/shader_shared.h"
 
 static const float TAU_2PI = 6.28318531f;
-// of the critical damping: it swings back over a few times
-static const float DAMPING = 0.2f;
-// swings a second of a plant 1 m tall, taller ones slower by the root
-static const float SWINGS = 1.5f;
-// where along its stem it feels the air
-static const float FEELS_AT = 0.6f;
+static const float DAMPING = TAU_SWAY_DAMPING;
 // 1 / s: how fast the trembling follows the air
 static const float FOLLOW = 6.0f;
 // of a plant's height to each side of its stem: what a body in it presses aside
@@ -34,6 +29,13 @@ float share_of(uint n)
 
 float3 any_across(float3 up)
 { return normalize(abs(up.x) < 0.7f ? cross(up, float3(1.0f, 0.0f, 0.0f)) : cross(up, float3(0.0f, 0.0f, 1.0f))); }
+
+// a stem's direction, scaled to nothing too
+float3 stem_up(float3 stem)
+{
+    const float len = length(stem);
+    return len > 0.0f ? stem / len : float3(0.0f, 1.0f, 0.0f);
+}
 
 // how far (radians, along the lean) a solid field presses a plant's stem over: until what gives way of it, YIELDS of
 // its height to each side, is out of the shape, and no further than most, less where it touches further down
@@ -83,12 +85,12 @@ void cs_sway(uint3 tid: SV_DispatchThreadID)
     const float height = max(length(stem), 1e-4f);
     SwayPose now;
     now.root = mul(inst.world, float4(plant.root, 1.0f));
-    now.up = stem / height;
+    now.up = stem_up(stem);
     now.inv_reach_sq = 1.0f / max(height * height * plant.reach * plant.reach, 1e-8f);
     // its own motion is air against it
     const float3 last_root = mul(inst.prev_world, float4(plant.root, 1.0f));
     float share;
-    float3 air = air_velocity((ForceField*)p.fields, p.field_count, now.root + now.up * (FEELS_AT * height), share);
+    float3 air = air_velocity((ForceField*)p.fields, p.field_count, now.root + now.up * (TAU_SWAY_FEELS_AT * height), share);
     air *= share;
     if (p.dt > 0.0f) { air -= (now.root - last_root) / p.dt; }
 
@@ -98,7 +100,8 @@ void cs_sway(uint3 tid: SV_DispatchThreadID)
         across * (TAU_SWAY_MAX_LEAN * (1.0f - exp(-plant.bend * wind / TAU_SWAY_MAX_LEAN)) / max(wind, 1e-6f));
 
     const float random = share_of(tid.x);
-    const float swings = (plant.frequency > 0.0f ? plant.frequency : SWINGS / sqrt(height)) * (0.85f + 0.3f * random);
+    const float swings = (plant.frequency > 0.0f ? plant.frequency : TAU_SWAY_SWINGS / sqrt(height)) *
+                         (TAU_SWAY_LEAST_SWINGS + 0.3f * random);
     if (starts)
     {
         s.lean = rest;
@@ -173,7 +176,7 @@ void cs_sway(uint3 tid: SV_DispatchThreadID)
     s.last = s.now;
     if (starts) { s.last = now; }
     s.last.root = last_root;
-    s.last.up = normalize(mul((float3x3)inst.prev_world, plant.top));
+    s.last.up = stem_up(mul((float3x3)inst.prev_world, plant.top));
     s.last.inv_reach_sq = now.inv_reach_sq;
     s.now = now;
     ((Sway*)p.sways)[tid.x] = s;

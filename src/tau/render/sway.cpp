@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <utility>
 
 namespace tau::renderer::sway
@@ -35,8 +36,10 @@ namespace tau::renderer::sway
         constexpr f32 RADIANS = 3.14159265f / 180.0f;
         // the wind sway_t's fields are given for
         constexpr f32 GIVEN_AT = 5.0f;
-        // seconds a plant swings on once the air around it is still
-        constexpr f32 SETTLES = 3.0f;
+        // of a swing: a plant counts as at rest once this is left
+        constexpr f32 AT_REST = 0.01f;
+        // frames the shadows still catch up in once the world stands still
+        constexpr u32 CATCH_UP = 4;
         // of the distance: a plant that swings goes on a little further out
         constexpr f32 KEEP = 1.1f;
 
@@ -80,9 +83,22 @@ namespace tau::renderer::sway
                                   VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_SHADER_READ_BIT);
         }
 
-        // something moves a plant that stands there: air, a body
-        bool in_motion(std::span<const gpu::ForceField> fields, vec3 root, f32 reach)
-        { return force_field_system::stirs(fields, root) || force_field_system::presses(fields, root, reach); }
+        // something moves it: air where sway.slang feels it, a body, its own way
+        bool in_motion(std::span<const gpu::ForceField> fields, const gpu::Instance& inst, const plant_t& plant)
+        {
+            if ((inst.flags & TAU_INSTANCE_MOVING) != 0) { return true; }
+            const mat4 m = from_mat3x4(inst.world);
+            const vec3 root = transform_point(m, plant.root);
+            const vec3 stem = transform_dir(m, plant.top);
+            return force_field_system::stirs(fields, root + stem * TAU_SWAY_FEELS_AT) ||
+                   force_field_system::presses(fields, root, length(stem) * plant.reach);
+        }
+
+        bool has_volume(const mat4& m)
+        {
+            const vec3 s = scale_of(m);
+            return std::min({s.x, s.y, s.z}) > 1e-6f;
+        }
 
         // the most sway.slang lets one lean
         f32 lean_limit(f32 bend)
@@ -187,13 +203,17 @@ namespace tau::renderer::sway
         {
             plants_t& p = s.sways;
             const mat4 world = transform_system::shown_world_matrix(reg, plant.entity);
-            const mat4 to_plant = inverse(world);
+            plant.flat = !has_volume(world);
+            const mat4 to_plant = plant.flat ? mat4{} : inverse(world);
             const geometry::parts_lock_t parts = geometry::lock_parts();
             const materials::rows_lock_t materials = materials::lock_rows();
             vec3 lo = {1e30f, 1e30f, 1e30f};
             vec3 hi = {-1e30f, -1e30f, -1e30f};
             slots.clear();
-            stack.assign(1, plant.entity);
+            stack.clear();
+            if (!plant.flat) { stack.push_back(plant.entity); }
+            // the first instance its row can hang on
+            u32 stem = table::NO_SLOT;
             while (!stack.empty())
             {
                 const ecs::entity_t e = stack.back();
@@ -231,13 +251,26 @@ namespace tau::renderer::sway
                         }
                     }
                     slots.push_back(r.first + n);
+                    if (stem == table::NO_SLOT && has_volume(from_mat3x4(inst->world))) { stem = slots.back(); }
                 }
+            }
+            if (stem == table::NO_SLOT)
+            {
+                plant.flat = !slots.empty() || plant.flat;
+                slots.clear();
+            }
+            else
+            {
+                std::swap(*std::ranges::find(slots, stem), slots.front());
             }
 
             for (const u32 slot : plant.slots)
             {
                 set_twin(p, slot, table::NO_SLOT);
-                if (std::ranges::find(slots, slot) == slots.end()) { unname(rows, slot, plant.row); }
+                if (std::ranges::find(slots, slot) != slots.end()) { continue; }
+                unname(rows, slot, plant.row);
+                // rays see the instance itself again
+                if (slot < rows.slots()) { rows.mark_dirty(slot); }
             }
             for (const u32 slot : slots)
             {
@@ -266,11 +299,15 @@ namespace tau::renderer::sway
                 row.root = translation_of(m);
                 row.top = transform_dir(m, {0.0f, top, 0.0f});
                 row.reach = std::max(wide, 1.0f);
-                plant.root = translation_of(world);
-                plant.reach = height * row.reach;
+                plant.root = row.root;
+                plant.top = row.top;
+                plant.reach = row.reach;
                 row.bend = std::max(plant.as.bend, 0.0f) * RADIANS / GIVEN_AT;
                 row.frequency = std::max(plant.as.frequency, 0.0f);
                 row.flutter = std::max(plant.as.flutter, 0.0f) / GIVEN_AT;
+                const f32 swings = row.frequency > 0.0f ? row.frequency : TAU_SWAY_SWINGS / std::sqrt(height);
+                plant.settles = -std::log(AT_REST) /
+                                (TAU_SWAY_DAMPING * 2.0f * std::numbers::pi_v<f32> * TAU_SWAY_LEAST_SWINGS * swings);
                 // a chord of the arc, and what stands off the stem turned along
                 const f32 lean = lean_limit(row.bend);
                 p.margins[plant.row] = {lean * (0.5f + wide), 2.0f * row.flutter * TAU_SWAY_MOST_AIR};
@@ -384,8 +421,8 @@ namespace tau::renderer::sway
             plant_t& plant = p.plants[i];
             plant.seen = true;
             const u32 tree = trees ? transform_system::subtree_version(reg, e) : plant.tree;
-            plant.relink |= tree != plant.tree || sway.bend != plant.as.bend || sway.frequency != plant.as.frequency ||
-                            sway.flutter != plant.as.flutter;
+            plant.relink |= plant.flat || tree != plant.tree || sway.bend != plant.as.bend ||
+                            sway.frequency != plant.as.frequency || sway.flutter != plant.as.flutter;
             plant.tree = tree;
             plant.as = sway;
         }
@@ -452,6 +489,7 @@ namespace tau::renderer::sway
         p.resolved.clear();
         p.swinging.clear();
         p.boxes.clear();
+        p.stirred = false;
         p.owed = 0.0f;
     }
 
@@ -487,27 +525,31 @@ namespace tau::renderer::sway
     u32 ray_twin(const render_scene_t& s, u32 slot)
     { return slot < s.sways.twin_of.size() ? s.sways.twin_of[slot] : table::NO_SLOT; }
 
-    void stir(render_scene_t& s, const world_t& world, const vec3* eye, f32 distance, f32 dt)
+    void stir(render_scene_t& s, const world_t& world, const vec3* eye, f32 distance)
     {
         plants_t& p = s.sways;
         p.swinging.clear();
         p.boxes.clear();
-        if (p.plants.empty() || !eye) { return; }
+        p.stirred = false;
+        if (p.plants.empty()) { return; }
+        p.held = p.owed > 0.0f ? 0 : p.held + 1;
+        if (p.held > CATCH_UP) { return; }
         ZoneScopedN("Stir");
         const std::span<const gpu::ForceField> fields = force_field_system::fields(world.registry);
         const auto rows = table::lock(std::as_const(s.instances));
-        g_stats.swinging = 0;
+        if (eye) { g_stats.swinging = 0; }
         for (plant_t& plant : p.plants)
         {
+            const bool swung = std::exchange(plant.swings, false);
             if (plant.slots.empty()) { continue; }
-            const vec4* m = rows.row<gpu::Instance>(0, plant.slots.front())->world.rows;
-            const vec3 at = {m[0].w, m[1].w, m[2].w};
-            const f32 far = plant.swings ? distance * KEEP : distance;
-            const vec3 to = at - *eye;
-            plant.swings = false;
-            if (dot(to, to) > far * far) { continue; }
-            plant.stirred = in_motion(fields, at, plant.reach) ? SETTLES : std::max(plant.stirred - dt, 0.0f);
+            const gpu::Instance& inst = *rows.row<gpu::Instance>(0, plant.slots.front());
+            plant.stirred = in_motion(fields, inst, plant) ? plant.settles : std::max(plant.stirred - p.owed, 0.0f);
             if (plant.stirred <= 0.0f) { continue; }
+            p.stirred = true;
+            if (!eye) { continue; }
+            const vec3 to = translation_of(from_mat3x4(inst.world)) - *eye;
+            const f32 far = swung ? distance * KEEP : distance;
+            if (dot(to, to) > far * far) { continue; }
             plant.swings = true;
             g_stats.swinging++;
             p.swinging.insert(p.swinging.end(), plant.slots.begin(), plant.slots.end());
@@ -551,7 +593,7 @@ namespace tau::renderer::sway
             .fields = fields.empty() ? 0 : upload_frame_data(fields.data(), fields.size_bytes()),
             .instances = table::address(s.instances, 0),
             .field_count = static_cast<u32>(fields.size()),
-            .count = p.table.slots,
+            .count = std::min(p.table.slots, p.capacity),
             .dt = p.owed,
             .kept = p.kept,
         };
@@ -582,11 +624,7 @@ namespace tau::renderer::sway
         const graph::pass_h pass = graph::add_pass(g, "SwayRays", &record_rays, rays, graph::PASS_SIDE_EFFECT);
         graph::use(g, pass, table::buffer(s.instances, 0), graph::access_e::STORAGE_READ_WRITE);
         graph::use(g, pass, table::buffer(s.instances, 1), graph::access_e::STORAGE_WRITE);
-        p.stirred = std::ranges::any_of(p.plants, [&](const plant_t& plant)
-                                        { return in_motion(fields, plant.root, plant.reach); })
-                        ? SETTLES
-                        : std::max(p.stirred - p.owed, 0.0f);
-        if (p.stirred > 0.0f)
+        if (p.stirred)
         {
             s.tlas.moved = true;
             s.casters_version++;
