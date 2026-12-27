@@ -269,6 +269,7 @@ namespace tau::reflection
             reflect_fog_volume(types);
             reflect_force_field(types);
             reflect_sway(types);
+            reflect_flicker(types);
             reflect_physics(types);
             reflect_profile_volume(types);
             reflect_mesh_renderer(types);

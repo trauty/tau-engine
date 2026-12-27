@@ -306,6 +306,8 @@ namespace tau::renderer::frame
         {
             graph::buffer_h records;
             graph::buffer_h shapes;
+            // the records at their average (flicker_t)
+            graph::buffer_h steady;
             graph::buffer_h grid;
             // float per slot (LightRefs.clearance)
             graph::buffer_h clearance;

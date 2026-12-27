@@ -43,7 +43,8 @@ namespace tau::renderer::light_grid
         bool bind_grid(const graph::record_ctx_t& rc, const grid_pass_t& p, pipelines::pipeline_h kernel)
         {
             const gpu::LightGridParams params = {
-                .lights = refs(*rc.graph, p.lights),
+                // a crowded cell keeps its lights while they flicker
+                .lights = steady_refs(*rc.graph, p.lights),
                 .counters = graph::address(*rc.graph, p.counters),
                 .crowded = p.crowded.valid() ? graph::address(*rc.graph, p.crowded) : 0,
                 .flags = p.flags,
@@ -172,7 +173,7 @@ namespace tau::renderer::light_grid
                 graph::use(g, clear, data.crowded, graph::access_e::TRANSFER_DST);
             }
             graph::pass_h pass = graph::add_pass(g, name, &record_grid, data);
-            graph::use(g, pass, l.records, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, l.steady, graph::access_e::STORAGE_READ);
             graph::use(g, pass, l.grid, graph::access_e::STORAGE_WRITE);
             graph::use(g, pass, counters, counters_access);
             if (!crowds) { return; }
@@ -180,7 +181,7 @@ namespace tau::renderer::light_grid
             pass = graph::add_pass(g, crowded_name, &record_grid_crowded, data);
             graph::use(g, pass, data.crowded, graph::access_e::INDIRECT);
             graph::use(g, pass, data.crowded, graph::access_e::STORAGE_READ);
-            graph::use(g, pass, l.records, graph::access_e::STORAGE_READ);
+            graph::use(g, pass, l.steady, graph::access_e::STORAGE_READ);
             graph::use(g, pass, l.grid, graph::access_e::STORAGE_READ_WRITE);
             graph::use(g, pass, counters, graph::access_e::STORAGE_READ_WRITE);
         }
@@ -248,6 +249,7 @@ namespace tau::renderer::light_grid
 
         w.lights.records = scene::lights(*scene);
         w.lights.shapes = scene::light_shapes(*scene);
+        w.lights.steady = scene::steady_lights(*scene);
         w.lights.grid = graph::create_buffer(g, "LightGrid", {world_grid::bytes(TAU_LIGHT_GRID_CELL_WORDS)});
         w.lights.center = center;
         w.lights.count = slots;
@@ -383,11 +385,19 @@ namespace tau::renderer::light_grid
         return r;
     }
 
+    gpu::LightRefs steady_refs(const graph::graph_t& g, const frame::world_targets_t::lights_t& l)
+    {
+        gpu::LightRefs r = refs(g, l);
+        if (l.count > 0) { r.lights = graph::address(g, l.steady); }
+        return r;
+    }
+
     void use(graph::graph_t& g, graph::pass_h pass, const frame::world_targets_t::lights_t& l)
     {
         if (l.count == 0) { return; }
         graph::use(g, pass, l.records, graph::access_e::STORAGE_READ);
         graph::use(g, pass, l.shapes, graph::access_e::STORAGE_READ);
+        graph::use(g, pass, l.steady, graph::access_e::STORAGE_READ);
         graph::use(g, pass, l.grid, graph::access_e::STORAGE_READ);
         graph::use(g, pass, l.clearance, graph::access_e::STORAGE_READ);
     }

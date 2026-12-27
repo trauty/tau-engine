@@ -357,7 +357,7 @@ namespace tau::renderer::reflection_probes
             const pass_t& d = *static_cast<const pass_t*>(data);
             const graph::graph_t& g = *rc.graph;
             const gpu::ReflProbeParams p = {
-                .lights = light_grid::refs(g, d.lights),
+                .lights = light_grid::steady_refs(g, d.lights),
                 .decals = decals::refs(g, d.decals),
                 .capture_pos = d.capture,
                 .exposure = d.exposure,

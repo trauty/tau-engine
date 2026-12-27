@@ -1,6 +1,7 @@
 import tau_brdf;
 import tau_fog;
 import tau_globals;
+import tau_glow;
 import tau_lights;
 import tau_view;
 import tau_trace;
@@ -267,6 +268,7 @@ float3 trace_path<let MEDIA : int>(PathTraceParams p, uint2 pixel, uint2 size, u
             const SurfaceInput s = hit_surface(hit, dir, true);
             MaterialSample m = hit_material(hit.instance, s, FixedLod(0.0f));
             const Instance inst = getBufferAs<Instance>(globals.instances)[hit.instance];
+            m.emission *= instance_glow(inst.flags);
             if (MEDIA != 0 && is_transparent(inst))
             {
                 // thin: uncovered, or transmitted x (1 - F) tinted by the albedo, the ray goes straight on; else the

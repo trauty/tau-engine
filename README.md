@@ -776,6 +776,33 @@ Reflections and global illumination show the plants lean at any distance, a litt
 without the trembling. On graphics cards without ray queries they show them at rest; the light on the plants is right
 there too. Physics sees them at rest. Transparent and skinned meshes do not sway.
 
+### Flickering lamps
+
+A **Flicker** (`flicker_t`) on a lamp's root entity dims its lights and the glow of its meshes together, and those of
+everything under it. It only takes light away: the light's intensity and the material's emission are the lamp at its brightest.
+
+* **Pattern**: an old fluorescent **Tube** that fails to start again, a **Contact** that is loose, a **Fire**, a slow
+  **Pulse**, or a **Curve** of your own (how bright it is over one round).
+* **Speed** is times the pattern's own pace; for a curve, rounds a second. 0 holds it still.
+* **Depth** is how much of the light goes at the darkest.
+* **Seed**: lamps with the same one flicker in step. 0 gives each lamp its own rhythm, copies of a prefab too.
+
+It goes by the game's time: a paused game holds it, and it runs in the editor as well. A hum or a crackle can follow the lamp:
+
+```cpp
+#include "tau/systems/flicker.h"
+
+const f32 bright = tau::flicker_system::level(world, lamp); // 0-1
+```
+
+What the lamp lights directly, its fog and its reflections follow at once. Bounced light follows only slow lamps (bright or dark
+for more than about five seconds); of a quick one it shows the average, which keeps it free of noise. A mesh that only
+glows lights its room with bounced light alone, so give a quickly flickering lamp a light. Directional lights and decals do
+not flicker.
+
+`lighting.flicker` in the graphics settings turns all of it down, to 0 for players who must avoid flashing lights: every
+lamp then burns at its average.
+
 ### Text and 2D drawing
 
 A `.ttf` or `.otf` in `assets/` is a font asset. The cook makes distance fields of its

@@ -281,8 +281,9 @@ namespace tau::renderer::scene
                           INITIAL_INSTANCES);
             table::create(s->lights, "Lights",
                           {
-                              {"Lights",      sizeof(gpu::Light)     },
-                              {"LightShapes", sizeof(gpu::LightShape)}
+                              {"Lights",       sizeof(gpu::Light)     },
+                              {"LightShapes",  sizeof(gpu::LightShape)},
+                              {"SteadyLights", sizeof(gpu::Light)     },
             },
                           INITIAL_LIGHTS);
             table::create(s->decals, "Decals",
@@ -417,8 +418,9 @@ namespace tau::renderer::scene
             s.sways.resolved.push_back(e);
         }
 
-        // a hash of what a light's record is built from: its component and its world matrix
-        u64 light_hash(const light_t& l, const mat4& world)
+        // a hash of what a light's record is built from: its component, its world matrix, how bright it is on the
+        // average
+        u64 light_hash(const light_t& l, const mat4& world, f32 steady)
         {
             u64 h = 14695981039346656037ull;
             auto mix = [&h](const void* data, size_t size)
@@ -438,6 +440,7 @@ namespace tau::renderer::scene
             mix(&l.volumetric, sizeof(l.volumetric));
             mix(&l.volumetric_mode, sizeof(l.volumetric_mode));
             mix(&world, sizeof(world));
+            mix(&steady, sizeof(steady));
             return h;
         }
 
@@ -519,12 +522,20 @@ namespace tau::renderer::scene
                 {.lo = row.position - vec3(r, r, r), .hi = row.position + vec3(r, r, r), .light = true});
         }
 
-        // a changed record: the GI's old and new reach
-        void write_light_rows(render_scene_t& s, u32 slot, const gpu::Light& row, const gpu::LightShape& shape)
+        void write_light_rows(render_scene_t& s, u32 slot, const gpu::Light& row, const gpu::Light& steady,
+                              const gpu::LightShape& shape)
         {
-            light_change(s, slot);
             table::write(s.lights, 0, slot, &row);
             table::write(s.lights, 1, slot, &shape);
+            table::write(s.lights, 2, slot, &steady);
+        }
+
+        // a changed record: the GI's old and new reach
+        void change_light_rows(render_scene_t& s, u32 slot, const gpu::Light& row, const gpu::Light& steady,
+                               const gpu::LightShape& shape)
+        {
+            light_change(s, slot);
+            write_light_rows(s, slot, row, steady, shape);
             light_change(s, slot);
         }
 
@@ -533,8 +544,22 @@ namespace tau::renderer::scene
             gpu::Light row;
             gpu::LightShape shape;
             light_rows(l, world, row, shape);
-            write_light_rows(s, st.slot, row, shape);
-            st.built_hash = light_hash(l, world);
+            gpu::Light steady = row;
+            st.color = row.color;
+            st.shown = st.level;
+            row.color = st.color * st.level;
+            steady.color = st.color * st.steady;
+            change_light_rows(s, st.slot, row, steady, shape);
+            st.built_hash = light_hash(l, world, st.steady);
+        }
+
+        // it flickers: only its light of now, nothing is told to the GI
+        void dim_light(render_scene_t& s, render_scene_t::light_state_t& st)
+        {
+            const auto rows = table::lock(s.lights);
+            rows.row<gpu::Light>(0, st.slot)->color = st.color * st.level;
+            rows.mark_dirty(st.slot, true);
+            st.shown = st.level;
         }
 
         // an inert record: no colour, no range
@@ -544,9 +569,7 @@ namespace tau::renderer::scene
             light_change(s, slot);
             gpu::Light row = {};
             row.shadow_tile = TAU_LIGHT_SHADOW_NONE;
-            const gpu::LightShape shape = {};
-            table::write(s.lights, 0, slot, &row);
-            table::write(s.lights, 1, slot, &shape);
+            write_light_rows(s, slot, row, row, {});
             table::release(s.lights, slot, 1);
         }
 
@@ -568,9 +591,7 @@ namespace tau::renderer::scene
                 if (slot == table::NO_SLOT) { return; }
                 gpu::Light row = {};
                 row.shadow_tile = TAU_LIGHT_SHADOW_NONE;
-                const gpu::LightShape shape = {};
-                table::write(s.lights, 0, slot, &row);
-                table::write(s.lights, 1, slot, &shape);
+                write_light_rows(s, slot, row, row, {});
                 table::release_immediately(s.lights, slot, 1);
             };
             for (render_scene_t::renderer_t& r : s.renderers) { drop(r); }
@@ -597,6 +618,7 @@ namespace tau::renderer::scene
             s.clipped.clear();
             s.clip_derived.clear();
             sway::clear(s);
+            flicker::clear(s);
             s.cutouts.clear();
             s.links.clear();
             s.by_part.clear();
@@ -912,10 +934,8 @@ namespace tau::renderer::scene
             std::erase_if(s.moving, [&](u32 slot) { return s.moving_left[slot] == 0; });
         }
 
-        void sync_lights(render_scene_t& s, ecs::registry_t& reg)
+        void add_lights(render_scene_t& s, ecs::registry_t& reg)
         {
-            ZoneScopedN("Lights");
-
             for (const ecs::entity_t e : s.added_lights)
             {
                 if (!reg.valid(e) || !reg.all_of<light_t>(e) || s.light_states.contains(e)) { continue; }
@@ -925,6 +945,8 @@ namespace tau::renderer::scene
                     it != s.light_orphans.end())
                 {
                     st = it->second;
+                    // flicker::sync sets them anew
+                    st.level = st.steady = 1.0f;
                     s.light_orphans.erase(it);
                 }
                 st.guid = guid;
@@ -938,6 +960,11 @@ namespace tau::renderer::scene
             s.added_lights.clear();
             for (auto& [guid, st] : s.light_orphans) { release_light(s, st.slot); }
             s.light_orphans.clear();
+        }
+
+        void sync_lights(render_scene_t& s, ecs::registry_t& reg)
+        {
+            ZoneScopedN("Lights");
 
             environment_t env;
             if (const auto envs = reg.view<environment_t>(); envs.begin() != envs.end())
@@ -1001,7 +1028,8 @@ namespace tau::renderer::scene
                     st.slot = table::alloc(s.lights, 1);
                     st.built_hash = 0;
                 }
-                if (light_hash(l, world) != st.built_hash) { write_light(s, st, l, world); }
+                if (light_hash(l, world, st.steady) != st.built_hash) { write_light(s, st, l, world); }
+                else if (st.level != st.shown) { dim_light(s, st); }
             }
         }
 
@@ -1581,7 +1609,9 @@ namespace tau::renderer::scene
                         a = {old_cull.aabb_min, old_cull.aabb_max, s.syncs, true};
                     }
                 }
-                const vec3 glow = key != 0 ? emission.of(inst.material) * largest_face(cull) : vec3{};
+                const vec3 glow =
+                    key != 0 ? emission.of(inst.material) * (largest_face(cull) * flicker::steady_glow(inst.flags))
+                             : vec3{};
                 tell_glow(s, slot, glow, traced && transformed, old_cull, cull);
                 if (std::memcmp(&prev, &next, sizeof(next)) == 0) { return cull_changed; }
                 const bool same_structure =
@@ -1690,6 +1720,8 @@ namespace tau::renderer::scene
         if (stopped) { reset_dynamic(s); }
         sync_deformed(s, reg);
         sway::sync(s, world);
+        add_lights(s, reg);
+        flicker::sync(s, world);
         sync_clip_planes(s, reg);
         sync_lights(s, reg);
         decals::sync(s, reg);
@@ -1876,7 +1908,7 @@ namespace tau::renderer::scene
             }
             if (h != l.built_hash)
             {
-                write_light_rows(s, l.slot, d.light, d.shape);
+                change_light_rows(s, l.slot, d.light, d.light, d.shape);
                 l.built_hash = h;
             }
         }
@@ -1892,6 +1924,7 @@ namespace tau::renderer::scene
 
     graph::buffer_h lights(const render_scene_t& s) { return table::buffer(s.lights, 0); }
     graph::buffer_h light_shapes(const render_scene_t& s) { return table::buffer(s.lights, 1); }
+    graph::buffer_h steady_lights(const render_scene_t& s) { return table::buffer(s.lights, 2); }
     u32 area_lights(const render_scene_t& s) { return s.area_lights; }
     u32 light_slots(const render_scene_t& s) { return s.lights.slots; }
     graph::buffer_h cull_records(const render_scene_t& s) { return table::buffer(s.instances, 2); }

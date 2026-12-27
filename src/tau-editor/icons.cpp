@@ -87,6 +87,7 @@ namespace tau::editor::icons
             "collider",
             "clip_plane",
             "sway",
+            "flicker",
             "socket",
             "clip_player",
         };

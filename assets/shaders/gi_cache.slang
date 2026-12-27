@@ -10,6 +10,7 @@ import tau_decals;
 import tau_fog;
 import tau_gbuffer;
 import tau_globals;
+import tau_glow;
 import tau_hit_light;
 import tau_hit_material;
 import tau_irradiance;
@@ -206,11 +207,13 @@ bool load_job(GiData* gi, uint bin, uint index, out CacheJob job)
     return true;
 }
 
-// light-backed decal emission reaches the GI through its area light
-void job_decals(GiData* gi, CacheJob job, SurfaceInput s, inout MaterialSample m)
+// a flickering surface's glow at its average, the decals over it: light-backed decal emission reaches the GI through
+// its area light
+void finish_surface(GiData* gi, CacheJob job, SurfaceInput s, inout MaterialSample m)
 {
-    if (gi.decals.count == 0u) { return; }
     const Instance inst = getBufferAs<Instance>(globals.instances)[job.hit.instance];
+    m.emission *= instance_steady_glow(inst.flags);
+    if (gi.decals.count == 0u) { return; }
     const uint ctx = gi.decal_gi != 0u ? TAU_DECAL_CONTEXT_GI : 0u;
     apply_decals(gi.decals, globals.camera_pos.xyz, s, float3(0.0f), float3(0.0f), decal_receive(inst) | ctx,
                  FixedLod(job.lod), m);
@@ -243,7 +246,7 @@ float3 job_traced_bounce(GiData* gi, CacheJob job)
 
 void shade_job(GiData* gi, CacheJob job, SurfaceInput s, MaterialSample m)
 {
-    job_decals(gi, job, s, m);
+    finish_surface(gi, job, s, m);
     store_job(gi, job, s,
               cache_hit_model(gi, m.emission, s.position, s.geo_normal, s.normal, job.dir, m,
                               job_traced_bounce(gi, job)));
@@ -275,7 +278,7 @@ void cs_gi_cache_shade_shaded<C : IShadedClass>(uint3 tid: SV_DispatchThreadID)
     const FixedLod lod = FixedLod(job.lod);
     const C material = load_material<C>(hit_row(job.hit.instance).data);
     MaterialSample m = material.surface(s, lod);
-    job_decals(gi, job, s, m);
+    finish_surface(gi, job, s, m);
     s.view = m.normal;
     const float exposure = gi_world_exposure(gi);
     HitLight<VIS_COARSE> light = hit_light<VIS_COARSE>(s, job.dir, 0.0f, gi.lights, gi.shadowed_lights, exposure);

@@ -38,6 +38,8 @@ namespace tau::renderer::light_grid
 
     // at record time
     gpu::LightRefs refs(const graph::graph_t& g, const frame::world_targets_t::lights_t& l);
+    // the lights at their average instead of now (flicker_t): for what keeps light over frames
+    gpu::LightRefs steady_refs(const graph::graph_t& g, const frame::world_targets_t::lights_t& l);
     // a reader's pass
     void use(graph::graph_t& g, graph::pass_h pass, const frame::world_targets_t::lights_t& l);
 

@@ -814,6 +814,10 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 // a SWAYS instance's row for rays, sheared as a whole along with the bend (render/sway.h): never drawn, the TLAS holds
 // it in the place of the instance Instance.deform names
 #define TAU_INSTANCE_RAYS_ONLY 256u
+// a byte each: what flicker_t takes of its emission (255: all), now and on the average (tau_glow.slang)
+#define TAU_INSTANCE_DIM_SHIFT 16u
+#define TAU_INSTANCE_STEADY_DIM_SHIFT 24u
+#define TAU_INSTANCE_DIM_MASK 0xFFFF0000u
 
 // a sway_t leans at most this far (radians)
 #define TAU_SWAY_MAX_LEAN 1.2f

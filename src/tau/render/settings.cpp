@@ -816,7 +816,10 @@ namespace tau::reflection
         using lighting_t = renderer::lighting_settings_t;
         structure<lighting_t>(types, label("Lighting"))
             .field<&lighting_t::ambient_scale>(
-                min(0.0), tooltip("The ambient with the GI off (diffuse and specular): the sky x this"));
+                min(0.0), tooltip("The ambient with the GI off (diffuse and specular): the sky x this"))
+            .field<&lighting_t::flicker>(
+                range(0.0, 1.0), preference,
+                tooltip("How strongly lamps flicker. 0: they burn evenly, for players who must avoid flashing lights"));
 
         using gi_t = renderer::gi_settings_t;
         enumeration<renderer::gi_occlusion_e>(types, tooltip("The screen GI's directional occlusion"))

@@ -1495,7 +1495,7 @@ namespace tau::renderer::gi
             d.claims = graph::address(g, b.claims);
             d.requests = graph::address(g, b.requests);
             d.world_exposure = g_frame.world_exposure;
-            d.lights = light_grid::refs(g, w.lights);
+            d.lights = light_grid::steady_refs(g, w.lights);
             d.decals = main.decals.count > 0 ? decals::refs(g, main.decals) : gpu::DecalRefs{};
             std::copy_n(g_frame.anchors, TAU_GI_ANCHORS, d.anchors);
             d.anchor_count = g_frame.anchor_count;

@@ -570,7 +570,8 @@ namespace tau::renderer::light_shadows
                 if (dist == INFINITY) { continue; }
                 // brightness x (range / distance to the camera)^2: the lights whose sphere holds a camera light what
                 // is around it, nearest first
-                const f32 lum = dot(l.color, vec3{0.2126f, 0.7152f, 0.0722f});
+                // at its average: one that flickers keeps its place
+                const f32 lum = dot(lights.row<gpu::Light>(2, slot)->color, vec3{0.2126f, 0.7152f, 0.0722f});
                 dist = std::max(dist, 0.5f);
                 ls.score = lum * l.range * l.range / (dist * dist);
                 if (ls.group != NONE) { ls.score *= KEEP; }
@@ -760,8 +761,9 @@ namespace tau::renderer::light_shadows
                     st.unmapped++;
                 }
                 if (l->shadow_tile == tile && l->shadow_fade == fade) { continue; }
-                l->shadow_tile = tile;
-                l->shadow_fade = fade;
+                gpu::Light* steady = lights.row<gpu::Light>(2, slot);
+                l->shadow_tile = steady->shadow_tile = tile;
+                l->shadow_fade = steady->shadow_fade = fade;
                 lights.mark_dirty(slot, true);
             }
         }

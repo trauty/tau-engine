@@ -5,6 +5,7 @@
 #include "tau/defines.h"
 #include "tau/ecs.h"
 #include "tau/math.h"
+#include "tau/render/flicker.h"
 #include "tau/render/skinning.h"
 #include "tau/render/sway.h"
 #include "tau/render/table.h"
@@ -119,7 +120,8 @@ namespace tau::renderer
     {
         // gpu::Instance; VkAccelerationStructureInstanceKHR and gpu::CullRecord derived at build
         table::table_t instances;
-        table::table_t lights; // gpu::Light, gpu::LightShape
+        // gpu::Light, gpu::LightShape, gpu::Light again at its average (flicker_t: what the GI and the probes keep)
+        table::table_t lights;
         // gpu::DecalRecord, bounds (float4 lo, hi): dense in draw order from decal_first, rewritten when one changes
         table::table_t decals;
         u32 decal_first = table::NO_SLOT;
@@ -238,6 +240,12 @@ namespace tau::renderer
             u32 slot = table::NO_SLOT;
             // what the record was built from
             u64 built_hash = 0;
+            // what a flicker_t leaves of it, now and on the average; the level its record shows
+            f32 level = 1.0f;
+            f32 steady = 1.0f;
+            f32 shown = 1.0f;
+            // the record's at its brightest
+            vec3 color;
         };
         std::unordered_map<ecs::entity_t, light_state_t> light_states;
         // rect/tube lights and emissive decal lights among the slots
@@ -284,6 +292,8 @@ namespace tau::renderer
         std::vector<vec4> clip_derived;
         // what bends in the wind (sway_t)
         sway::plants_t sways;
+        // what flickers (flicker_t)
+        flicker::lamps_t lamps;
         // per instance slot: a key of its material's alpha test at the last derive (0: none); another one redraws the
         // shadow maps around it
         std::vector<u64> cutouts;
@@ -417,6 +427,7 @@ namespace tau::renderer
         TAU_ENGINE_API graph::buffer_h instances(const render_scene_t& scene);
         TAU_ENGINE_API graph::buffer_h lights(const render_scene_t& scene);
         TAU_ENGINE_API graph::buffer_h light_shapes(const render_scene_t& scene);
+        TAU_ENGINE_API graph::buffer_h steady_lights(const render_scene_t& scene);
         // rect / tube and emissive decal lights: the area light shading runs only when some exist
         TAU_ENGINE_API u32 area_lights(const render_scene_t& scene);
         TAU_ENGINE_API u32 light_slots(const render_scene_t& scene);

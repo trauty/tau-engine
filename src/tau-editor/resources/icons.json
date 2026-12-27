@@ -30,6 +30,7 @@
         "view_link": "frame-corners",
         "clip_plane": "scissors",
         "sway": "plant",
+        "flicker": "lightbulb-filament",
         "particles": "sparkle",
         "audio_source": "speaker-simple-high",
         "audio_listener": "ear",

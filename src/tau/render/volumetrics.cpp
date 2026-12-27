@@ -932,7 +932,7 @@ namespace tau::renderer::volumetrics
                 for (u32 l = 0; l < lights.slots() && grids > 0; l++)
                 {
                     if (l >= g_frame.light_dense.size() || (g_frame.light_dense[l] & (1u << i)) == 0) { continue; }
-                    const gpu::Light& light = *lights.row<gpu::Light>(0, l);
+                    const gpu::Light& light = *lights.row<gpu::Light>(2, l);
                     picks.push_back({l, light_weight(light, in.gpu)});
                 }
                 std::sort(picks.begin(), picks.end(),

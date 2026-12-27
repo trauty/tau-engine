@@ -18,6 +18,7 @@ import tau_brdf;
 import tau_classes;
 import tau_fog;
 import tau_gbuffer;
+import tau_glow;
 import tau_irradiance;
 import tau_lighting;
 import tau_lights;
@@ -343,6 +344,7 @@ TransparentOut transparent_main<G : ITransparentShade, let FULL : int, let UNTES
     const VisSurface vs = vis_surface<false>(uint2(pc.custom_data, id >> TAU_MESHLET_TRIANGLE_BITS), id, px);
     G shade;
     MaterialSample m = shade.surface(vs.block, vs.s, vs.tex);
+    m.emission *= instance_glow(vs.inst.flags);
     const float3 v = vs.s.view;
     // a normal map turning away from the viewer
     const float nv0 = dot(m.normal, v);

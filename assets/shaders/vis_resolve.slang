@@ -12,6 +12,7 @@ import tau_classes;
 import tau_vis_surface;
 import tau_gbuffer;
 import tau_decals;
+import tau_glow;
 import tau_globals;
 import tau_history;
 import tau_view;
@@ -165,6 +166,7 @@ void resolve<E : ISurfaceEval, let DECALS : bool, let SWAYS : bool>(uint3 gid, u
     const VisSurface v = vis_surface<SWAYS>(cluster, id, px);
     E eval;
     MaterialSample ms = eval.eval(v.block, v.s, v.tex);
+    ms.emission *= instance_glow(v.inst.flags);
     float glow = 0.0f;
     if (DECALS)
     {

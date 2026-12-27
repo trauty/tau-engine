@@ -47,6 +47,8 @@ namespace tau::renderer
     struct lighting_settings_t
     {
         f32 ambient_scale = 0.3f;
+        // how much of flicker_t's dimming shows, 0: every lamp at its average
+        f32 flicker = 1.0f;
 
         bool operator==(const lighting_settings_t&) const = default;
     };

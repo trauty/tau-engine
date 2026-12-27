@@ -4,6 +4,8 @@ module tau_hit_material;
 
 __exported import tau_material;
 import tau_classes;
+import tau_globals;
+import tau_glow;
 import tau_hit_light;
 import tau_irradiance;
 import tau_trace;
@@ -24,5 +26,6 @@ public float3 uncached_hit(GiData* gi, TraceHit hit, float3 origin, float3 dir, 
     const MaterialSample m =
         hit_material(hit.instance, hit_surface(hit, dir, false), FixedLod(TAU_GI_GATHER_FALLBACK_LOD));
     const float3 at = origin + dir * hit.t + hit_free_space(probe_handoff(gi, origin), hit_ng, dir, hit.t, from_ng);
-    return m.emission * gi_world_exposure(gi) + gi_albedo(m) * sample_irradiance_far(gi, at, hit_ng, fade_in);
+    const float glow = instance_steady_glow(getBufferAs<Instance>(globals.instances)[hit.instance].flags);
+    return m.emission * (glow * gi_world_exposure(gi)) + gi_albedo(m) * sample_irradiance_far(gi, at, hit_ng, fade_in);
 }

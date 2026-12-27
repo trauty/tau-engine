@@ -6,6 +6,7 @@ module tau_reflection_hit;
 import tau_classes;
 import tau_decals;
 import tau_globals;
+import tau_glow;
 import tau_hit_light;
 import tau_lighting;
 import tau_trace;
@@ -36,10 +37,11 @@ public HitShade shade_reflection_hit<let VIS : int>(TraceHit hit, float3 dir, fl
     const GradLod lod = hit_cone_lod(hit, dir, footprint, axis_x, axis_y);
     const MaterialRow row = hit_row(hit.instance);
     MaterialSample m = any_surface(row.material_class, row.data, s, lod);
+    const Instance inst = getBufferAs<Instance>(globals.instances)[hit.instance];
+    m.emission *= VIS == VIS_RAYS ? instance_steady_glow(inst.flags) : instance_glow(inst.flags);
     if (decals.count != 0u)
     {
         // a light-backed decal's glow shows as it is: a mirror sees the decal, not its light; no parallax
-        const Instance inst = getBufferAs<Instance>(globals.instances)[hit.instance];
         apply_decals(decals, decals.center, s, axis_x, axis_y, decal_receive(inst), lod, m, false);
     }
     if (class_shaded(row.material_class))
