@@ -18,8 +18,8 @@ public uint instance_class(uint instance)
     return ((MaterialRow*)globals.material_rows)[inst.material].material_class;
 }
 
-// perspective-correct barycentrics at a pixel and their change over one pixel step (the analytic ddx / ddy; Hable,
-// "Visibility Buffer Rendering with Material Graphs", 2021); Vulkan's ndc y grows with the row
+// perspective-correct barycentrics at a pixel and their change over one pixel step (the analytic ddx / ddy); Vulkan's
+// ndc y grows with the row
 struct BaryDeriv
 {
     float3 l;
@@ -27,31 +27,24 @@ struct BaryDeriv
     float3 ddy;
 };
 
+// without a divide by w: exact for vertices on or behind the camera's plane
 BaryDeriv bary_derivs(float4 c0, float4 c1, float4 c2, float2 ndc, float2 size)
 {
+    // the pixel at the origin
+    const float3 w = float3(c0.w, c1.w, c2.w);
+    const float3 x = float3(c0.x, c1.x, c2.x) - ndc.x * w;
+    const float3 y = float3(c0.y, c1.y, c2.y) - ndc.y * w;
+    // the edge functions, their change over a pixel (2 / size in ndc)
+    const float3 e = x.yzx * y.zxy - x.zxy * y.yzx;
+    const float3 dx = (y.yzx * w.zxy - y.zxy * w.yzx) * (2.0f / size.x);
+    const float3 dy = (w.yzx * x.zxy - w.zxy * x.yzx) * (2.0f / size.y);
+    const float sum = e.x + e.y + e.z;
+    const float dx_sum = dx.x + dx.y + dx.z;
+    const float dy_sum = dy.x + dy.y + dy.z;
     BaryDeriv b;
-    const float3 inv_w = 1.0f / float3(c0.w, c1.w, c2.w);
-    const float2 n0 = c0.xy * inv_w.x;
-    const float2 n1 = c1.xy * inv_w.y;
-    const float2 n2 = c2.xy * inv_w.z;
-    const float2 e21 = n2 - n1;
-    const float2 e01 = n0 - n1;
-    const float inv_det = 1.0f / (e21.x * e01.y - e21.y * e01.x);
-    float3 dx = float3(n1.y - n2.y, n2.y - n0.y, n0.y - n1.y) * inv_det * inv_w;
-    float3 dy = float3(n2.x - n1.x, n0.x - n2.x, n1.x - n0.x) * inv_det * inv_w;
-    float dx_sum = dx.x + dx.y + dx.z;
-    float dy_sum = dy.x + dy.y + dy.z;
-    const float2 d = ndc - n0;
-    const float interp_inv_w = inv_w.x + d.x * dx_sum + d.y * dy_sum;
-    const float interp_w = 1.0f / interp_inv_w;
-    b.l = interp_w * float3(inv_w.x + d.x * dx.x + d.y * dy.x, d.x * dx.y + d.y * dy.y, d.x * dx.z + d.y * dy.z);
-    // one pixel = 2 / size in ndc
-    dx *= 2.0f / size.x;
-    dy *= 2.0f / size.y;
-    dx_sum *= 2.0f / size.x;
-    dy_sum *= 2.0f / size.y;
-    b.ddx = (1.0f / (interp_inv_w + dx_sum)) * (b.l * interp_inv_w + dx) - b.l;
-    b.ddy = (1.0f / (interp_inv_w + dy_sum)) * (b.l * interp_inv_w + dy) - b.l;
+    b.l = e / sum;
+    b.ddx = (dx - b.l * dx_sum) / (sum + dx_sum);
+    b.ddy = (dy - b.l * dy_sum) / (sum + dy_sum);
     return b;
 }
 

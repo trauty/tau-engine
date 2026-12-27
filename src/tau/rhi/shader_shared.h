@@ -393,11 +393,12 @@ TAU_SHARED_CHECK(TAU_GI_VOLUME_MAX_DIM * TAU_GI_VOLUME_MAX_DIM * TAU_GI_VOLUME_M
 #define TAU_GI_CACHE_GROUP 64u
 // world boxes where something changed lately (gi.h): probes and cache entries in them follow faster
 #define TAU_GI_REGIONS 8u
-// a shading job: (entry, FIRST | age << AGE_SHIFT | probe << RAY_BITS | ray), probe this frame's traced index
+// a shading job: (entry, FIRST | age << AGE_SHIFT | probe << RAY_BITS | ray), probe this frame's traced index; past the
+// probes' the screen's rays (WANTED_JOBS)
 #define TAU_GI_JOB_FIRST 0x80000000u
 #define TAU_GI_JOB_AGE_SHIFT 23u
 #define TAU_GI_JOB_AGE_MAX 255u
-#define TAU_GI_JOB_PROBE_MASK ((1u << TAU_GI_JOB_AGE_SHIFT) - 1u) // probe and ray
+#define TAU_GI_JOB_PROBE_MASK ((1u << TAU_GI_JOB_AGE_SHIFT) - 1u) // probe and ray, or a screen ray
 #define TAU_GI_JOB_RAY_BITS 6u
 #define TAU_GI_JOB_RAY_MASK ((1u << TAU_GI_JOB_RAY_BITS) - 1u)
 TAU_SHARED_CHECK(((TAU_GI_JOB_AGE_MAX << TAU_GI_JOB_AGE_SHIFT) & TAU_GI_JOB_FIRST) == 0u);
@@ -405,20 +406,28 @@ TAU_SHARED_CHECK(TAU_GI_PROBE_MAX_RAYS <= TAU_GI_JOB_RAY_MASK + 1u);
 // the traced cascades' sets, then the traced volume
 TAU_SHARED_CHECK(((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE) <=
                  (TAU_GI_JOB_PROBE_MASK >> TAU_GI_JOB_RAY_BITS) + 1u);
+// the jobs past the probes': the screen's rays traced again (GiData.wanted), WANTED_JOBS + their index
+#define TAU_GI_WANTED_JOBS (((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE) << TAU_GI_JOB_RAY_BITS)
+// a gather ray asks for its cell when that is missing or was shaded more than AGE frames ago (CHANGED while the light
+// changes), one ray per WANTED_TILE^2 gather texels
+#define TAU_GI_WANTED_TILE 8u
+#define TAU_GI_WANTED_AGE 16u
+#define TAU_GI_WANTED_AGE_CHANGED 8u
 // jobs are shaded per class: a bin per class of the list + the plain bin (classes without a kernel, classless rows)
 #define TAU_GI_PLAIN_BIN TAU_MATERIAL_CLASS_MAX
 #define TAU_GI_BINS (TAU_MATERIAL_CLASS_MAX + 1u)
 // GiData.counters: [0] jobs, [1..3] the bin scatter's dispatch, [4] requests (entries claimed this frame), [5..7] their
 // dispatch, [8] the lowest priority bucket shaded (0: all), [9] requests a full window dropped, [10] 1 when the
-// requests exceed the budget (the ranking's predicate), [11] the live entries of the part swept; then per bin
-// BIN_WORDS: [0..2] its shade's dispatch, [3] its jobs, [4] its first index in the job order; then the requests per
-// priority bucket
+// requests exceed the budget (the ranking's predicate), [11] the live entries of the part swept, [12] the screen's
+// rays traced again; then per bin BIN_WORDS: [0..2] its shade's dispatch, [3] its jobs, [4] its first index in the job
+// order; then the requests per priority bucket
 #define TAU_GI_COUNTER_REQUESTS 4u
 #define TAU_GI_COUNTER_REQUEST_ARGS 5u
 #define TAU_GI_COUNTER_THRESHOLD 8u
 #define TAU_GI_COUNTER_DROPPED 9u
 #define TAU_GI_COUNTER_OVER 10u
 #define TAU_GI_COUNTER_LIVE 11u
+#define TAU_GI_COUNTER_WANTED 12u
 #define TAU_GI_COUNTER_HEAD 16u // read back for the stats
 #define TAU_GI_BIN_FIRST TAU_GI_COUNTER_HEAD
 #define TAU_GI_BIN_WORDS 8u
@@ -477,6 +486,8 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_GI_SRC_CACHE 2u
 #define TAU_GI_SRC_VOLUME 3u
 #define TAU_GI_SRC_NONE 4u
+#define TAU_GI_SRC_INSIDE 5u
+#define TAU_GI_SRC_OLD 6u    // the cache, a cell wanted again
 #define TAU_GI_SRC_MOVING 8u // + a source: the ray saw a moving instance or a changed region
 #define TAU_GI_SRC_MASK 7u
 // the gather's denoise: a separable Gaussian (sigma SIGMA x the radius) x geometric normal weight, floored, x

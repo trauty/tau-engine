@@ -246,6 +246,7 @@ namespace tau::renderer
     struct gi_debug_t
     {
         bool cache_bounce = true;
+        bool screen_cells = true;
         bool freeze = false;
         bool surface = true;
         bool overlay_probes = false;

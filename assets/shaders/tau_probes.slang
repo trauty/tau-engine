@@ -2,6 +2,7 @@
 // traced sets and hit records
 module tau_probes;
 
+import tau_gbuffer;
 import tau_globals;
 import tau_noise;
 __exported import tau_hit_record;
@@ -124,6 +125,26 @@ public float3 traced_ray_dir(GiData* gi, uint k, uint ray)
 public uint traced_set_of(uint probe) { return probe / TAU_GI_PROBES_PER_CASCADE; }
 
 public uint4* hit_records(GiData* gi) { return (uint4*)gi.hits; }
+
+// a shading job's hit record and its ray's direction; job: probe << TAU_GI_JOB_RAY_BITS | ray, or a screen ray's
+// (TAU_GI_WANTED_JOBS)
+public uint4 job_record(GiData* gi, uint job)
+{
+    if (job >= TAU_GI_WANTED_JOBS) { return ((uint4*)gi.wanted_hits)[job - TAU_GI_WANTED_JOBS]; }
+    return hit_records(gi)[(job >> TAU_GI_JOB_RAY_BITS) * gi.rays + (job & TAU_GI_JOB_RAY_MASK)];
+}
+
+public uint* wanted_dirs(GiData* gi) { return (uint*)(gi.wanted_hits + uint64_t(gi.wanted_count) * 16u); }
+
+// never 0
+public uint wanted_pack_dir(float3 dir) { return max(packSnorm2x16(oct_encode(dir)), 1u); }
+public float3 wanted_dir(uint v) { return oct_decode(unpackSnorm2x16ToFloat(v)); }
+
+public float3 job_dir(GiData* gi, uint job)
+{
+    if (job >= TAU_GI_WANTED_JOBS) { return wanted_dir(wanted_dirs(gi)[job - TAU_GI_WANTED_JOBS]); }
+    return traced_ray_dir(gi, traced_set_of(job >> TAU_GI_JOB_RAY_BITS), job & TAU_GI_JOB_RAY_MASK);
+}
 
 // updates since the probe was exposed, to 15
 public uint probe_updates(uint state) { return state >> TAU_GI_PROBE_UPDATES_SHIFT & 15u; }

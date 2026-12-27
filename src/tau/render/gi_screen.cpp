@@ -31,6 +31,7 @@ namespace tau::renderer::gi_screen
         // switch: the view's regions
         pipelines::family_h g_gather;
         pipelines::family_h g_gather_prior;
+        pipelines::family_h g_gather_wanted;
         // compat: the split gather's rays, bins, order, trace and shade; the rays and shade by the regions switch
         pipelines::pipeline_h g_gather_split[5];
         pipelines::family_h g_gather_rays;
@@ -62,8 +63,10 @@ namespace tau::renderer::gi_screen
 
         struct gather_pass_t
         {
-            // g_gather or g_gather_prior (compat's split: its own)
+            // g_gather, g_gather_prior or g_gather_wanted (compat's split: its own)
             pipelines::family_h kernel;
+            // the gather texels of a thread, along each axis
+            u32 texels = 1;
             graph::image_h depth;
             graph::image_h normal;
             graph::image_h albedo;
@@ -130,8 +133,8 @@ namespace tau::renderer::gi_screen
             // region pixels' rays through the virtual grid's source
             pipelines::push(rc.cmd, {0, d.regions ? volumetrics::region_fog() : 0, 0, 0});
             const VkExtent2D extent = graph::extent(g, d.out.gather);
-            vkCmdDispatch(rc.cmd, (extent.width + TAU_GI_GATHER_GROUP - 1) / TAU_GI_GATHER_GROUP,
-                          (extent.height + TAU_GI_GATHER_GROUP - 1) / TAU_GI_GATHER_GROUP, 1);
+            const u32 group = TAU_GI_GATHER_GROUP * d.texels;
+            vkCmdDispatch(rc.cmd, (extent.width + group - 1) / group, (extent.height + group - 1) / group, 1);
         }
 
         // compat: the gather split around its rays (gi_gather.slang); stage: rays, bins, order, trace, shade
@@ -355,6 +358,7 @@ namespace tau::renderer::gi_screen
     {
         g_gather = pipelines::find_family(GATHER_PATH, "cs_gi_gather", {"regions"});
         g_gather_prior = pipelines::find_family(GATHER_PATH, "cs_gi_gather_prior", {"regions"});
+        g_gather_wanted = pipelines::find_family(GATHER_PATH, "cs_gi_gather_wanted", {"regions"});
         const char* split[] = {"cs_gi_gather_rays", "cs_gi_gather_bins", "cs_gi_gather_order", "cs_gi_gather_trace",
                                "cs_gi_gather_shade"};
         // [SoftwareRaysOnly]: devices with ray queries have none
@@ -374,6 +378,7 @@ namespace tau::renderer::gi_screen
     {
         g_gather = {};
         g_gather_prior = {};
+        g_gather_wanted = {};
         for (pipelines::pipeline_h& h : g_gather_split) { h = {}; }
         g_gather_rays = {};
         g_gather_shade = {};
@@ -562,6 +567,21 @@ namespace tau::renderer::gi_screen
                 // the bins and the order: only the records
                 if (stage == 0 || stage >= 3) { gather_uses(pass); }
             }
+        }
+
+        // the rays whose cache cell was missing or old, for the next frame's world side
+        if (world.gi.wanted.valid() && view.name_hash == world.main_view)
+        {
+            gather_pass_t wp = gp;
+            wp.kernel = g_gather_wanted;
+            wp.texels = TAU_GI_WANTED_TILE;
+            pass = graph::add_pass(g, "GiGatherWanted", &record_gather, wp);
+            regions::use(g, pass, t);
+            graph::use(g, pass, t.scene_depth, access_e::SAMPLED);
+            graph::use(g, pass, t.gbuffer.normal, access_e::STORAGE_READ);
+            graph::use(g, pass, o.aux, access_e::STORAGE_READ);
+            visbuffer::use_drawn_lod(g, pass, world, t);
+            graph::use(g, pass, world.gi.wanted, access_e::STORAGE_WRITE);
         }
 
         if (gp.prior > 0.0f)

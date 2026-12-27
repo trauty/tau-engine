@@ -550,7 +550,12 @@ namespace tau::gpu
         uint64_t claims;    // uint per entry, this frame's (TAU_GI_CLAIM_*)
         uint64_t requests;  // the entries claimed this frame, one each
         uint64_t bounce;    // RGB9E5 per job: its traced bounce (bounce_rays > 0)
-        uint64_t _pad3;
+        // the main view's gather rays whose cell was missing or old, traced again next frame: uint4 per gather tile
+        // (origin, direction as oct snorm16 x 2, 0: none); this frame's hits: a hit record each, then the directions
+        uint64_t wanted;
+        uint64_t wanted_hits;
+        uint wanted_count;
+        uint wanted_age; // frames since shaded that make a cell old
     };
 
     // a local irradiance volume (gi.h), GiData.volumes
@@ -1972,7 +1977,7 @@ namespace tau::gpu
     X(SkyParams, 40)                                                                                                   \
     X(SkySH, 144)                                                                                                      \
     X(GiCascade, 32)                                                                                                   \
-    X(GiData, 880)                                                                                                     \
+    X(GiData, 896)                                                                                                     \
     X(GiVolume, 144)                                                                                                   \
     X(GiProbeSetParams, 144)                                                                                           \
     X(GiViewParams, 16)                                                                                                \

@@ -353,6 +353,9 @@ namespace tau::renderer::frame
             // per entry (persistent), the entries claimed this frame
             graph::buffer_h claims;
             graph::buffer_h requests;
+            // the main view's gather rays that want their cell, written by its gather for the next frame (persistent);
+            // invalid: none
+            graph::buffer_h wanted;
             // how much the lighting changed this frame (lighting_change): the screen history eases by it
             f32 light_change = 0.0f;
         } gi;

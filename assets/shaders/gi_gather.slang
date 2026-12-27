@@ -186,7 +186,7 @@ void write_out(GiGatherParams p, uint2 gp, uint guide, float4 e, float2 g, float
     getStorageImageUint(p.aux) [gp] = aux_pack(hit_t, src, age);
 }
 
-// a gather texel's ray before its trace
+// a gather texel's ray before its trace, in the view's frame
 struct GatherRay
 {
     int2 px;
@@ -200,8 +200,8 @@ struct GatherRay
     uint guide;
 }
 
-// false: no ray (the sky), its outputs written
-bool gather_ray<let REGIONS : bool>(GiGatherParams p, uint2 gp, out GatherRay r)
+// the ray alone, its history empty; false: none (the sky)
+bool texel_ray(GiGatherParams p, uint2 gp, out GatherRay r)
 {
     r.px = int2(min(gp * p.scale + gather_pick(p.scale, globals.noise_frame), globals.render_size - 1u));
     r.depth = getTexture(p.depth).Load(int3(r.px, 0)).r;
@@ -212,23 +212,37 @@ bool gather_ray<let REGIONS : bool>(GiGatherParams p, uint2 gp, out GatherRay r)
     r.history = { 0.0f, 0.0f, 0.0f, 0.0f, false, 0u };
     r.guide = 0u;
 
-    if (r.depth <= 0.0f)
-    {
-        getStorageImageUint4(p.light)[gp] = 0u;
-        write_out(p, gp, guide_pack(0.0f, float3(0.0f, 0.0f, 1.0f)), 0.0f, 0.0f, -1.0f, TAU_GI_SRC_NONE, 255.0f);
-        return false;
-    }
+    if (r.depth <= 0.0f) { return false; }
     const float2 uv = (float2(r.px) + 0.5f) * globals.inv_render_size;
     r.pos = world_pos(uv, r.depth);
     const float4 nrm = getStorageImage(p.normal)[r.px];
     r.n = oct_decode(nrm.xy);
     r.ng = oct_decode(nrm.zw);
     r.guide = guide_pack(r.depth, r.ng);
-    r.history = history_at<REGIONS>(p, r.px, uv, r.pos, r.ng);
 
     r.dir = sample_cosine(r.n, screen_noise(gp, NOISE_GATHER));
     // above the geometric surface
     if (dot(r.dir, r.ng) <= 0.0f) { r.dir = reflect(r.dir, r.ng); }
+    return true;
+}
+
+// where the ray starts in the world, off the drawn level; f: a region pixel's far side
+float3 world_origin<let REGIONS : bool>(GiGatherParams p, GatherRay r, RegionFrame f)
+{
+    return offset_ray_origin(REGIONS ? f.point(r.pos) : r.pos, REGIONS ? f.dir(r.ng) : r.ng,
+                             drawn_lod(p.clusters, getStorageImageUint(p.vis)[r.px]));
+}
+
+// false: no ray (the sky), its outputs written
+bool gather_ray<let REGIONS : bool>(GiGatherParams p, uint2 gp, out GatherRay r)
+{
+    if (!texel_ray(p, gp, r))
+    {
+        getStorageImageUint4(p.light)[gp] = 0u;
+        write_out(p, gp, guide_pack(0.0f, float3(0.0f, 0.0f, 1.0f)), 0.0f, 0.0f, -1.0f, TAU_GI_SRC_NONE, 255.0f);
+        return false;
+    }
+    r.history = history_at<REGIONS>(p, r.px, (float2(r.px) + 0.5f) * globals.inv_render_size, r.pos, r.ng);
     return true;
 }
 
@@ -281,7 +295,7 @@ void gather_shade<let REGIONS : bool>(GiGatherParams p, uint2 gp, GatherRay r, G
     const float3 wdir = REGIONS ? f.dir(r.dir) : r.dir;
     float3 radiance = 0.0f;
     float hit_t = -1.0f;
-    uint src = TAU_GI_SRC_VOLUME;
+    uint src = TAU_GI_SRC_INSIDE;
     bool changed = false;
     if (found)
     {
@@ -301,13 +315,15 @@ void gather_shade<let REGIONS : bool>(GiGatherParams p, uint2 gp, GatherRay r, G
         else if (hit_from_outside(hit))
         {
             float3 cached;
-            if (cache_lookup(gi, hit_pos, hit_ng, cached))
+            uint age;
+            if (cache_lookup(gi, hit_pos, hit_ng, cached, age))
             {
                 radiance = cached * to_view;
-                src = TAU_GI_SRC_CACHE;
+                src = age > gi.wanted_age ? TAU_GI_SRC_OLD : TAU_GI_SRC_CACHE;
             }
             else
             {
+                src = TAU_GI_SRC_VOLUME;
                 radiance =
                     uncached_hit(gi, hit, origin, wdir, hit_ng, REGIONS ? f.dir(r.ng) : r.ng, true) * to_view;
             }
@@ -353,12 +369,53 @@ void cs_gi_gather<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
     GiData* gi = gi_data();
     RegionFrame f;
     if (REGIONS) { f = region_frame(uint2(r.px)); }
-    const float3 origin = offset_ray_origin(REGIONS ? f.point(r.pos) : r.pos, REGIONS ? f.dir(r.ng) : r.ng,
-                                            drawn_lod(p.clusters, getStorageImageUint(p.vis)[r.px]));
+    const float3 origin = world_origin<REGIONS>(p, r, f);
     TraceHit hit;
     const bool found =
         trace_closest(origin, REGIONS ? f.dir(r.dir) : r.dir, TAU_GI_PROBE_RAY_DIST, TAU_RAY_MASK_GI, hit);
     gather_shade<REGIONS>(p, gp, r, gi, origin, found, hit, f);
+}
+
+// a thread per WANTED_TILE^2 texels, the main view's: one of their rays whose cell was missing, else old, for the world
+// side to trace again next frame (gi_probes.slang cs_gi_wanted_trace). No probe's ray may ever reach those cells
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_gi_gather_wanted<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
+{
+    const GiGatherParams p = params;
+    GiData* gi = gi_data();
+    const uint2 size = gather_size(p.scale);
+    const uint2 tiles = (size + TAU_GI_WANTED_TILE - 1u) / TAU_GI_WANTED_TILE;
+    const uint n = tid.y * tiles.x + tid.x;
+    if (any(tid.xy >= tiles) || n >= gi.wanted_count) { return; }
+
+    // a random quarter of the texels
+    const uint TEXELS = TAU_GI_WANTED_TILE * TAU_GI_WANTED_TILE;
+    const uint first = pcg3d(uint3(tid.xy, globals.noise_frame)).x;
+    uint2 pick = ~0u;
+    for (uint i = 0u; i < TEXELS / 4u; ++i)
+    {
+        const uint k = (first + i * 27u) % TEXELS;
+        const uint2 gp = tid.xy * TAU_GI_WANTED_TILE + uint2(k % TAU_GI_WANTED_TILE, k / TAU_GI_WANTED_TILE);
+        if (any(gp >= size)) { continue; }
+        const uint src = aux_src(getStorageImageUint(p.aux)[gp]) & TAU_GI_SRC_MASK;
+        if (src == TAU_GI_SRC_VOLUME)
+        {
+            pick = gp;
+            break;
+        }
+        if (src == TAU_GI_SRC_OLD && pick.x == ~0u) { pick = gp; }
+    }
+
+    uint4 ray = 0u;
+    GatherRay r;
+    if (pick.x != ~0u && texel_ray(p, pick, r))
+    {
+        RegionFrame f;
+        if (REGIONS) { f = region_frame(uint2(r.px)); }
+        ray = uint4(asuint(world_origin<REGIONS>(p, r, f)), wanted_pack_dir(REGIONS ? f.dir(r.dir) : r.dir));
+    }
+    ((uint4*)gi.wanted)[n] = ray;
 }
 
 // while the view moves: the texels without history start from the probes' light, worth p.prior frames (the rays of a
@@ -443,8 +500,7 @@ void cs_gi_gather_rays<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
     RegionFrame f;
     if (REGIONS) { f = region_frame(uint2(r.px)); }
     const float3 dir = REGIONS ? f.dir(r.dir) : r.dir;
-    const float3 origin = offset_ray_origin(REGIONS ? f.point(r.pos) : r.pos, REGIONS ? f.dir(r.ng) : r.ng,
-                                            drawn_lod(p.clusters, getStorageImageUint(p.vis)[r.px]));
+    const float3 origin = world_origin<REGIONS>(p, r, f);
     const uint bin = gather_dir_bin(dir);
     rec[0] = uint4(asuint(origin), bin);
     rec[1] = uint4(asuint(dir), 0u);
@@ -544,8 +600,8 @@ void cs_gi_gather_shade<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
 
 // GI only: the full-res GI x the directional occlusion's diffuse factor, GI gather: the raw gather's nearest texel,
 // both as E / pi on a white surface (pre-exposed, the sky where nothing is drawn); as display colours the gather's
-// source (sky blue, screen green, cache yellow, far field / fallback / inside geometry red, nothing black) and the
-// directional occlusion's visibility (white: open, also without it)
+// source (sky blue, screen green, cache yellow, an old cell orange, no cell red, inside geometry magenta, nothing
+// black) and the directional occlusion's visibility (white: open, also without it)
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_gi_screen_view(uint3 tid: SV_DispatchThreadID)
@@ -562,7 +618,9 @@ void cs_gi_screen_view(uint3 tid: SV_DispatchThreadID)
         if (src == TAU_GI_SRC_SKY) { c = float3(0.3f, 0.6f, 1.0f); }
         else if (src == TAU_GI_SRC_SCREEN) { c = float3(0.2f, 0.9f, 0.2f); }
         else if (src == TAU_GI_SRC_CACHE) { c = float3(1.0f, 0.85f, 0.1f); }
-        else if (src == TAU_GI_SRC_VOLUME) { c = float3(0.95f, 0.2f, 0.15f); }
+        else if (src == TAU_GI_SRC_OLD) { c = float3(1.0f, 0.45f, 0.0f); }
+        else if (src == TAU_GI_SRC_VOLUME) { c = float3(0.95f, 0.1f, 0.1f); }
+        else if (src == TAU_GI_SRC_INSIDE) { c = float3(0.6f, 0.0f, 0.6f); }
         color[tid.xy] = float4(c, 1.0f);
         return;
     }

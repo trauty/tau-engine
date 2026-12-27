@@ -109,9 +109,9 @@ public uint cache_find_or_insert(GiData* gi, CacheKey k)
     return ~0u;
 }
 
-// a hit into the cache (request `job`: this frame's traced probe << TAU_GI_JOB_RAY_BITS | ray); an entry due for
-// shading is claimed: the highest claim wins whatever order the requests arrive in, and the entry's first claim lists
-// it for the budget (gi_cache.slang cs_gi_cache_rank .. _accept)
+// a hit into the cache (request `job`: tau_probes.slang job_record); an entry due for shading is claimed: the highest
+// claim wins whatever order the requests arrive in, and the entry's first claim lists it for the budget
+// (gi_cache.slang cs_gi_cache_rank .. _accept)
 public void cache_insert_and_request(GiData* gi, float3 pos, float3 normal, uint job)
 {
     uint* counters = (uint*)gi.counters;
@@ -152,10 +152,11 @@ public void cache_insert_and_request(GiData* gi, float3 pos, float3 normal, uint
     if (n == gi.cache_budget) { counters[TAU_GI_COUNTER_OVER] = 1u; }
 }
 
-// the entry at pos without inserting, valid once shaded
-public bool cache_lookup(GiData* gi, float3 pos, float3 normal, out float3 radiance)
+// the entry at pos without inserting, valid once shaded; age: frames since
+public bool cache_lookup(GiData* gi, float3 pos, float3 normal, out float3 radiance, out uint age)
 {
     radiance = 0.0f;
+    age = 0u;
     const CacheKey k = cache_key(gi, pos, normal);
     for (uint i = 0; i < TAU_GI_CACHE_WINDOW; ++i)
     {
@@ -164,9 +165,16 @@ public bool cache_lookup(GiData* gi, float3 pos, float3 normal, out float3 radia
         {
             if (e.w == 0u || cache_expired(e.z, cache_now(gi))) { return false; }
             radiance = unpack_rgb9e5(e.y);
+            age = cache_now(gi) - e.w;
             return true;
         }
         if (e.x == 0u) { return false; }
     }
     return false;
+}
+
+public bool cache_lookup(GiData* gi, float3 pos, float3 normal, out float3 radiance)
+{
+    uint age;
+    return cache_lookup(gi, pos, normal, radiance, age);
 }

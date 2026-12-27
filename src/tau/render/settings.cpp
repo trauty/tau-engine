@@ -1037,6 +1037,9 @@ namespace tau::reflection
             .field<&gi_debug_t::cache_bounce>(
                 tooltip("The cache shading adds the light bounced off other surfaces (multi-bounce). Off: direct light "
                         "only"))
+            .field<&gi_debug_t::screen_cells>(
+                tooltip("The main view's gather rays that find no radiance cache cell, or an old one, have it shaded "
+                        "next frame (with bounce rays). Off: only the probes' rays keep cells"))
             .field<&gi_debug_t::freeze>(tooltip("The cascades, their schedule and the cache stay as they are"))
             .field<&gi_debug_t::surface>(
                 label("Surface GI"),

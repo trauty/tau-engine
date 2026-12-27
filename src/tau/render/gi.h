@@ -13,7 +13,9 @@ namespace tau::renderer { struct render_scene_t; }
 // the GI's world side (gi_probes.slang, gi_cache.slang): probe cascades around the main view, whose rays feed the
 // world radiance cache (its entries shaded per material class, Lambert, coarse shadows, the probes' irradiance; which
 // entries and hits are shaded doesn't depend on the order rays finish, so GI runs repeat bit for bit) and update the
-// probes' irradiance and visibility atlas. Renderer-owned, sized by the settings, started over on a load.
+// probes' irradiance and visibility atlas. With gi.bounce_rays the main view's gather hands on rays whose entry was
+// missing or old (gi_gather.slang cs_gi_gather_wanted), traced again with the next frame's probe rays: surfaces only the
+// screen's rays reach. Renderer-owned, sized by the settings, started over on a load.
 // Local irradiance volumes (irradiance_volume_t) add probe grids sized by their content, a slot each by entity guid,
 // one traced per frame beside the cascades (one new, moved or started over first); inside a volume it wins. The far
 // side of a view link (regions.h) the cascades hold only coarser than its camera would gets a volume of its own in
@@ -101,6 +103,8 @@ namespace tau::renderer::gi
         u32 cache_over = 0;
         u32 cache_peak = 0;
         u32 cache_dropped_total = 0;
+        // the main view's gather rays traced again for their cell
+        u32 cache_wanted = 0;
     };
     stats_t stats();
     // stats provider

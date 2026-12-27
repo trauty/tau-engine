@@ -1,5 +1,6 @@
 // the GI's probe passes (gi.h): the world data's rescale, the scrolled-in probes' reset, the probe rays with their
-// cache requests, the probes' update from them (the traced cascades and volume), the irradiance query
+// cache requests (the screen's rays that want their cell too), the probes' update from them (the traced cascades and
+// volume), the irradiance query
 import tau_fog;
 import tau_globals;
 import tau_irradiance;
@@ -143,6 +144,32 @@ void cs_gi_probe_trace(uint3 tid: SV_DispatchThreadID)
         const float3 n = hit_facing_normal(hit, dir);
         cache_insert_and_request(gi, origin + dir * hit.t, n, (probe << TAU_GI_JOB_RAY_BITS) | ray);
     }
+}
+
+// the screen's rays whose cell was missing or old last frame (gi_gather.slang cs_gi_gather_wanted), traced again: their
+// hits into the cache as the probes'
+[shader("compute")]
+[numthreads(TAU_GI_TRACE_GROUP, 1, 1)]
+void cs_gi_wanted_trace(uint3 tid: SV_DispatchThreadID)
+{
+    GiData* gi = gi_data();
+    const uint n = tid.x;
+    if (n >= gi.wanted_count) { return; }
+    uint4* wanted = (uint4*)gi.wanted + n;
+    const uint4 ray = *wanted;
+    const bool any_ray = ray.w != 0u;
+    const uint count = WaveActiveCountBits(any_ray);
+    if (WaveIsFirstLane()) { InterlockedAdd(((uint*)gi.counters)[TAU_GI_COUNTER_WANTED], count); }
+    if (!any_ray) { return; }
+    // once: a frame without a gather asks for nothing
+    *wanted = 0u;
+    const float3 origin = asfloat(ray.xyz);
+    const float3 dir = wanted_dir(ray.w);
+    TraceHit hit;
+    if (!trace_closest(origin, dir, TAU_GI_PROBE_RAY_DIST, TAU_RAY_MASK_GI, hit) || !hit_from_outside(hit)) { return; }
+    ((uint4*)gi.wanted_hits)[n] = pack_hit(hit, true, true);
+    wanted_dirs(gi)[n] = ray.w;
+    cache_insert_and_request(gi, origin + dir * hit.t, hit_facing_normal(hit, dir), TAU_GI_WANTED_JOBS + n);
 }
 
 static const uint TEXELS = TAU_GI_PROBE_OCT * TAU_GI_PROBE_OCT;

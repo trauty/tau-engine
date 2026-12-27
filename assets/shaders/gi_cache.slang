@@ -1,9 +1,9 @@
-// the radiance cache's shading (gi.h): the jobs the probe rays queued, binned by the hit's material class and shaded
-// once per class (each class's surface() through its own kernel); emission + the hit model (tau_hit_light.slang:
-// Lambert, the directional light and the local lights at coarse visibility, the bounce: last frame's light,
-// multi-bounce), a shaded class's shade() in its place. The bounce: gi.bounce_rays cosine rays per job before the
-// shade (cs_gi_cache_bounce: the cache at their hits, the sky), 0 the probes' irradiance at the cell. The debug views
-// read the cache, the probes and their atlas
+// the radiance cache's shading (gi.h): the jobs the probes' and the screen's rays queued, binned by the hit's material
+// class and shaded once per class (each class's surface() through its own kernel); emission + the hit model
+// (tau_hit_light.slang: Lambert, the directional light and the local lights at coarse visibility, the bounce: last
+// frame's light, multi-bounce), a shaded class's shade() in its place. The bounce: gi.bounce_rays cosine rays per job
+// before the shade (cs_gi_cache_bounce: the cache at their hits, the sky), 0 the probes' irradiance at the cell. The
+// debug views read the cache, the probes and their atlas
 import tau_classes;
 import tau_color;
 import tau_decals;
@@ -130,8 +130,7 @@ void cs_gi_cache_accept(uint3 tid: SV_DispatchThreadID)
     const uint job = (won & TAU_GI_CLAIM_JOB_MASK) - 1u;
     const uint age = shaded == 0u ? 0u : min(now - shaded, TAU_GI_JOB_AGE_MAX);
     ((uint2*)gi.jobs)[n] = uint2(slot, job | (age << TAU_GI_JOB_AGE_SHIFT) | (shaded == 0u ? TAU_GI_JOB_FIRST : 0u));
-    const uint probe = job >> TAU_GI_JOB_RAY_BITS;
-    const uint instance = hit_records(gi)[probe * gi.rays + (job & TAU_GI_JOB_RAY_MASK)].x & 0xFFFFFFu;
+    const uint instance = job_record(gi, job).x & 0xFFFFFFu;
     const uint cls = hit_row(instance).material_class;
     const uint bin = cls < TAU_MATERIAL_CLASS_MAX && (gi.class_bins >> cls & 1u) != 0u ? cls : TAU_GI_PLAIN_BIN;
     uint k_bin;
@@ -200,10 +199,9 @@ bool load_job(GiData* gi, uint bin, uint index, out CacheJob job)
     job.slot = j.x;
     job.first = (j.y & TAU_GI_JOB_FIRST) != 0u;
     job.age = (j.y >> TAU_GI_JOB_AGE_SHIFT) & TAU_GI_JOB_AGE_MAX;
-    const uint probe = (j.y & TAU_GI_JOB_PROBE_MASK) >> TAU_GI_JOB_RAY_BITS;
-    const uint ray = j.y & TAU_GI_JOB_RAY_MASK;
-    if (!unpack_hit(hit_records(gi)[probe * gi.rays + ray], job.hit)) { return false; }
-    job.dir = traced_ray_dir(gi, traced_set_of(probe), ray);
+    const uint traced = j.y & TAU_GI_JOB_PROBE_MASK;
+    if (!unpack_hit(job_record(gi, traced), job.hit)) { return false; }
+    job.dir = job_dir(gi, traced);
     job.lod = clamp(log2(max(job.hit.t, 1e-3f) * 0.01f * 1024.0f), 0.0f, 10.0f);
     return true;
 }
@@ -332,13 +330,12 @@ void cs_gi_cache_bounce<let FOG : bool, let FAR_SIDES : bool>(uint3 tid: SV_Disp
     uint* c = counters(gi);
     if (tid.x >= min(c[0], gi.cache_budget)) { return; }
     const uint2 j = ((uint2*)gi.jobs)[tid.x];
-    const uint probe = (j.y & TAU_GI_JOB_PROBE_MASK) >> TAU_GI_JOB_RAY_BITS;
-    const uint ray = j.y & TAU_GI_JOB_RAY_MASK;
+    const uint traced = j.y & TAU_GI_JOB_PROBE_MASK;
     TraceHit hit;
     float3 e = 0.0f;
-    if (unpack_hit(hit_records(gi)[probe * gi.rays + ray], hit))
+    if (unpack_hit(job_record(gi, traced), hit))
     {
-        const SurfaceInput s = hit_surface(hit, traced_ray_dir(gi, traced_set_of(probe), ray), false);
+        const SurfaceInput s = hit_surface(hit, job_dir(gi, traced), false);
         const float3 origin = offset_ray_origin(s.position, s.geo_normal);
         const float world_exposure = gi_world_exposure(gi);
         const uint key = ((uint*)gi.cache)[j.x * 4u];
