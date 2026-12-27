@@ -11,6 +11,10 @@
 //    along its depth); the _medium kernels: the local lights through the medium (some light reaches into it)
 // 3. cs_froxel_integrate: front to back per column, energy-conserving (Hillaire 2015): texel k = (in-scattered
 //    radiance, transmittance) from the camera to slice boundary k + 1
+// 4. cs_froxel_dense: what the dense march (fog_dense.slang) reads at its steps in place of a loop over the lights: the
+//    local lights and the GI scattered towards the camera per unit sigma_s, in cells twice as wide (alpha: how much of
+//    the cell is seen and holds fog; the others count for nothing) up to the farthest dense volume, jittered and blended
+//    alike
 // radiances x the view's exposure
 // The virtual grid (switch REGIONS, volumetrics.h): the fog as the main camera sees it through the view's regions, in
 // the columns whose tile shows one. cs_froxel_columns gives each column a region (of those among its pixels the
@@ -481,6 +485,126 @@ void cs_froxel_integrate<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
         out[uint3(tid.xy, k)] = float4(S, T);
         d0 = d1;
     }
+}
+
+// how far (view depth, the sky: far) the pixel at screen uv sees in the view's own world
+float own_reach<let REGIONS : bool>(uint depth, float2 uv)
+{
+    const uint2 px = min(uint2(uv * float2(globals.render_size)), globals.render_size - 1u);
+    const float v = getTexture(depth).Load(int3(px, 0)).r;
+    float reach = v > 0.0f ? view_depth(v) : 1e9f;
+    if (REGIONS)
+    {
+        // up to its chain's first surface
+        const uint region = pixel_region(px);
+        if (region != 0u)
+        {
+            const float3 cam = globals.camera_pos.xyz;
+            const float3 d = normalize(froxel_world(uv, 1.0f) - cam);
+            reach = min(reach, plane_crossing(view_region(chain_region(region, 1u)).plane, cam, d, 0.0f) /
+                                   froxel_ray_scale(uv));
+        }
+    }
+    return reach;
+}
+
+// some dense volume holds fog around pos; g: their anisotropy there
+bool dense_near(FogData* f, float3 pos, float reach, out float g)
+{
+    float sum = 0.0f;
+    float weight = 0.0f;
+    for (uint i = 0u; i < f.dense_count; ++i)
+    {
+        FogDenseVolume* v = fog_dense(f, i);
+        if (any(pos < v.aabb_lo - reach) || any(pos > v.aabb_hi + reach)) { continue; }
+        // the bricks blended: more than 0 beside one that holds some too (the last ones reach past the box)
+        const float3 at = saturate(fog_dense_local(v, pos) * 0.5f + 0.5f) * float3(v.dims) /
+                          float3((v.dims + TAU_FOG_DENSE_BRICK - 1u) / TAU_FOG_DENSE_BRICK * TAU_FOG_DENSE_BRICK);
+        const float w =
+            v.density * getTexture3D(v.bricks).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), at, 0.0f).r;
+        sum += w * v.anisotropy;
+        weight += w;
+    }
+    g = weight > 0.0f ? sum / weight : 0.0f;
+    return weight > 0.0f;
+}
+
+// switches: REGIONS the view has regions (cells end at the links' surfaces: the march lights what lies past them
+// itself), FIRST cs_froxel_light's
+[shader("compute")]
+[numthreads(TAU_FROXEL_GROUP, TAU_FROXEL_GROUP, 1)]
+void cs_froxel_dense<let REGIONS : bool, let FIRST : bool>(uint3 tid: SV_DispatchThreadID)
+{
+    if (FIRST != (tid.z == 0u)) { return; }
+    const FroxelParams p = params;
+    FogData* f = fog_data();
+    const uint3 dims = froxel_dense_dims(f);
+    if (any(tid >= dims)) { return; }
+    const float3 dim = float3(dims);
+    const float3 j = frame_r3(pcg3d(tid), NOISE_FROXELS);
+    // of a point in each quarter of the cell the one that sees farthest: fog behind an edge is seen beside it alone
+    float2 uv = 0.0f;
+    float reach = 0.0f;
+    [ForceUnroll]
+    for (uint i = 0u; i < 4u; ++i)
+    {
+        const float2 at = (float2(tid.xy) + 0.5f * (float2(i & 1u, i >> 1u) + frac(j.xy + 0.25f * float(i)))) / dim.xy;
+        const float r = 0.98f * own_reach<REGIONS>(p.depth, at);
+        if (r > reach)
+        {
+            reach = r;
+            uv = at;
+        }
+    }
+    const float d0 = FIRST ? 0.0f : slice_depth(f, float(tid.z), p.dense_far);
+    const float d1 = slice_depth(f, float(tid.z) + 1.0f, p.dense_far);
+    // seen as far as reach; the cell after that is blended into what is seen before it: the light there, hardly counted
+    float weight = saturate((reach - d0) / (d1 - d0));
+    const float z0 = min(d0, reach);
+    const float z1 = min(d1, reach);
+    if (weight < 1e-3f) { weight = tid.z > 0u && slice_depth(f, float(tid.z) - 1.0f, p.dense_far) < reach ? 1e-3f : 0.0f; }
+    float4 cur = 0.0f;
+    const float z = max(lerp(z0, z1, j.z), 0.01f * d1);
+    const float3 pos = froxel_world(uv, z);
+    float g;
+    if (weight > 0.0f && dense_near(f, pos, d1 - d0, g))
+    {
+        const float3 wo = normalize(globals.camera_pos.xyz - pos);
+        float3 Ls = 0.0f;
+        if ((p.flags & TAU_FROXEL_LOCAL) != 0u)
+        {
+            Ls = local_in_medium<FIRST ? 4 : 1, 2>(p.lights, pos, froxel_world(uv, z0), froxel_world(uv, z1), wo, g,
+                                                   false) *
+                 globals.exposure;
+        }
+        if ((p.flags & TAU_FROXEL_GI) != 0u)
+        {
+            float4 sh[3];
+            froxel_gi_tap(f.gi_sh, float3(uv, froxel_slice(f, z) / dim.z), sh);
+            Ls += sh_phase_inscatter(sh, wo, g);
+        }
+        if (all(isfinite(Ls))) { cur = float4(Ls, 1.0f) * weight; }
+    }
+    float4 o = cur;
+    if (p.hist_in != TAU_BINDLESS_NONE && p.blend < 1.0f)
+    {
+        // last frame's around the cell's middle, as far as its cells went; none of them counted: this frame's alone
+        const float3 cpos = froxel_world((float2(tid.xy) + 0.5f) / dim.xy, slice_depth(f, float(tid.z) + 0.5f, p.dense_far));
+        const float4 pclip = mul(globals.prev_view_proj, float4(cpos, 1.0f));
+        if (pclip.w > 1e-4f)
+        {
+            const float3 c = float3(pclip.xy / pclip.w * 0.5f + 0.5f, slice_to(f, pclip.w, p.dense_far_prev) / dim.z);
+            if (pclip.w <= p.dense_far_prev && all(c >= 0.0f) && all(c <= 1.0f))
+            {
+                float4 h = getTexture3D(p.hist_in).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP),
+                                                               clamp(c, 0.5f / dim, 1.0f - 0.5f / dim), 0.0f);
+                h.rgb *= history_scale();
+                if (all(isfinite(h))) { o = lerp(h, cur, p.blend); }
+            }
+        }
+    }
+    const float4 u = noise_bytes(store_noise(tid, NOISE_ROUND_FROXELS).x);
+    getStorageImage3D(p.hist_out)[tid] = round_half_stochastic(o, u);
 }
 
 groupshared uint gs_column_count[TAU_REGIONS_MAX];

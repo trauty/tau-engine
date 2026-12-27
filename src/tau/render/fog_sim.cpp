@@ -39,8 +39,8 @@ namespace tau::renderer::fog_sim
                                                      "FogSimWalls"};
         // half floats lose what small flows add to a full cell
         constexpr VkFormat FORMATS[IMAGES] = {VK_FORMAT_R32_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R32_SFLOAT,
-                                              VK_FORMAT_R8_UNORM};
-        constexpr u32 TEXEL_BYTES[IMAGES] = {4, 8, 4, 1};
+                                              VK_FORMAT_R8G8B8A8_UNORM};
+        constexpr u32 TEXEL_BYTES[IMAGES] = {4, 8, 4, 4};
         // per face: one more than the cells along each axis
         constexpr u32 FACES[IMAGES] = {0, 1, 0, 1};
 
@@ -525,6 +525,14 @@ namespace tau::renderer::fog_sim
         }
         return {true, s.time};
     }
+
+    graph::image_h walls(graph::graph_t& g, u32 slot)
+    {
+        return graph::persistent_image(g, IMAGE_NAMES[WALLS],
+                                       image_desc(g_slots[slot].dims, FORMATS[WALLS], FACES[WALLS]), slot);
+    }
+
+    gpu::uint3 cells(u32 slot) { return {g_slots[slot].dims[0], g_slots[slot].dims[1], g_slots[slot].dims[2]}; }
 
     void build(graph::graph_t& g, const frame::world_targets_t& w, u32 view_hash)
     {

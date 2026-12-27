@@ -2,8 +2,8 @@
 // 1. cs_dense_bake: the density's share per voxel over the box: the shape's edge fade x the height gradient x layered
 //    noise (gradient-noise fBm rounded by Worley cells into billows, the coverage carving them, fine Worley noise
 //    eroding their edges; the noise tiles every 256 cells, so the wind's offset wraps), rebaked while animated.
-//    cs_dense_bake_simulated: the simulation's density (fog_sim.slang) read smoothly, the noise eating its thin parts
-//    first
+//    cs_dense_bake_simulated: the simulation's density (fog_sim.slang) read smoothly, but not through walls, the noise
+//    eating its thin parts first
 // 2. cs_dense_bricks: the largest share among each brick's voxels and their neighbours (what trilinear reads there):
 //    the march skips empty bricks
 // 3. cs_dense_grid: each texel's transmittance towards the directional light through this volume, or its mean
@@ -11,10 +11,11 @@
 //    where the transmittance has a cusp), the texels from face to face: what every lookup of the light through the
 //    volume reads where its segment enters the box
 // 4. cs_dense_march: each texel's view ray through the dense boxes up to its block's nearest surface, in steps about
-//    a voxel (empty bricks skipped), jittered every frame; each step lit by the directional light (cascades x the
-//    medium), every local light (atlas x the medium; the per-pixel lights leave the dense volumes to it) and the GI
-//    (the froxels' SH), the light taken at every step while the transmittance is above 0.5, every 2nd above 0.25,
-//    every 4th below, stopping below 0.01. The grid's in-scatter is read along the way: out the march's in-scatter less the grid's it hides and its transmittance (fog apply:
+//    a voxel (empty bricks skipped), shifted every frame; each step lit by the directional light (cascades x the
+//    medium), every local light (the per-pixel lights leave the dense volumes to it) and the GI, both from a grid of
+//    their own (froxels.slang's cs_froxel_dense). Past a link's surface light by light, there at every step while the
+//    transmittance is above 0.5, every 2nd above 0.25, every 4th below. It stops below 0.01. The grid's in-scatter is
+//    read along the way: out the march's in-scatter less the grid's it hides and its transmittance (fog apply:
 //    colour x T_grid x T + S_grid + that), blended into its own history (5) at the medium's mean depth, and the dense
 //    extinction's mean depth and spread (the transparent surfaces and the per-pixel lights take the share before
 //    theirs). With view regions (switch REGIONS) a texel takes its block's nearest pixel's region (beside its guide):
@@ -148,6 +149,24 @@ void cs_dense_bake(uint3 tid: SV_DispatchThreadID)
     getStorageImage3D(p.out)[tid] = float4(share, 0.0f, 0.0f, 0.0f);
 }
 
+// the noise bites as hard as it can where the fog around is fuller than this share of its amount
+static const float BITE_FULL = 0.55f;
+
+// the fullest the fog is within two cells: at the edge of thick fog more than there
+float fog_around(FogDenseBakeParams p, float3 uvw, float here)
+{
+    const float3 off = 2.0f / float3(p.cells);
+    float most = here;
+    [ForceUnroll]
+    for (uint i = 0u; i < 6u; ++i)
+    {
+        float3 at = uvw;
+        at[i >> 1u] += (i & 1u) != 0u ? off[i >> 1u] : -off[i >> 1u];
+        most = max(most, getTexture3D(p.density).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), at, 0.0f).r);
+    }
+    return most;
+}
+
 // tex at uvw through a cubic B-spline: 8 linear taps (Sigg and Hadwiger 2005)
 float cubic_tap(uint tex, float3 uvw)
 {
@@ -176,6 +195,112 @@ float cubic_tap(uint tex, float3 uvw)
     return r;
 }
 
+// what bit i of the 4 x 4 x 4 cells around a voxel has below it along an axis
+static const uint64_t LOWER_X = 0x1111111111111111ull;
+static const uint64_t LOWER_Y = 0x000F000F000F000Full;
+static const uint64_t LOWER_Z = 0x000000000000FFFFull;
+
+// cubic_tap's density from the cells the air reaches from uvw alone: past a wall lies another room's. most: the
+// fullest of them, fade: 0 at a wall, 1 from a voxel before it on: the march reads between the voxels, through a thin
+// wall too
+float reached_tap(FogDenseBakeParams p, float3 uvw, out float most, out float fade)
+{
+    Texture3D density = getTexture3D(p.density);
+    Texture3D walls = getTexture3D(p.walls);
+    const float3 x = uvw * float3(p.cells) - 0.5f;
+    const int3 c = int3(floor(x)) - 1;
+    const float3 f = frac(x);
+    const float3 g = 1.0f - f;
+    const float3 w[4] = { g * g * g / 6.0f, (4.0f - 6.0f * f * f + 3.0f * f * f * f) / 6.0f,
+                          (4.0f - 6.0f * g * g + 3.0f * g * g * g) / 6.0f, f * f * f / 6.0f };
+    // the cells of the box, their lower faces that are open
+    uint64_t in_box = 0u;
+    uint64_t open[3] = { 0u, 0u, 0u };
+    for (uint i = 0u; i < 64u; ++i)
+    {
+        const int3 at = c + int3(int(i & 3u), int((i >> 2u) & 3u), int(i >> 4u));
+        if (any(at < 0) || any(at >= int3(p.cells))) { continue; }
+        const uint64_t bit = 1ull << i;
+        const float3 wall = walls.Load(int4(at, 0)).xyz;
+        in_box |= bit;
+        if (wall.x <= 0.0f) { open[0] |= bit; }
+        if (wall.y <= 0.0f) { open[1] |= bit; }
+        if (wall.z <= 0.0f) { open[2] |= bit; }
+    }
+    open[0] &= ~LOWER_X;
+    open[1] &= ~LOWER_Y;
+    open[2] &= ~LOWER_Z;
+    // from the cell whose centre is nearest, on this side of a wall between two centres
+    int3 s = select(f >= 0.5f, int3(1), int3(0));
+    for (uint a = 0u; a < 3u; ++a)
+    {
+        int3 upper = s;
+        upper[a] = 1;
+        const float wall = walls.Load(int4(clamp(c + 1 + upper, int3(0), int3(p.cells)), 0))[a];
+        if (wall > 0.0f) { s[a] = f[a] >= wall ? 1 : 0; }
+    }
+    s = clamp(c + 1 + s, int3(0), int3(p.cells) - 1);
+    // along each axis the walls below, beside and above. At the box's sides those that stand inside it alone, past them
+    // is nothing
+    fade = 1.0f;
+    for (uint a = 0u; a < 3u; ++a)
+    {
+        const float voxel = float(p.cells[a]) / float(p.dims[a]);
+        for (int k = 0; k < 3; ++k)
+        {
+            int3 upper = s;
+            upper[a] = c[a] + 1 + k;
+            if (upper[a] < 0 || upper[a] > int(p.cells[a])) { continue; }
+            const float wall = walls.Load(int4(upper, 0))[a];
+            const bool low = upper[a] == 0;
+            const bool high = upper[a] == int(p.cells[a]);
+            if (wall <= 0.0f || (low && wall < 0.51f) || (high && wall > 0.49f)) { continue; }
+            const float from = f[a] - (float(k - 1) + wall);
+            const bool past = (low && from < 0.0f) || (high && from > 0.0f);
+            fade = past ? 0.0f : min(fade, abs(from) / voxel);
+        }
+    }
+    s -= c;
+    uint64_t reached = 1ull << uint(s.x + 4 * s.y + 16 * s.z);
+    for (uint k = 0u; k < 5u; ++k)
+    {
+        reached |= ((reached << 1u) & open[0]) | ((reached & open[0]) >> 1u);
+        reached |= ((reached << 4u) & open[1]) | ((reached & open[1]) >> 4u);
+        reached |= ((reached << 16u) & open[2]) | ((reached & open[2]) >> 16u);
+        reached &= in_box;
+    }
+    float sum = 0.0f;
+    float weight = 0.0f;
+    most = 0.0f;
+    for (uint i = 0u; i < 64u; ++i)
+    {
+        if ((reached & (1ull << i)) == 0u) { continue; }
+        const uint3 o = uint3(i & 3u, (i >> 2u) & 3u, i >> 4u);
+        const float k = w[o.x].x * w[o.y].y * w[o.z].z;
+        const float here = density.Load(int4(c + int3(o), 0)).r;
+        most = max(most, here);
+        sum += k * here;
+        weight += k;
+    }
+    return weight > 0.0f ? sum / weight : 0.0f;
+}
+
+// some wall stands between the cells cubic_tap reads
+bool walls_near(FogDenseBakeParams p, float3 uvw)
+{
+    const float3 x = uvw * float3(p.cells) - 0.5f;
+    const float3 lo = floor(x) / float3(p.cells + 1u);
+    const float3 step = 2.0f / float3(p.cells + 1u);
+    float3 sum = 0.0f;
+    [ForceUnroll]
+    for (uint i = 0u; i < 8u; ++i)
+    {
+        const float3 o = float3(i & 1u, (i >> 1u) & 1u, i >> 2u);
+        sum += getTexture3D(p.walls).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP), lo + o * step, 0.0f).xyz;
+    }
+    return any(sum > 0.0f);
+}
+
 [shader("compute")]
 [numthreads(TAU_FOG_DENSE_BAKE_GROUP, TAU_FOG_DENSE_BAKE_GROUP, TAU_FOG_DENSE_BAKE_GROUP)]
 void cs_dense_bake_simulated(uint3 tid: SV_DispatchThreadID)
@@ -184,13 +309,18 @@ void cs_dense_bake_simulated(uint3 tid: SV_DispatchThreadID)
     if (any(tid >= p.dims)) { return; }
     const float3 uvw = (float3(tid) + 0.5f) / float3(p.dims);
     float share = cubic_tap(p.density, uvw);
+    float fade = 1.0f;
+    float around = -1.0f;
+    if (share > 0.0f && walls_near(p, uvw)) { share = reached_tap(p, uvw, around, fade); }
     if (p.frequency > 0.0f && p.amount > 0.0f && share > 0.0f)
     {
         const float3 x = to_world(p, uvw * 2.0f - 1.0f) * p.frequency - p.wind_offset;
-        const float bite = p.amount * (1.0f - billows(p, x, x - p.detail_offset));
+        // softer in fog that is thin all around, or all that has spread would be gone
+        if (around < 0.0f) { around = fog_around(p, uvw, share); }
+        const float bite = min(p.amount, around / BITE_FULL) * (1.0f - billows(p, x, x - p.detail_offset));
         share = saturate((share - bite) / max(1.0f - bite, 1e-3f));
     }
-    getStorageImage3D(p.out)[tid] = float4(share, 0.0f, 0.0f, 0.0f);
+    getStorageImage3D(p.out)[tid] = float4(share * fade, 0.0f, 0.0f, 0.0f);
 }
 
 [shader("compute")]
@@ -255,23 +385,28 @@ void cs_dense_grid(uint3 tid: SV_DispatchThreadID)
 
 TAU_PARAMS(FogDenseParams, march_params);
 
-// the light scattered towards wo per unit sigma_s at pos (raw radiance) by the directional light (through dm's
-// cascades) and the local lights (r's grid), each through its shadows and the medium, with the Henyey-Greenstein phase
-float3 dense_light(FogDenseParams p, FogData* f, LightMedium lm, DirLightMaps dm, LightRefs r, float3 pos, float3 wo,
-                   float g)
+// the directional light scattered towards wo per unit sigma_s at pos (raw radiance) through dm's cascades and the
+// medium, with the Henyey-Greenstein phase
+float3 dense_dir_light(FogDenseParams p, FogData* f, DirLightMaps dm, float3 pos, float3 wo, float g)
 {
-    float3 L = 0.0f;
     if ((p.flags & TAU_FROXEL_DIR_LIGHT) != 0u && (globals.dir_light_flags & TAU_DIR_LIGHT_VALID) != 0u &&
         globals.dir_light_direction.y > -0.1f)
     {
         const float vis = dir_light_visibility_volume(dm, pos);
         if (vis > 0.0f)
         {
-            L += globals.dir_light_illuminance.xyz *
-                 (vis * fog_dir_light_transmittance_dense(pos) * f.dir_light_volumetric *
-                  hg_phase(dot(-globals.dir_light_direction.xyz, wo), g));
+            return globals.dir_light_illuminance.xyz *
+                   (vis * fog_dir_light_transmittance_dense(pos) * f.dir_light_volumetric *
+                    hg_phase(dot(-globals.dir_light_direction.xyz, wo), g));
         }
     }
+    return 0.0f;
+}
+
+// the local lights' (r's grid), each through its shadow and the medium
+float3 dense_local_lights(FogDenseParams p, LightMedium lm, LightRefs r, float3 pos, float3 wo, float g)
+{
+    float3 L = 0.0f;
     // the lights the per-pixel layer takes too: it leaves the dense volumes to the march
     if ((p.flags & TAU_FROXEL_LOCAL) == 0u || r.count == 0u) { return L; }
     Light* lights = (Light*)r.lights;
@@ -317,9 +452,10 @@ float brick_exit(FogDenseVolume* v, float3 q, float3 dl)
 // the march over the dense boxes along the texel's ray over [t0, t1] (t: the view's ray's length) in one world: cam,
 // the unit ray d, the cascades dm and the light grid lights are the camera, the ray, the directional light's cascades
 // and the local lights there (REGIONS: a piece of a region's ray), fv the grid read along the view's ray at screen uv.
+// own: the view's own world, the local lights and the GI read from their grid (cs_froxel_dense).
 // Adds to the in-scatter S, the grid's in-scatter it hides H, the transmittance T, the extinction's moments mom;
 // grid_prev: the grid where the march left it (set: started), up to t1 when it marched
-void dense_span<let REGIONS : bool>(FogDenseParams p, FogData* f, FogData* fv, uint2 px, float2 uv,
+void dense_span<let REGIONS : bool>(FogDenseParams p, FogData* f, FogData* fv, bool own, uint2 px, float2 uv,
                                     float ray_scale, float3 cam, float3 d, DirLightMaps dm, LightRefs lights, float t0,
                                     float t1, inout float3 S,
                                     inout float3 H, inout float T, inout float3 mom, inout float4 grid_prev,
@@ -346,7 +482,8 @@ void dense_span<let REGIONS : bool>(FogDenseParams p, FogData* f, FogData* fv, u
     {
         const float step = max(voxel, (h1 - h0) / float(max(p.steps, 1u)));
         const float jitter = screen_noise(px, NOISE_FOG_DENSE).x;
-        const LightMedium lm = light_medium();
+        LightMedium lm = no_light_medium();
+        if (REGIONS) { lm = light_medium(); }
         const float4 grid_start = froxel_fog_tap(fv, uv, h0 / ray_scale);
         // the grid between the last piece's march and this one's, behind what is hidden so far
         if (REGIONS && started) { H += (1.0f - T) * (grid_start.rgb - grid_prev.rgb); }
@@ -355,10 +492,15 @@ void dense_span<let REGIONS : bool>(FogDenseParams p, FogData* f, FogData* fv, u
         float3 lit = 0.0f;
         uint since = 4u;
         float ts = h0;
+        // the first step a random part of one, so all of them lie elsewhere every frame: a shadow's edge crossing
+        // steps that stay where they are shows as lines beside it
+        const float first = max(jitter, 0.05f) * step;
+        float next = first;
         for (uint it = 0u; ts < h1 && it < 4u * p.steps; ++it)
         {
-            const float len = min(step, h1 - ts);
-            const float tm = ts + jitter * len;
+            const float len = min(next, h1 - ts);
+            const float tm = ts + 0.5f * len;
+            next = step;
             const float3 pos = cam + d * tm;
             float sigma = 0.0f;
             float3 sig_s = 0.0f;
@@ -398,6 +540,7 @@ void dense_span<let REGIONS : bool>(FogDenseParams p, FogData* f, FogData* fv, u
             {
                 // nothing to march until there: the grid behind what is hidden so far
                 ts = min(tm + max(skip, 1e-3f), h1);
+                next = first;
                 const float4 grid_cur = froxel_fog_tap(fv, uv, ts / ray_scale);
                 H += (1.0f - T) * (grid_cur.rgb - grid_prev.rgb);
                 grid_prev = grid_cur;
@@ -407,18 +550,36 @@ void dense_span<let REGIONS : bool>(FogDenseParams p, FogData* f, FogData* fv, u
             const float4 grid_cur = froxel_fog_tap(fv, uv, te / ray_scale);
             if (sigma > 0.0f)
             {
-                // the light at every step while bright, every 2nd / 4th as the transmittance falls
-                const uint rate = T > 0.5f ? 1u : (T > 0.25f ? 2u : 4u);
+                // the light at every step (fewer leave the sun's edge speckled where it lies deep in the fog); light by
+                // light, every 2nd / 4th as the transmittance falls
+                const uint rate = !REGIONS || own || T > 0.5f ? 1u : (T > 0.25f ? 2u : 4u);
                 if (since >= rate)
                 {
                     const float g = gs / sigma;
-                    float3 Ls = dense_light(p, f, lm, dm, lights, pos, wo, g) * globals.exposure;
-                    if ((p.flags & TAU_FROXEL_GI) != 0u && (fv.flags & TAU_FOG_GRID) != 0u)
+                    float3 Ls = dense_dir_light(p, f, dm, pos, wo, g) * globals.exposure;
+                    // at the sample's cell: a point in a region's world does not project
+                    const float gi_slice = froxel_slice(fv, tm / ray_scale) / float(fv.dims.z);
+                    bool gi = (p.flags & TAU_FROXEL_GI) != 0u && (fv.flags & TAU_FOG_GRID) != 0u;
+                    if (!REGIONS || own)
                     {
-                        // at the sample's cell: a point at the camera (or in a region's world) does not project
+                        const float slice = slice_to(f, tm / ray_scale, p.light_far) / float(f.dims.z);
+                        const float4 v = getTexture3D(p.light).SampleLevel(getSampler(SAMPLER_LINEAR_CLAMP),
+                                                                           float3(uv, slice), 0.0f);
+                        // none of the cells counted (the first frame after a cut): the GI alone
+                        if (v.a > 0.0f)
+                        {
+                            Ls += v.rgb / v.a;
+                            gi = false;
+                        }
+                    }
+                    else
+                    {
+                        Ls += dense_local_lights(p, lm, lights, pos, wo, g) * globals.exposure;
+                    }
+                    if (gi)
+                    {
                         float4 sh[3];
-                        const float slice = froxel_slice(fv, tm / ray_scale) / float(fv.dims.z);
-                        froxel_gi_tap(fv.gi_sh, float3(uv, slice), sh);
+                        froxel_gi_tap(fv.gi_sh, float3(uv, gi_slice), sh);
                         Ls += sh_phase_inscatter(sh, wo, g);
                     }
                     lit = Ls;
@@ -486,7 +647,7 @@ void cs_dense_march<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
             if (t1 > t0 && T >= 0.01f)
             {
                 const RegionFrame w = region_world(chain_region(region, k));
-                dense_span<true>(p, f, fv, px, b.uv, b.ray_scale, w.point(cam), w.dir(b.d),
+                dense_span<true>(p, f, fv, w.region == 0u, px, b.uv, b.ray_scale, w.point(cam), w.dir(b.d),
                                  region_dir_light_maps(w.region), region_lights(p.lights, w.region), t0, t1, S, H, T,
                                  mom, grid_prev, started);
             }
@@ -497,7 +658,7 @@ void cs_dense_march<let REGIONS : bool>(uint3 tid: SV_DispatchThreadID)
     }
     else
     {
-        dense_span<false>(p, f, f, px, b.uv, b.ray_scale, globals.camera_pos.xyz, b.d, dir_light_maps(),
+        dense_span<false>(p, f, f, true, px, b.uv, b.ray_scale, globals.camera_pos.xyz, b.d, dir_light_maps(),
                           p.lights, 0.0f, b.t_end, S, H, T, mom, grid_prev, started);
     }
     float4 cur = float4(S - H, T);

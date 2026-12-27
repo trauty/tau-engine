@@ -1,6 +1,6 @@
 // the simulated fog volumes (render/fog_sim.h): a grid of cells over the volume's box. Density per cell (1: full), speeds
 // and walls per face: texel c holds its lower faces', so those images are one larger than the cells along each axis
-// 1. cs_sim_walls: a ray across each face from cell centre to cell centre: blocked if it meets a surface
+// 1. cs_sim_walls: a ray across each face from cell centre to cell centre: blocked where it meets a surface
 // 2. cs_sim_advect: the air's speeds carried along with it, full cells pulled down, the force fields' air taken on
 // 3. cs_sim_divergence, cs_sim_pressure (red-black, from the last step's), cs_sim_project: what flows into a cell flows
 //    out of it
@@ -30,7 +30,12 @@ bool inside(FogSimParams p, int3 c) { return all(c >= 0) && all(c < int3(p.dims)
 
 float density(FogSimParams p, int3 c) { return inside(p, c) ? getStorageImage3D(p.density_in)[uint3(c)].r : 0.0f; }
 
-uint walls(FogSimParams p, int3 c) { return uint(getStorageImage3D(p.walls)[uint3(c)].r * 255.0f + 0.5f); }
+// the faces of c that are blocked, a bit each
+uint walls(FogSimParams p, int3 c)
+{
+    const float4 at = getStorageImage3D(p.walls)[uint3(c)];
+    return (at.x > 0.0f ? 1u : 0u) | (at.y > 0.0f ? 2u : 0u) | (at.z > 0.0f ? 4u : 0u);
+}
 
 // a texel's component a (no pointer into the image)
 float speed(RWTexture3D<float4> velocity, int3 c, uint a)
@@ -61,6 +66,7 @@ void cs_sim_clear(uint3 tid: SV_DispatchThreadID)
     getStorageImage3D(p.pressure)[tid] = 0.0f;
 }
 
+// per face 0: open, else how far from the neighbour's centre to c's the surface stands (at least 1 / 255)
 [shader("compute")]
 [numthreads(4, 4, 4)]
 void cs_sim_walls(uint3 tid: SV_DispatchThreadID)
@@ -69,12 +75,16 @@ void cs_sim_walls(uint3 tid: SV_DispatchThreadID)
     const uint3 c = uint3(tid.xy, tid.z + p.first);
     if (any(c > p.dims) || tid.z >= p.count) { return; }
     const float3 x = to_world(p, float3(c) + 0.5f);
-    uint bits = 0u;
+    float4 at = 0.0f;
     for (uint a = 0u; a < 3u; ++a)
     {
-        if (!trace_visible(x, -p.axes[a].xyz, p.cell[a], TAU_RAY_MASK_AIR)) { bits |= 1u << a; }
+        TraceHit hit;
+        if (trace_closest(x, -p.axes[a].xyz, p.cell[a], TAU_RAY_MASK_AIR, hit))
+        {
+            at[a] = clamp(1.0f - hit.t / p.cell[a], 1.0f / 255.0f, 1.0f);
+        }
     }
-    getStorageImage3D(p.walls)[c] = float(bits) / 255.0f;
+    getStorageImage3D(p.walls)[c] = at;
 }
 
 // a component of the last step's speeds at x (cells from the box's corner)

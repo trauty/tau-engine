@@ -663,6 +663,8 @@ TAU_SHARED_CHECK((TAU_GI_TRACE_SETS + 1u) * TAU_GI_PROBES_PER_CASCADE * TAU_GI_P
 #define TAU_FROXEL_GROUP 8u
 // the GI's SH and the source function: this much coarser per axis
 #define TAU_FROXEL_GI_DIV 2u
+// the dense march's light: columns coarser than the froxels' by this, their slices
+#define TAU_FROXEL_DENSE_DIV 2u
 // view depth of the first slice boundary, metres
 #define TAU_FROXEL_NEAR 0.5f
 // fog_lights.slang: the group, the equiangular distribution's distance to the light at least (metres; the falloff's

@@ -32,6 +32,10 @@ namespace tau::renderer::fog_sim
     void build(graph::graph_t& g, const frame::world_targets_t& w, u32 view_hash);
     // the density as the pass leaves it, shares of a full cell at the cells' centres
     graph::image_h density(graph::graph_t& g, u32 slot);
+    // per cell and axis what stands between its centre and the lower neighbour's (0: nothing, else how far from there),
+    // one texel more than cells along each
+    graph::image_h walls(graph::graph_t& g, u32 slot);
+    gpu::uint3 cells(u32 slot);
     // after the graph ran: what it did not do is done again
     void commit(const graph::graph_t& g);
     void release(graph::graph_t& g, u32 slot);

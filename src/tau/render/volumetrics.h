@@ -106,8 +106,8 @@ namespace tau::renderer::volumetrics
         // froxels and GI SH), 0: none this frame
         u64 region_bytes = 0;
         f32 far = 0.0f;
-        // the dense volumes, those baked / their grids built this frame, their textures' bytes; the march's history
-        // pair's bytes (0: freed)
+        // the dense volumes, those baked / their grids built this frame, their textures' bytes; the march's and its
+        // light's history pairs' bytes (0: freed)
         u32 dense = 0;
         u32 dense_baked = 0;
         u32 dense_grids = 0;

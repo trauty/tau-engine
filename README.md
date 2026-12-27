@@ -773,7 +773,8 @@ the crack it comes from. The fog moves in Edit too; **Restart** starts it over, 
 * **Cell Size** is how finely it moves, 25 cm for a room. Half of it costs eight times as much. **Voxel Size** is how finely it is
   drawn: about half the cell size.
 
-Everything drawn stops it, doors that move and thin walls too, but plants (`sway_t`) let it through. Force fields stir it: give a
+Everything drawn stops it, doors that move and thin walls too, but plants (`sway_t`) let it through. The noise takes the edges of thick
+fog first; fog that has spread thin keeps a share, so it fades slowly instead of vanishing at once. Force fields stir it: give a
 runner a child with a Force Field and some **Carry**, and the fog parts and swirls behind them; a fan is a field with a wind. **Drag**
 is how strongly: 0.01 to 0.1 where a breeze for the plants blows through the room, or it carries the fog off. Fog does not go through view
 links, nor from one volume into another.
@@ -782,7 +783,7 @@ links, nor from one volume into another.
 source.get<tau::fog_source_t>().amount = 0.0f; // the vent closes
 ```
 
-A 16 x 4 x 16 m room costs about 1 ms on an RTX 4070 at 1440p, more where many lights shine into the fog, and nothing in scenes without.
+A 16 x 4 x 16 m room costs about 1 ms on an RTX 4070 at 1440p, Sponza's court with all its lights 1.2 ms, scenes without fog nothing.
 The graphics settings scale it (`volumetrics.sim_*`): the steps a second, the size of its cells and voxels, how far from the camera
 it still moves.
 

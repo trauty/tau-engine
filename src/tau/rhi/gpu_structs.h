@@ -979,6 +979,8 @@ namespace tau::gpu
         uint light;       // grids: ~0u the directional light, else the local light's slot
         uint3 out_dims;
         float light_radius; // grids: the local light's emitting sphere (the segments end on it)
+        uint3 cells;        // a simulated volume's bake: the simulation's cells and (sampled id) its walls
+        uint walls;
     };
 
     // fog_dense.slang's march; storage ids unless noted
@@ -997,7 +999,9 @@ namespace tau::gpu
         uint flags;         // TAU_FROXEL_*: what scatters
         uint raw;           // the march's texels before the history
         uint raw_depth;
-        uint _pad;
+        uint light; // sampled id (3D): the local lights and the GI in the view's own world (cs_froxel_dense)
+        float light_far; // the view depth its slices end at
+        uint _pad[3];
     };
 
     // froxels.slang; storage ids unless noted
@@ -1012,6 +1016,10 @@ namespace tau::gpu
         float blend; // into the history (rescaled to this frame's exposure): 1 replaces
         uint flags;  // TAU_FROXEL_*
         uint depth;  // sampled id of the view's depth (the GI pass), 0: none
+        // cs_froxel_dense: the view depth its slices end at, this frame's and last frame's
+        float dense_far;
+        float dense_far_prev;
+        uint _pad[2];
     };
 
     // fog_lights.slang
@@ -2118,9 +2126,9 @@ namespace tau::gpu
     X(FogDenseVolume, 176)                                                                                             \
     X(FogSource, 64)                                                                                                   \
     X(FogSimParams, 224)                                                                                               \
-    X(FogDenseBakeParams, 160)                                                                                         \
-    X(FogDenseParams, 112)                                                                                             \
-    X(FroxelParams, 96)                                                                                                \
+    X(FogDenseBakeParams, 176)                                                                                         \
+    X(FogDenseParams, 128)                                                                                             \
+    X(FroxelParams, 112)                                                                                               \
     X(FogLightsParams, 80)                                                                                             \
     X(FroxelRegionParams, 48)                                                                                          \
     X(FogApplyParams, 16)                                                                                              \

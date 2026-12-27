@@ -46,6 +46,7 @@ namespace tau::renderer::volumetrics
         // the noise tiles every this many cells
         constexpr f64 NOISE_PERIOD = 256.0;
         static_assert(TAU_FOG_DENSE_LIGHT_GRIDS == sizeof(gpu::FogDenseVolume::light_slots) / sizeof(u32));
+        constexpr const char* DENSE_LIGHT = "FogDenseLight";
         constexpr const char* HISTORY = "Froxels";
         constexpr const char* SOURCE = "FroxelSource";
         constexpr const char* REGION_HISTORY = "FroxelsRegion";
@@ -79,6 +80,8 @@ namespace tau::renderer::volumetrics
         pipelines::pipeline_h g_grid;
         pipelines::family_h g_march;
         pipelines::family_h g_dense_history;
+        // switches: the view has regions, the first slice alone (g_light's)
+        pipelines::family_h g_dense_light;
 
         // a dense volume's textures (density, bricks) and grids (its lights' transmittance through it)
         struct dense_images_t
@@ -105,6 +108,8 @@ namespace tau::renderer::volumetrics
             gpu::FogDenseBakeParams params = {};
             graph::image_h out;
             graph::image_h in;
+            // a simulated volume's bake
+            graph::image_h walls;
             // its dense slot; a grid's light grid, ~0u: the directional light's
             u32 slot = 0;
             u32 grid = ~0u;
@@ -178,6 +183,8 @@ namespace tau::renderer::volumetrics
             // last frame's per-pixel lights' and march's scale
             u32 pixel_scale = 2;
             u32 dense_scale = 2;
+            // where the slices of the march's light ended
+            f32 dense_far = 0.0f;
         };
         state_t g_state;
         stats_t g_stats;
@@ -402,6 +409,9 @@ namespace tau::renderer::volumetrics
             graph::image_h source;
             // the GI passes'
             graph::image_h depth;
+            // the dense march's light: where its slices end, last frame's
+            f32 dense_far = 0.0f;
+            f32 dense_far_prev = 0.0f;
             f32 blend = 1.0f;
             u32 flags = 0;
             bool medium = false;
@@ -451,6 +461,8 @@ namespace tau::renderer::volumetrics
             p.blend = d.blend;
             p.flags = d.flags;
             p.depth = graph::sampled_id(g, d.depth);
+            p.dense_far = d.dense_far;
+            p.dense_far_prev = d.dense_far_prev;
             if (!pipelines::bind(rc, pipeline, frame::view_globals_offset(d.view_hash), upload_params(p))) { return; }
             VkDeviceAddress region = 0;
             if (d.regions)
@@ -468,6 +480,18 @@ namespace tau::renderer::volumetrics
             const pass_t& d = *static_cast<const pass_t*>(data);
             const u32 switches = (d.medium ? 1u : 0u) | (d.dense ? 2u : 0u) | (d.regions ? 4u : 0u);
             dispatch(rc, pipelines::kernel(g_gi, switches), d, gi_dim(d.dims[0]), gi_dim(d.dims[1]), gi_dim(d.dims[2]));
+        }
+
+        // the dense march's light: columns coarser than the froxels'
+        u32 dense_light_dim(u32 columns) { return (columns + TAU_FROXEL_DENSE_DIV - 1) / TAU_FROXEL_DENSE_DIV; }
+
+        void record_dense_light(const graph::record_ctx_t& rc, const void* data)
+        {
+            const pass_t& d = *static_cast<const pass_t*>(data);
+            const u32 x = dense_light_dim(d.dims[0]);
+            const u32 y = dense_light_dim(d.dims[1]);
+            dispatch(rc, pipelines::kernel(g_dense_light, d.regions ? 1u : 0u), d, x, y, d.dims[2]);
+            dispatch(rc, pipelines::kernel(g_dense_light, d.regions ? 3u : 2u), d, x, y, 1);
         }
 
         void record_light(const graph::record_ctx_t& rc, const void* data)
@@ -755,6 +779,7 @@ namespace tau::renderer::volumetrics
                 gpu::FogDenseBakeParams p = job.params;
                 p.out = graph::storage_id(g, job.out);
                 p.density = graph::sampled_id(g, job.in);
+                p.walls = job.walls.valid() ? graph::sampled_id(g, job.walls) : 0u;
                 pipelines::push(rc.cmd, {upload_frame_data(&p, sizeof(p)), 0, 0, 0});
                 const bool bake = d.kind == dense_job_e::BAKE || d.kind == dense_job_e::BAKE_SIMULATED;
                 const gpu::uint3 n = bake ? p.dims : p.out_dims;
@@ -937,10 +962,13 @@ namespace tau::renderer::volumetrics
                     {
                         job.kind = dense_job_e::BAKE_SIMULATED;
                         job.in = fog_sim::density(g, slot);
+                        job.walls = fog_sim::walls(g, slot);
+                        job.params.cells = fog_sim::cells(slot);
                         st.behind = 0;
                     }
                     g_frame.dense_jobs.push_back(job);
                     job.kind = dense_job_e::BRICKS;
+                    job.walls = {};
                     job.params = base;
                     job.params.out_dims = {bd[0], bd[1], bd[2]};
                     job.out = im.bricks;
@@ -1084,6 +1112,7 @@ namespace tau::renderer::volumetrics
                 for (const dense_job_t& job : jobs)
                 {
                     graph::use(g, pass, job.out, access_e::STORAGE_WRITE);
+                    if (job.walls.valid()) { graph::use(g, pass, job.walls, access_e::SAMPLED); }
                     // a volume's grids read its density once
                     if (job.in.valid() && std::find(read.begin(), read.end(), job.in.index) == read.end())
                     {
@@ -1137,6 +1166,7 @@ namespace tau::renderer::volumetrics
         g_grid = pipelines::find(DENSE, "cs_dense_grid");
         g_march = pipelines::find_family(DENSE, "cs_dense_march", {"regions"});
         g_dense_history = pipelines::find_family(DENSE, "cs_dense_history", {"regions"});
+        g_dense_light = pipelines::find_family(FROXELS, "cs_froxel_dense", {"regions", "first"});
         fog_sim::init();
     }
 
@@ -1156,6 +1186,7 @@ namespace tau::renderer::volumetrics
         g_grid = {};
         g_march = {};
         g_dense_history = {};
+        g_dense_light = {};
         g_frame = {};
         g_state = {};
         g_stats = {};
@@ -1721,6 +1752,9 @@ namespace tau::renderer::volumetrics
             u32 steps = 64;
             u32 flags = 0;
             u32 view_hash = 0;
+            // the local lights and the GI for it
+            graph::image_h light;
+            f32 light_far = 0.0f;
             // the view has regions this frame or last (the regions kernel)
             bool regions = false;
         };
@@ -1734,6 +1768,8 @@ namespace tau::renderer::volumetrics
             set_raw(p, g, d.h);
             p.steps = d.steps;
             p.flags = d.flags;
+            p.light = graph::sampled_id(g, d.light);
+            p.light_far = d.light_far;
             if (!pipelines::bind(rc, pipelines::kernel(g_march, d.regions ? 1u : 0u),
                                  frame::view_globals_offset(d.view_hash), upload_params(p)))
             {
@@ -1743,6 +1779,61 @@ namespace tau::renderer::volumetrics
             pipelines::push(rc.cmd, {0, d.regions ? g_frame.region_address : 0, 0, 0});
             vkCmdDispatch(rc.cmd, (d.h.raw_size[0] + TAU_FOG_DENSE_GROUP - 1) / TAU_FOG_DENSE_GROUP,
                           (d.h.raw_size[1] + TAU_FOG_DENSE_GROUP - 1) / TAU_FOG_DENSE_GROUP, 1);
+        }
+
+        // the view depth the farthest dense volume in view ends at, in steps: the cells stay where they are for long
+        f32 dense_far(const frame::render_view_t& view)
+        {
+            const mat4& m = view.view_proj;
+            const vec3 forward = {m[0][3], m[1][3], m[2][3]};
+            f32 far = 4.0f * TAU_FROXEL_NEAR;
+            for (const gpu::FogDenseVolume& v : g_frame.dense)
+            {
+                const vec3 c = (v.aabb_lo + v.aabb_hi) * 0.5f;
+                const vec3 half = (v.aabb_hi - v.aabb_lo) * 0.5f;
+                if (!seen(&view, c, length(half))) { continue; }
+                far = std::max(far, dot(forward, c) + m[3][3] + std::abs(forward.x) * half.x +
+                                        std::abs(forward.y) * half.y + std::abs(forward.z) * half.z);
+            }
+            return std::exp2(std::ceil(std::log2(far) * 2.0f) * 0.5f);
+        }
+
+        // the local lights and the GI for the march
+        graph::image_h dense_light(graph::graph_t& g, const frame::world_targets_t& w, const frame::view_targets_t& t,
+                                   u32 view_hash)
+        {
+            using graph::access_e;
+            const u32* dims = &g_frame.data.dims.x;
+            const history::pair_t hist = history::persistent_pair(
+                g, t.history, DENSE_LIGHT, grid_desc(dense_light_dim(dims[0]), dense_light_dim(dims[1]), dims[2]));
+            pass_t d;
+            d.lights = w.lights;
+            std::copy_n(dims, 3, d.dims);
+            d.view_hash = view_hash;
+            d.lit = hist.current;
+            d.depth = t.scene_depth;
+            d.flags = g_frame.flags;
+            d.regions = regions::active(t);
+            d.dense_far = dense_far(t.view);
+            d.dense_far_prev = g_state.dense_far > 0.0f ? g_state.dense_far : d.dense_far;
+            g_state.dense_far = d.dense_far;
+            if (hist.valid && !t.history.rebased && g_frame.blend < 1.0f)
+            {
+                d.hist_in = hist.previous;
+                // twice as fast as the others: the march's own history comes on top, a moving lamp's glow would trail
+                d.blend = std::min(2.0f * g_frame.blend, 1.0f);
+            }
+            const graph::pass_h pass = graph::add_pass(g, "FogDenseLight", &record_dense_light, d);
+            use(g, pass, t);
+            frame::use_tables(g, pass, w);
+            light_grid::use(g, pass, w.lights);
+            light_shadows::use(g, pass, w.local_shadows);
+            if (d.regions) { regions::use(g, pass, t); }
+            graph::use(g, pass, d.depth, access_e::SAMPLED);
+            if (d.hist_in.valid()) { graph::use(g, pass, d.hist_in, access_e::SAMPLED); }
+            graph::use(g, pass, d.lit, access_e::STORAGE_WRITE);
+            g_stats.march_bytes += 2ull * dense_light_dim(dims[0]) * dense_light_dim(dims[1]) * dims[2] * 8;
+            return d.lit;
         }
 
         // the dense volumes' march into t.fog.dense_scatter / dense_depth
@@ -1758,7 +1849,10 @@ namespace tau::renderer::volumetrics
             d.lights = w.lights;
             d.view_hash = view_hash;
             d.regions = regions::active(t);
+            d.light = dense_light(g, w, t, view_hash);
+            d.light_far = g_state.dense_far;
             const graph::pass_h pass = graph::add_pass(g, "FogDense", &record_march, d);
+            graph::use(g, pass, d.light, access_e::SAMPLED);
             use(g, pass, t);
             frame::use_tables(g, pass, w);
             light_grid::use(g, pass, w.lights);
@@ -1780,7 +1874,7 @@ namespace tau::renderer::volumetrics
             t.fog.dense_scatter = d.h.out;
             t.fog.dense_depth = d.h.depth_out;
             g_state.dense_scale = d.h.scale;
-            g_stats.march_bytes = 2ull * d.h.size[0] * d.h.size[1] * (8 + 8);
+            g_stats.march_bytes += 2ull * d.h.size[0] * d.h.size[1] * (8 + 8);
         }
 
         // the per-pixel lights into t.fog.lights / lights_depth

@@ -867,6 +867,15 @@ bool froxel_coord(FogData* f, float4x4 view_proj, float3 q, out float3 c)
 
 public uint3 froxel_gi_dims(FogData* f) { return (f.dims + TAU_FROXEL_GI_DIV - 1u) / TAU_FROXEL_GI_DIV; }
 
+// the slice boundary at view depth d and the reverse where the slices end at far instead (the dense march's light)
+public float slice_to(FogData* f, float d, float far)
+{ return d <= f.near ? 0.0f : min(log(d / f.near) / log(far / f.near), 1.0f) * float(f.dims.z); }
+public float slice_depth(FogData* f, float s, float far) { return f.near * pow(far / f.near, s / float(f.dims.z)); }
+
+// the cells of the dense march's light (froxels.slang's cs_froxel_dense)
+public uint3 froxel_dense_dims(FogData* f)
+{ return uint3((f.dims.xy + TAU_FROXEL_DENSE_DIV - 1u) / TAU_FROXEL_DENSE_DIV, f.dims.z); }
+
 // cubic B-spline across the screen (the cells' edges hidden), 4 linear taps; linear in depth
 float4 froxel_smooth(Texture3D tex, SamplerState smp, float3 dim, float2 uv, float z)
 {

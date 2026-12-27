@@ -96,14 +96,6 @@
         "volumetrics": {
             "ty": 9,
             "v": {
-                "sim_rate": {
-                    "ty": 2,
-                    "v": 15.0
-                },
-                "sim_cell_scale": {
-                    "ty": 2,
-                    "v": 2.0
-                },
                 "sim_voxel_scale": {
                     "ty": 2,
                     "v": 2.0
